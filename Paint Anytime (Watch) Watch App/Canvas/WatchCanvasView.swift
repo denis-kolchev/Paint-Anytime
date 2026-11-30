@@ -193,6 +193,15 @@ struct WatchCanvasView: View {
         return strokes
     }
 
+    /// Pixels per canvas point of the rasters the vector overlay's strokes land in: the
+    /// finest shown tiles over the view (their scale can sit under the screen's when the
+    /// memory budget lowers it), else the paper's.
+    private func overlayRasterScale(shownTiles: [RegionTile], visible: CGRect, paper: CGSize, fit: CGFloat) -> CGFloat {
+        if let scale = shownTiles.filter({ $0.rect.intersects(visible) }).map(\.id.scale).max() { return scale }
+        return WatchBitmapRenderer.rasterScale(displayScale: displayScale, zoom: 1, fit: fit, canvasSize: paper,
+                                               layerCount: controller.document.layers.count)
+    }
+
     /// The viewport raster is on screen: it draws the live stroke, or holds a lifted one
     /// (also between the lift and its hold, which starts in `onChange` after this update).
     private func showsViewportRaster(route: TileStrokeRouting.Route) -> Bool {
@@ -416,7 +425,9 @@ struct WatchCanvasView: View {
                             }
                             if !strokesOverTiles.isEmpty {
                                 VectorStrokeOverlay(strokes: strokesOverTiles, visible: visibleRect,
-                                                    layoutScale: screenScale)
+                                                    layoutScale: screenScale,
+                                                    rasterScale: overlayRasterScale(shownTiles: shownTiles,
+                                                        visible: visibleRect, paper: paperSize, fit: fit))
                                     .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
                                            alignment: .topLeading)
                                     .clipped()

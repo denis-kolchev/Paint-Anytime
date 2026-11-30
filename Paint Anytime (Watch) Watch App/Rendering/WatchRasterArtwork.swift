@@ -627,6 +627,12 @@ struct VectorStrokeOverlay: View {
     let visible: CGRect
     /// Screen points per canvas point.
     let layoutScale: CGFloat
+    /// Pixels per canvas point of the rasters below, which show the stroke after the lift.
+    /// On a large canvas the tiles' memory budget can keep them under the screen's
+    /// resolution, magnified: drawn at the screen's, the live stroke was sharper than the
+    /// picture and softened at the lift. It is drawn at theirs and magnified the same way.
+    let rasterScale: CGFloat
+    @Environment(\.displayScale) private var displayScale
 
     static func supports(_ style: PencilStyle) -> Bool { InkTipOverlay.supports(style) }
 
@@ -634,23 +640,39 @@ struct VectorStrokeOverlay: View {
         let paths = strokes.compactMap { stroke in
             InkTipOverlay.tailPath(of: stroke, renderedPoints: 0).map { (InkTipOverlay.color(of: stroke), $0) }
         }
+        // Pixels per canvas point: the rasters' below, never finer than the screen shows.
+        let screenPixels = layoutScale * max(1, displayScale)
+        let pixels = min(screenPixels, rasterScale > 0 ? rasterScale : screenPixels)
         // The Canvas covers the strokes on screen only: its size and cost stay within the
         // screen's whatever the zoom. A few screen points of margin keep the antialiased
-        // edge off the screen's border.
+        // edge off the screen's border. Snapped to the rasters' pixel grid, so its pixels
+        // magnify onto theirs.
         let pad = 2 / max(0.01, layoutScale)
         let bounds = paths.reduce(CGRect.null) { $0.union($1.1.bounds) }
-        let area = bounds.insetBy(dx: -pad, dy: -pad).intersection(visible.insetBy(dx: -pad, dy: -pad))
+        let area = Self.snapped(bounds.insetBy(dx: -pad, dy: -pad).intersection(visible.insetBy(dx: -pad, dy: -pad)),
+                                to: pixels)
         if !paths.isEmpty, !area.isNull, area.width > 0, area.height > 0 {
+            // Canvas points per canvas point; the Canvas rasterizes at its own layout size and
+            // `scaleEffect` magnifies that bitmap (see `InkTipOverlay`).
+            let k = pixels / max(1, displayScale)
             Canvas { context, _ in
-                context.scaleBy(x: layoutScale, y: layoutScale)
+                context.scaleBy(x: k, y: k)
                 context.translateBy(x: -area.minX, y: -area.minY)
                 for (color, path) in paths { path.draw(in: &context, color: color) }
             }
-            .frame(width: area.width * layoutScale, height: area.height * layoutScale)
+            .frame(width: area.width * k, height: area.height * k)
+            .scaleEffect(layoutScale / k, anchor: .topLeading)
             .offset(x: area.minX * layoutScale, y: area.minY * layoutScale)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+    }
+
+    private static func snapped(_ rect: CGRect, to scale: CGFloat) -> CGRect {
+        guard !rect.isNull, rect.width > 0, rect.height > 0, scale > 0 else { return rect }
+        let minX = floor(rect.minX * scale), minY = floor(rect.minY * scale)
+        let maxX = ceil(rect.maxX * scale), maxY = ceil(rect.maxY * scale)
+        return CGRect(x: minX / scale, y: minY / scale, width: (maxX - minX) / scale, height: (maxY - minY) / scale)
     }
 }
 
