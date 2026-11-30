@@ -17,6 +17,10 @@ struct WatchRasterArtwork: View {
     let activeStrokeRevision: UInt64
     let activeStrokeID: UInt64
     var onFramePrepared: (Bool) -> Void = { _ in }
+    /// The document revision of each new frame on screen (also of a failed render, which
+    /// shows nothing newer). `VectorStrokeOverlay` keeps a lifted stroke until the rasters
+    /// below show its commit.
+    var onFrameShown: (UInt64) -> Void = { _ in }
     let zoom: Double
     /// The paper's on-screen scale at 100% zoom; see `WatchBitmapRenderer.rasterScale`.
     var fit: CGFloat = 1
@@ -89,7 +93,8 @@ struct WatchRasterArtwork: View {
         GeometryReader { geometry in
             let _ = TutorialDebug.trace("raster.geometry", "size=\(geometry.size)")
             let paperSize = paper ?? geometry.size
-            RasterFrame(clearDocumentRevision: clearDocumentRevision, onFramePrepared: onFramePrepared, document: document, selectedLayerID: selectedLayerID, selectionPreview: selectionPreview, selectionSeed: selectionSeed, strokes: strokes, activeStroke: activeStroke,
+            RasterFrame(clearDocumentRevision: clearDocumentRevision, onFramePrepared: onFramePrepared,
+                        onFrameShown: onFrameShown, document: document, selectedLayerID: selectedLayerID, selectionPreview: selectionPreview, selectionSeed: selectionSeed, strokes: strokes, activeStroke: activeStroke,
                         activeStrokeRevision: activeStrokeRevision, activeStrokeID: activeStrokeID,
                         key: key(paperSize: paperSize), paperSize: paperSize, layoutScale: layoutScale,
                         isRegion: region != nil,
@@ -115,6 +120,7 @@ struct WatchRasterArtwork: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var clearOpacity = 1.0
         var onFramePrepared: (Bool) -> Void
+        var onFrameShown: (UInt64) -> Void
         let document: CanvasDocument?
         let selectedLayerID: UUID?
         let selectionPreview: WatchSelectionPreview?
@@ -397,6 +403,7 @@ struct WatchRasterArtwork: View {
             .onChange(of: frames.preparedResult) { _, result in
                 guard let result, result.key == key else { return }
                 onFramePrepared(result.succeeded)
+                onFrameShown(result.key.documentRevision)
             }
             .onDisappear { frames.stop() }
         }
@@ -477,19 +484,13 @@ private struct InkTipOverlay: View {
     /// now covers only the tail, at the resolution of the raster below it (screen
     /// resolution in zoom tiles), and is shrunk back so the zoom restores its size.
     var body: some View {
-        if let path = tailPath(), let area = area(of: path) {
+        if let path = Self.tailPath(of: stroke, renderedPoints: renderedPoints), let area = area(of: path) {
             let k = magnification(for: area)
-            let ink = stroke.style.color
-            let color = Color(.sRGB, red: Double(ink.x), green: Double(ink.y), blue: Double(ink.z), opacity: 1)
+            let color = Self.color(of: stroke)
             Canvas { context, _ in
                 context.scaleBy(x: k, y: k)
                 context.translateBy(x: -area.minX, y: -area.minY)
-                switch path {
-                case let .fill(shape):
-                    context.fill(shape, with: .color(color))
-                case let .stroke(line, style):
-                    context.stroke(line, with: .color(color), style: style)
-                }
+                path.draw(in: &context, color: color)
             }
             .frame(width: area.width * k, height: area.height * k)
             .scaleEffect(layoutScale / k, anchor: .topLeading)
@@ -503,12 +504,7 @@ private struct InkTipOverlay: View {
     /// neighbouring tiles that have not drawn the newest samples yet, so it reaches one
     /// tile size past its own.
     private func area(of path: TailPath) -> CGRect? {
-        let bounds: CGRect
-        switch path {
-        case let .fill(shape): bounds = shape.boundingRect
-        case let .stroke(line, style):
-            bounds = line.boundingRect.insetBy(dx: -style.lineWidth / 2, dy: -style.lineWidth / 2)
-        }
+        let bounds = path.bounds
         let reach = isRegion ? raster.insetBy(dx: -raster.width, dy: -raster.height) : raster
         // One pixel of margin keeps the antialiased edge inside the Canvas.
         let pad = 1 / max(1, rasterScale)
@@ -526,13 +522,48 @@ private struct InkTipOverlay: View {
         return min(wanted, max(0.25, Self.maximumPixelSide / side))
     }
 
-    private enum TailPath {
+    enum TailPath {
         case fill(Path)
         case stroke(Path, StrokeStyle)
+
+        var bounds: CGRect {
+            switch self {
+            case let .fill(shape): shape.boundingRect
+            case let .stroke(line, style):
+                line.boundingRect.insetBy(dx: -style.lineWidth / 2, dy: -style.lineWidth / 2)
+            }
+        }
+
+        func draw(in context: inout GraphicsContext, color: Color) {
+            switch self {
+            case let .fill(shape): context.fill(shape, with: .color(color))
+            case let .stroke(line, style): context.stroke(line, with: .color(color), style: style)
+            }
+        }
+
+        /// The stroke's own transform (a snapped shape being adjusted), applied the way
+        /// `WatchStrokeDrawing` does: to the outline, so the width scales with it.
+        func applying(_ transform: StrokeTransform) -> TailPath {
+            guard transform != .identity else { return self }
+            let affine = transform.affine
+            switch self {
+            case let .fill(shape): return .fill(shape.applying(affine))
+            case let .stroke(line, style): return .fill(line.strokedPath(style).applying(affine))
+            }
+        }
+    }
+
+    static func color(of stroke: Stroke) -> Color {
+        let ink = stroke.style.color
+        return Color(.sRGB, red: Double(ink.x), green: Double(ink.y), blue: Double(ink.z), opacity: 1)
+    }
+
+    static func tailPath(of stroke: Stroke, renderedPoints: Int) -> TailPath? {
+        untransformedTailPath(of: stroke, renderedPoints: renderedPoints)?.applying(stroke.transform)
     }
 
     /// The same geometry `WatchStrokeDrawing` uses for these brushes, for the tail only.
-    private func tailPath() -> TailPath? {
+    private static func untransformedTailPath(of stroke: Stroke, renderedPoints: Int) -> TailPath? {
         let samples = stroke.points
         guard Self.supports(stroke.style), !samples.isEmpty else { return nil }
         // Overlap the last rendered sample so the tail joins the bitmap without a gap.
@@ -576,6 +607,47 @@ private struct InkTipOverlay: View {
             path.closeSubpath()
         }
         return path
+    }
+}
+
+/// Opaque vector strokes drawn once, in screen points, above every zoom tile.
+/// Each tile drawing the live stroke in its own frame replayed the whole stroke per tile
+/// and published at its own pace, so the stroke looked cut along the tile grid; holding
+/// the tiles back to one pace made input lag. Here the tiles keep the committed document
+/// and the stroke has one geometry for the whole view (`VectorStrokeOverlayModel`).
+/// The caller allows it only where the ink tip is allowed: nothing covers, fades or
+/// clips the stroke's layer.
+struct VectorStrokeOverlay: View {
+    /// Bottom to top: lifted strokes the tiles do not show yet, then the live one.
+    let strokes: [Stroke]
+    /// Canvas points on screen.
+    let visible: CGRect
+    /// Screen points per canvas point.
+    let layoutScale: CGFloat
+
+    static func supports(_ style: PencilStyle) -> Bool { InkTipOverlay.supports(style) }
+
+    var body: some View {
+        let paths = strokes.compactMap { stroke in
+            InkTipOverlay.tailPath(of: stroke, renderedPoints: 0).map { (InkTipOverlay.color(of: stroke), $0) }
+        }
+        // The Canvas covers the strokes on screen only: its size and cost stay within the
+        // screen's whatever the zoom. A few screen points of margin keep the antialiased
+        // edge off the screen's border.
+        let pad = 2 / max(0.01, layoutScale)
+        let bounds = paths.reduce(CGRect.null) { $0.union($1.1.bounds) }
+        let area = bounds.insetBy(dx: -pad, dy: -pad).intersection(visible.insetBy(dx: -pad, dy: -pad))
+        if !paths.isEmpty, !area.isNull, area.width > 0, area.height > 0 {
+            Canvas { context, _ in
+                context.scaleBy(x: layoutScale, y: layoutScale)
+                context.translateBy(x: -area.minX, y: -area.minY)
+                for (color, path) in paths { path.draw(in: &context, color: color) }
+            }
+            .frame(width: area.width * layoutScale, height: area.height * layoutScale)
+            .offset(x: area.minX * layoutScale, y: area.minY * layoutScale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 

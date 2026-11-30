@@ -74,6 +74,8 @@ struct WatchCanvasView: View {
     @ObservedObject var renderDebug = RenderDebugSettings.shared
     /// Queues live frames straight from the touch handler (Direct submit).
     @State private var liveSubmitter = LiveFrameSubmitter()
+    /// Lifted strokes `VectorStrokeOverlay` keeps above the tiles until they show them.
+    @State private var strokeOverlay = VectorStrokeOverlayModel()
     @State private var guideDrag: PerspectiveGuideDrag?
     /// Guide state before the current handle drag, recorded as one Undo step when it ends.
     @State private var guidesBeforeDrag: PerspectiveGuides.Snapshot?
@@ -97,6 +99,56 @@ struct WatchCanvasView: View {
         let layer = controller.selectedLayer
         return !lasso.isActive && layer.isVisible && layer.opacity >= 1 && !layer.locksTransparency
             && controller.document.layers.last(where: { $0.isVisible && $0.opacity > 0 })?.id == layer.id
+    }
+
+    /// Zoom tiles are on screen and an opaque vector stroke may be drawn once above them
+    /// (`VectorStrokeOverlay`) instead of by each tile: under the same conditions as the
+    /// ink tip, and not in pixel view, where the tiles show blocky pixels the smooth
+    /// geometry would jump to at the lift.
+    private var strokeOverlayAllowed: Bool {
+        RenderStageSwitches.isOn(.vectorStrokeOverlay) && !tileSet.tiles.isEmpty && pixelGridScale == nil
+            && allowsInkTip
+    }
+
+    private func drawsOverTiles(_ style: PencilStyle) -> Bool {
+        strokeOverlayAllowed && VectorStrokeOverlay.supports(style)
+    }
+
+    /// Bottom to top: held lifted strokes, then the live one if the overlay draws it.
+    /// Called in the live-stroke observer, which alone re-evaluates when a hold ends.
+    private func overlayStrokes(drawsLive: Bool, document: CanvasDocument) -> [Stroke] {
+        var strokes = strokeOverlayAllowed
+            ? strokeOverlay.heldStrokes(in: document, layerID: controller.selectedLayer.id) : []
+        if drawsLive, let stroke = controller.activeStroke {
+            strokes.append(stroke)
+        } else if controller.activeStroke == nil, strokeOverlayAllowed, let drawing = strokeOverlay.drawing,
+                  drawing.layerID == controller.selectedLayer.id,
+                  let lifted = document.layers.first(where: { $0.id == drawing.layerID })?
+                      .strokes.last(where: { $0.id == drawing.strokeID }),
+                  VectorStrokeOverlay.supports(lifted.style), !strokes.contains(where: { $0.id == lifted.id }) {
+            // Lifted, and the hold starts in `onChange` after this update: draw the committed
+            // stroke meanwhile, or it would be missing for a frame.
+            strokes.append(lifted)
+        }
+        return strokes
+    }
+
+    /// The stroke the overlay drew is committed: keep it above the rasters on screen until
+    /// they show the commit, instead of letting it vanish and come back tile by tile.
+    private func holdLiftedStroke(size: CGSize, paper: CGSize) {
+        guard let drawing = strokeOverlay.drawing else { return }
+        strokeOverlay.drawing = nil
+        guard drawing.layerID == controller.selectedLayer.id,
+              let stroke = controller.selectedLayer.strokes.last(where: { $0.id == drawing.strokeID }),
+              drawsOverTiles(stroke.style) else { return }
+        let visible = visibleCanvasRect(size)
+        let shown = tileSet.shownTiles().filter { $0.rect.intersects(visible) }
+        var rasters = Set(shown.map { VectorStrokeOverlayModel.Raster.tile($0.id) })
+        if !tileSet.coversView(visible, paper: paper, shownIDs: Set(shown.map(\.id))) {
+            rasters.insert(.paper)
+        }
+        strokeOverlay.hold(strokeID: stroke.id, layerID: drawing.layerID,
+                           revision: controller.documentRevision, over: rasters)
     }
 
     private var zoom: Double { abs(crownZoom - 1) <= 0.075 ? 1 : crownZoom }
@@ -153,7 +205,8 @@ struct WatchCanvasView: View {
                         // Evaluated per live sample too. Shown tiles stay on screen and draw the
                         // live stroke where it reaches them, at their resolution. The paper
                         // below draws it too unless shown tiles of the current scale cover the
-                        // view (cheap: the paper is at screen resolution).
+                        // view (cheap: the paper is at screen resolution). Opaque vector brushes
+                        // are drawn by `VectorStrokeOverlay` above them instead.
                         let visibleRect = visibleCanvasRect(geometry.size)
                         // Padded by a few screen points, so a tile starts drawing the stroke
                         // before it arrives there.
@@ -166,11 +219,15 @@ struct WatchCanvasView: View {
                         // They stay until the paper shows it, sharp rather than a stale frame.
                         let shownTiles = lasso.previewState != nil && paperShowsSelection ? [] : tileSet.shownTiles()
                         let shownIDs = Set(shownTiles.map(\.id))
-                        let liveIDs = Set(shownTiles.filter {
+                        // An opaque vector stroke over zoom tiles is drawn once above them
+                        // (`VectorStrokeOverlay`); neither the tiles nor the paper draw it then.
+                        let overlayDrawsStroke = controller.activeStroke.map { drawsOverTiles($0.style) } ?? false
+                        let liveIDs: Set<RegionTile.ID> = overlayDrawsStroke ? [] : Set(shownTiles.filter {
                             $0.rect.intersects(strokeReach) && $0.rect.intersects(visibleRect)
                         }.map(\.id))
                         let tilesCoverView = tileSet.coversView(visibleRect, paper: paperSize, shownIDs: shownIDs)
-                        let paperIsLive = !tilesCoverView
+                        let paperIsLive = !tilesCoverView && !overlayDrawsStroke
+                        let strokesOverTiles = overlayStrokes(drawsLive: overlayDrawsStroke, document: displayedDocument)
                         // The ink tip draws above its own raster only: the paper's while it is live,
                         // else the tile under the newest sample.
                         let tipTile: RegionTile.ID? = paperIsLive ? nil : controller.activeStroke?.points.last.flatMap { last in
@@ -191,7 +248,8 @@ struct WatchCanvasView: View {
                                 documentRevision: controller.documentRevision,
                                 clearDocumentRevision: controller.clearDocumentRevision,
                                 activeStrokeRevision: paperIsLive ? controller.activeStrokeRevision : 0,
-                                activeStrokeID: controller.activeStrokeID, onFramePrepared: onArtworkPrepared, zoom: 1,
+                                activeStrokeID: controller.activeStrokeID, onFramePrepared: onArtworkPrepared,
+                                onFrameShown: { strokeOverlay.frameShown(.paper, revision: $0) }, zoom: 1,
                                 fit: fit, liveSubmitter: paperIsLive ? liveSubmitter : nil,
                                 allowsInkTip: paperIsLive && allowsInkTip, pixelGridScale: pixelGridScale,
                                 selectionViewport: selectionViewport(size: geometry.size),
@@ -248,6 +306,7 @@ struct WatchCanvasView: View {
                                         activeStrokeRevision: live ? controller.activeStrokeRevision : 0,
                                         activeStrokeID: controller.activeStrokeID,
                                         onFramePrepared: { succeeded in tileFramePrepared(tile.id, succeeded: succeeded) },
+                                        onFrameShown: { strokeOverlay.frameShown(.tile(tile.id), revision: $0) },
                                         zoom: zoom, fit: fit, liveSubmitter: live ? liveSubmitter : nil,
                                         allowsInkTip: live && tile.id == tipTile && allowsInkTip, region: tile.region,
                                         layoutScale: screenScale, paper: paperSize,
@@ -261,6 +320,15 @@ struct WatchCanvasView: View {
                             .clipped()
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .offset(offset)
+                            if !strokesOverTiles.isEmpty {
+                                VectorStrokeOverlay(strokes: strokesOverTiles, visible: visibleRect,
+                                                    layoutScale: screenScale)
+                                    .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
+                                           alignment: .topLeading)
+                                    .clipped()
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                                    .offset(offset)
+                            }
                         }
                     }
                         .opacity(rendersArtwork ? 1 : 0)
@@ -344,7 +412,14 @@ struct WatchCanvasView: View {
                 await updateTiles(size: geometry.size, paper: paperSize)
             }
             .onChange(of: controller.activeStroke == nil) { _, idle in
-                if idle { tileSet.strokeEnded() }
+                if idle {
+                    tileSet.strokeEnded()
+                    holdLiftedStroke(size: geometry.size, paper: paperSize)
+                } else {
+                    strokeOverlay.drawing = controller.activeStroke.map {
+                        VectorStrokeOverlayModel.Drawing(strokeID: $0.id, layerID: controller.selectedLayer.id)
+                    }
+                }
             }
             .onChange(of: geometry.size) { _, size in
                 if isEyedropperActive { prepareSampler(size: size) }
