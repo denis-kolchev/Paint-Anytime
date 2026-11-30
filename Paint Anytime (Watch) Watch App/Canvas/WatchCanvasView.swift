@@ -74,6 +74,9 @@ struct WatchCanvasView: View {
     @ObservedObject var renderDebug = RenderDebugSettings.shared
     /// Queues live frames straight from the touch handler (Direct submit).
     @State private var liveSubmitter = LiveFrameSubmitter()
+    /// Tiles over the view (and the paper where it shows between them) publish frames of a
+    /// new document state together: Undo/Redo no longer appears tile by tile.
+    @State private var frameActivation = FrameActivation()
     @State private var guideDrag: PerspectiveGuideDrag?
     /// Guide state before the current handle drag, recorded as one Undo step when it ends.
     @State private var guidesBeforeDrag: PerspectiveGuides.Snapshot?
@@ -171,6 +174,8 @@ struct WatchCanvasView: View {
                         }.map(\.id))
                         let tilesCoverView = tileSet.coversView(visibleRect, paper: paperSize, shownIDs: shownIDs)
                         let paperIsLive = !tilesCoverView
+                        // Without shown tiles the paper is alone: nothing to activate with.
+                        let paperActivation = paperIsLive && !shownTiles.isEmpty ? frameActivation : nil
                         // The ink tip draws above the tile under the newest sample (raised above the
                         // other tiles), and above the paper while it is live: the paper lies below
                         // every tile, so its tip alone was hidden wherever a tile is shown.
@@ -197,6 +202,7 @@ struct WatchCanvasView: View {
                                 activeStrokeRevision: paperIsLive ? controller.activeStrokeRevision : 0,
                                 activeStrokeID: controller.activeStrokeID, onFramePrepared: onArtworkPrepared, zoom: 1,
                                 fit: fit, liveSubmitter: paperIsLive ? liveSubmitter : nil,
+                                activation: paperActivation,
                                 allowsInkTip: paperIsLive && allowsInkTip, pixelGridScale: pixelGridScale,
                                 selectionViewport: selectionViewport(size: geometry.size),
                                 onSelectionShown: { paperShowsSelection = $0 },
@@ -253,6 +259,9 @@ struct WatchCanvasView: View {
                                         activeStrokeID: controller.activeStrokeID,
                                         onFramePrepared: { succeeded in tileFramePrepared(tile.id, succeeded: succeeded) },
                                         zoom: zoom, fit: fit, liveSubmitter: live ? liveSubmitter : nil,
+                                        // On screen only: hidden or off-view tiles must not hold back the rest.
+                                        activation: shownIDs.contains(tile.id) && tile.rect.intersects(visibleRect)
+                                            ? frameActivation : nil,
                                         allowsInkTip: live && tile.id == tipTile && allowsInkTip, region: tile.region,
                                         layoutScale: screenScale, paper: paperSize,
                                         rendersInBackground: !tile.rect.intersects(visibleRect),
