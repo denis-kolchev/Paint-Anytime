@@ -171,16 +171,12 @@ struct WatchCanvasView: View {
                         }.map(\.id))
                         let tilesCoverView = tileSet.coversView(visibleRect, paper: paperSize, shownIDs: shownIDs)
                         let paperIsLive = !tilesCoverView
-                        // The ink tip draws above the tile under the newest sample (raised above the
-                        // other tiles), and above the paper while it is live: the paper lies below
-                        // every tile, so its tip alone was hidden wherever a tile is shown.
-                        let tipTile: RegionTile.ID? = controller.activeStroke?.points.last.flatMap { last in
+                        // The ink tip draws above its own raster only: the paper's while it is live,
+                        // else the tile under the newest sample.
+                        let tipTile: RegionTile.ID? = paperIsLive ? nil : controller.activeStroke?.points.last.flatMap { last in
                             let p = CGPoint(x: CGFloat(last.position.x), y: CGFloat(last.position.y))
                                 .applying(controller.activeStroke?.transform.affine ?? .identity)
-                            // Any live tile will do (its tip is not limited to its rect; all live
-                            // tiles show the same sample): one under the newest sample if any.
-                            return (shownTiles.last { liveIDs.contains($0.id) && $0.rect.contains(p) }
-                                ?? shownTiles.last { liveIDs.contains($0.id) })?.id
+                            return shownTiles.last { liveIDs.contains($0.id) && $0.rect.contains(p) }?.id
                         }
                         let screenScale = CGFloat(zoom) * fit
                         ZStack {
@@ -258,10 +254,6 @@ struct WatchCanvasView: View {
                                         rendersInBackground: !tile.rect.intersects(visibleRect),
                                         pixelGridScale: pixelGridScale)
                                         .opacity(shownIDs.contains(tile.id) ? 1 : 0)
-                                        // The ink tip is part of its tile's view: tiles later in the
-                                        // stack are opaque and hid it along their edges, so the newest
-                                        // samples looked cut along the tile grid. Its tile goes on top.
-                                        .zIndex(tile.id == tipTile ? 1 : 0)
                                 }
                             }
                             .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
