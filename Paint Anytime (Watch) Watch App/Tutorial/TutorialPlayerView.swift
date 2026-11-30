@@ -41,19 +41,9 @@ struct TutorialPlayerView: View {
     @State private var controls: [CanvasToolbarControl: CGRect] = [:]
     /// The canvas editor lesson's action list is open over the editor page.
     @State private var canvasEditorListOpen = false
-    /// The practice group from the canvas editor lesson is open on the canvas.
-    @State private var practiceGroupExpanded = false
-    /// The practice countdown once the lesson's autosave is on, in the editor's own capsule:
-    /// a minute that ends in a save animation, and a copy in the tutorial gallery on the steps
-    /// that keep the picture.
-    @State private var practiceTimerRange: ClosedRange<Date>?
-    @State private var practiceTimerSaving = false
-    /// The current saving step already kept its picture.
-    @State private var practiceSavedForStep = false
+    /// The practice countdown once the lesson's autosave is on; see `TutorialPracticeTimer`.
+    @State private var practiceTimer = TutorialPracticeTimer()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.layoutDirection) private var layoutDirection
-    @State private var panGuideOffset = CGSize.zero
-    @State private var panGuideVisible = false
     @State private var historyEmphasizesRedo = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
@@ -139,7 +129,7 @@ struct TutorialPlayerView: View {
 
                             // Its own container, so the fade-out animates only the guide
                             // and not the lesson card that advances in the same update.
-                            panGuide
+                            TutorialPanGuide(isShown: page == .canvas && tutorial.showsPanGuide)
                                 .animation(.easeOut(duration: reduceMotion ? 0.2 : 0.4), value: tutorial.showsPanGuide)
 
                             pages(geometry: geometry, screen: screen)
@@ -158,175 +148,35 @@ struct TutorialPlayerView: View {
 
                     // Its own container: ••• opens the menu outside an animation, and the notice
                     // must fade out then instead of vanishing.
-                    savedNotice(bottomInset: measuredHintHeight + 4)
+                    TutorialSavedNotice(id: page == .canvas ? savedNoticeID : nil, bottomInset: measuredHintHeight + 4)
                         .animation(.easeOut(duration: 0.2), value: page == .canvas)
                         .zIndex(4)
                 }
                 // The group the lesson's canvas editor made, in the top circle it chose.
                 .overlay {
-                    practiceGroupControl
+                    TutorialPracticeGroup(player: player, controls: $controls)
                         .animation(.easeInOut(duration: 0.35), value: player.practiceGroupSlot)
                 }
                 // In place of the hidden clock, under the lesson card, as in the editor.
-                .overlay { practiceAutosaveTimer }
+                .overlay {
+                    TutorialPracticeTimerOverlay(timer: practiceTimer,
+                                                 isShown: runsPracticeTimer && player.practiceShowsTimer)
+                }
                 .overlay(alignment: .bottom) {
-                    tutorialBottomControls(hitDiameter: min(44, (screen.size.width - 16) / 4))
+                    TutorialBottomControls(player: player,
+                                           showsHistoryControls: showsTutorialBottomControls,
+                                           showsClearButton: showsClearCanvasButton,
+                                           historyEmphasizesRedo: historyEmphasizesRedo,
+                                           hitDiameter: min(44, (screen.size.width - 16) / 4),
+                                           canvasSize: canvasSize, controls: $controls,
+                                           onOpenTool: { isMovingCanvas = false })
                         .padding(.horizontal, 8)
                         .padding(.bottom, hintReservedHeight)
                         // The step changes outside withAnimation; drive the transition here.
                         .animation(.easeInOut(duration: 0.35), value: showsTutorialBottomControls)
                         .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.25), value: showsClearCanvasButton)
                 }
-                .toolbar {
-                    // Keep one native toolbar item and Button alive when Done
-                    // becomes Tool settings; replacing animated toolbar hosts
-                    // during their own action is fragile on watchOS 10.
-                    // Keep both top slots installed on the tools page so the native
-                    // system clock stays centered between them. Canvas and share pages
-                    // hide the clock, and an installed slot swallows touch-down even
-                    // when its button is transparent, so unavailable controls leave them.
-                    if (page == .canvas || page == .tools) && !tutorial.isPaletteLesson
-                        && installsPrimaryControl {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                if page == .tools {
-                                    // ✓ turns back into the tool icon and Information fades while
-                                    // the editor fades out, the reverse of opening it.
-                                    guard tutorial.permits([.closeTools]) else { return }
-                                    leavePage { player.closeTools() }
-                                } else if player.lasso.isActive {
-                                    player.finishLasso()
-                                } else if isMovingCanvas {
-                                    isMovingCanvas = false
-                                    tutorial.record(.finishedCamera)
-                                } else {
-                                    // The page crossfade is scoped to the content (see `page == .tools`).
-                                    player.openTools()
-                                }
-                            } label: {
-                                ZStack {
-                                    ToolIcon(instrument: controller.pencilStyle.instrument)
-                                        .frame(width: 18, height: 18)
-                                        .opacity(primaryControlIsDone ? 0 : 1)
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(.green)
-                                        .opacity(primaryControlIsDone ? 1 : 0)
-                                }
-                                // Opening the editor is no longer one animated transaction; cross-fade here.
-                                .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.25), value: primaryControlIsDone)
-                                .tutorialHint(tutorial, steps: [.openTools, .closeTools, .finishCamera, .finishLasso])
-                                .frame(width: MorphPanelGeometry.buttonDiameter,
-                                       height: MorphPanelGeometry.buttonDiameter)
-                                .contentShape(Circle())
-                            }
-                            .watchToolbarButtonStyle(diameter: MorphPanelGeometry.buttonDiameter, usesCanvasMaterial: true)
-                            .accessibilityLabel(L10n.text(primaryControlIsDone ? "Done" : "Tool settings"))
-                            .trackCanvasControl(.tools, frames: $controls)
-                            .opacity(showsPrimaryControl ? 1 : 0)
-                            .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3), value: showsPrimaryControl)
-                            .allowsHitTesting(showsPrimaryControl)
-                            .accessibilityHidden(!showsPrimaryControl)
-                        }
-                    }
-                    // ••• or its placeholder on the canvas, then the palette / Information corner
-                    // in the tool editor: one item and one Button, as in the canvas's own toolbar.
-                    // A separate corner item, inserted with the editor, moved into place from the
-                    // corner (and from inside the editor's crossfade, from the edge).
-                    if leadingCorner != nil {
-                        ToolbarItem(placement: .topBarLeading) {
-                            leadingCornerControl
-                        }
-                    }
-                    // One item per corner from the canvas step that opens Layers through the
-                    // Layers pages: it shows a placeholder on the canvas, then Back. Replacing the
-                    // placeholder with a new item inserted it while the clock fades in, and the
-                    // toolbar flew it into place from the edge. The placeholder and Back are also
-                    // one Button: a different view in the item moved its icon in from the corner.
-                    if page == .layers || page == .layerSettings || holdsLayersLeadingSlot {
-                        ToolbarItem(placement: .topBarLeading) {
-                            layersBackControl
-                        }
-                    }
-                    // Installed here with Back, outside the page's crossfade: from inside the
-                    // Layers list the toolbar animated it in, so it flew into place.
-                    if page == .layers || holdsLayersTrailingSlot {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            layersAddControl
-                        }
-                    }
-                    if page == .perspective && tutorial.teachesPerspective {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                guard tutorial.permits([.leavePerspective]) else { return }
-                                // The menu returns in place instead of rising again from below.
-                                menuRevealed = true
-                                menuReturnsOverBackdrop = true
-                                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
-                                    player.leavePerspective()
-                                }
-                            } label: {
-                                Image(systemName: "chevron.backward")
-                                    .tutorialHint(tutorial, steps: [.leavePerspective])
-                                    .frame(width: 32, height: 32)
-                                    .contentShape(Circle())
-                            }
-                            .watchToolbarButtonStyle()
-                            .disabled(!tutorial.permits([.leavePerspective]) || isLeavingPage)
-                            .accessibilityLabel(L10n.text("Back"))
-                            .tutorialChromeFade()
-                        }
-                    }
-                    if page == .autosave {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                guard tutorial.permits([.leaveAutosave]) else { return }
-                                // The menu returns in place instead of rising again from below.
-                                menuRevealed = true
-                                menuReturnsOverBackdrop = true
-                                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
-                                    player.leaveAutosave()
-                                }
-                            } label: {
-                                Image(systemName: "chevron.backward")
-                                    .tutorialHint(tutorial, steps: [.leaveAutosave])
-                                    .frame(width: 32, height: 32)
-                                    .contentShape(Circle())
-                            }
-                            .watchToolbarButtonStyle()
-                            .disabled(!tutorial.permits([.leaveAutosave]) || isLeavingPage)
-                            .accessibilityLabel(L10n.text("Back"))
-                            .tutorialChromeFade()
-                        }
-                    }
-                    if page == .drawingSettings || page == .colorBlending {
-                        ToolbarItem(placement: .topBarLeading) {
-                            let back: Set<TutorialStep> = page == .colorBlending
-                                ? [.leaveColorBlending] : [.leaveDrawingSettings]
-                            Button {
-                                guard tutorial.permits(back) else { return }
-                                if page == .drawingSettings {
-                                    // The menu returns in place instead of rising again from below.
-                                    menuRevealed = true
-                                    menuReturnsOverBackdrop = true
-                                }
-                                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
-                                    if page == .colorBlending { player.leaveColorBlending() }
-                                    else { player.leaveDrawingSettings() }
-                                }
-                            } label: {
-                                Image(systemName: "chevron.backward")
-                                    .tutorialHint(tutorial, steps: back)
-                                    .frame(width: 32, height: 32)
-                                    .contentShape(Circle())
-                            }
-                            .watchToolbarButtonStyle()
-                            .disabled(!tutorial.permits(back) || isLeavingPage)
-                            .accessibilityLabel(L10n.text("Back"))
-                            .tutorialChromeFade()
-                        }
-                    }
-                }
+                .toolbar { lessonToolbar }
                 .toolbarBackground(page == .tools ? .hidden : .automatic, for: .navigationBar)
                 // Outside the page's crossfade, like Back and +: from inside the Layers list the
                 // title was inserted under that animation and the whole bar flew into place.
@@ -399,35 +249,11 @@ struct TutorialPlayerView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .task(id: PracticeTimerRequest(runs: runsPracticeTimer, savesDrawing: savesPracticeDrawing)) {
-            await updatePracticeTimer()
-        }
-        .overlay {
-            if confirmsFinish {
-                // Keep confirmation in the outgoing tutorial hierarchy so the exit
-                // goes straight to the editor without revealing the lesson.
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    DestructiveConfirmationView(
-                        title: L10n.text("Finish the tutorial?"),
-                        confirmTitle: L10n.text("Yes"),
-                        cancelTitle: L10n.text("No")
-                    ) {
-                        confirmsFinish = false
-                        tutorial.resumeReminders()
-                    } onConfirm: {
-                        guard player.preserveDrawing() else {
-                            confirmsFinish = false
-                            return
-                        }
-                        // The host's iris closes over this confirmation.
-                        onFinish()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity)
-                .zIndex(10)
+            await practiceTimer.run(runs: runsPracticeTimer, savesDrawing: savesPracticeDrawing) {
+                player.autosave(size: canvasSize, scale: displayScale)
             }
         }
+        .overlay { finishConfirmation }
         .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3), value: confirmsFinish)
         // Flatten the opaque confirmation and lesson before the host applies
         // its exit opacity; otherwise the lesson can show through fading children.
@@ -532,6 +358,166 @@ struct TutorialPlayerView: View {
         )) {
             Button(L10n.text("OK"), role: .cancel) { player.dismissSaveError() }
         } message: { Text(player.saveError ?? "") }
+    }
+
+    /// The lesson's native toolbar items; kept out of `body` for the type checker.
+    @ToolbarContentBuilder
+    private var lessonToolbar: some ToolbarContent {
+        // Keep one native toolbar item and Button alive when Done
+        // becomes Tool settings; replacing animated toolbar hosts
+        // during their own action is fragile on watchOS 10.
+        // Keep both top slots installed on the tools page so the native
+        // system clock stays centered between them. Canvas and share pages
+        // hide the clock, and an installed slot swallows touch-down even
+        // when its button is transparent, so unavailable controls leave them.
+        if (page == .canvas || page == .tools) && !tutorial.isPaletteLesson
+            && installsPrimaryControl {
+            ToolbarItem(placement: .topBarTrailing) {
+                primaryToolButton
+            }
+        }
+        // ••• or its placeholder on the canvas, then the palette / Information corner
+        // in the tool editor: one item and one Button, as in the canvas's own toolbar.
+        // A separate corner item, inserted with the editor, moved into place from the
+        // corner (and from inside the editor's crossfade, from the edge).
+        if leadingCorner != nil {
+            ToolbarItem(placement: .topBarLeading) {
+                leadingCornerControl
+            }
+        }
+        // One item per corner from the canvas step that opens Layers through the
+        // Layers pages: it shows a placeholder on the canvas, then Back. Replacing the
+        // placeholder with a new item inserted it while the clock fades in, and the
+        // toolbar flew it into place from the edge. The placeholder and Back are also
+        // one Button: a different view in the item moved its icon in from the corner.
+        if page == .layers || page == .layerSettings || holdsLayersLeadingSlot {
+            ToolbarItem(placement: .topBarLeading) {
+                layersBackControl
+            }
+        }
+        // Installed here with Back, outside the page's crossfade: from inside the
+        // Layers list the toolbar animated it in, so it flew into place.
+        if page == .layers || holdsLayersTrailingSlot {
+            ToolbarItem(placement: .topBarTrailing) {
+                layersAddControl
+            }
+        }
+        if page == .perspective && tutorial.teachesPerspective {
+            ToolbarItem(placement: .topBarLeading) {
+                settingsBackButton([.leavePerspective], returnsToMenu: true) { player.leavePerspective() }
+            }
+        }
+        if page == .autosave {
+            ToolbarItem(placement: .topBarLeading) {
+                settingsBackButton([.leaveAutosave], returnsToMenu: true) { player.leaveAutosave() }
+            }
+        }
+        if page == .drawingSettings || page == .colorBlending {
+            ToolbarItem(placement: .topBarLeading) {
+                settingsBackButton(page == .colorBlending ? [.leaveColorBlending] : [.leaveDrawingSettings],
+                                   returnsToMenu: page == .drawingSettings) {
+                    if page == .colorBlending { player.leaveColorBlending() }
+                    else { player.leaveDrawingSettings() }
+                }
+            }
+        }
+    }
+
+    /// "Finish the tutorial?" over the whole lesson.
+    @ViewBuilder
+    private var finishConfirmation: some View {
+        if confirmsFinish {
+            // Keep confirmation in the outgoing tutorial hierarchy so the exit
+            // goes straight to the editor without revealing the lesson.
+            ZStack {
+                Color.black.ignoresSafeArea()
+                DestructiveConfirmationView(
+                    title: L10n.text("Finish the tutorial?"),
+                    confirmTitle: L10n.text("Yes"),
+                    cancelTitle: L10n.text("No")
+                ) {
+                    confirmsFinish = false
+                    tutorial.resumeReminders()
+                } onConfirm: {
+                    guard player.preserveDrawing() else {
+                        confirmsFinish = false
+                        return
+                    }
+                    // The host's iris closes over this confirmation.
+                    onFinish()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
+            .zIndex(10)
+        }
+    }
+
+    /// The tool button at the top trailing corner: the brush on the canvas, ✓ in the tool
+    /// editor, the camera and the lasso. One Button whose label and action change with the page.
+    private var primaryToolButton: some View {
+        Button {
+            if page == .tools {
+                // ✓ turns back into the tool icon and Information fades while
+                // the editor fades out, the reverse of opening it.
+                guard tutorial.permits([.closeTools]) else { return }
+                leavePage { player.closeTools() }
+            } else if player.lasso.isActive {
+                player.finishLasso()
+            } else if isMovingCanvas {
+                isMovingCanvas = false
+                tutorial.record(.finishedCamera)
+            } else {
+                // The page crossfade is scoped to the content (see `page == .tools`).
+                player.openTools()
+            }
+        } label: {
+            ZStack {
+                ToolIcon(instrument: controller.pencilStyle.instrument)
+                    .frame(width: 18, height: 18)
+                    .opacity(primaryControlIsDone ? 0 : 1)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .opacity(primaryControlIsDone ? 1 : 0)
+            }
+            // Opening the editor is no longer one animated transaction; cross-fade here.
+            .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.25), value: primaryControlIsDone)
+            .tutorialHint(tutorial, steps: [.openTools, .closeTools, .finishCamera, .finishLasso])
+            .frame(width: MorphPanelGeometry.buttonDiameter,
+                   height: MorphPanelGeometry.buttonDiameter)
+            .contentShape(Circle())
+        }
+        .watchToolbarButtonStyle(diameter: MorphPanelGeometry.buttonDiameter, usesCanvasMaterial: true)
+        .accessibilityLabel(L10n.text(primaryControlIsDone ? "Done" : "Tool settings"))
+        .trackCanvasControl(.tools, frames: $controls)
+        .opacity(showsPrimaryControl ? 1 : 0)
+        .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3), value: showsPrimaryControl)
+        .allowsHitTesting(showsPrimaryControl)
+        .accessibilityHidden(!showsPrimaryControl)
+    }
+
+    /// Back from a settings page the menu opened. `returnsToMenu`: the menu returns in place
+    /// instead of rising again from below.
+    private func settingsBackButton(_ steps: Set<TutorialStep>, returnsToMenu: Bool,
+                                    action: @escaping () -> Void) -> some View {
+        Button {
+            guard tutorial.permits(steps) else { return }
+            if returnsToMenu {
+                menuRevealed = true
+                menuReturnsOverBackdrop = true
+            }
+            withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { action() }
+        } label: {
+            Image(systemName: "chevron.backward")
+                .tutorialHint(tutorial, steps: steps)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        .watchToolbarButtonStyle()
+        .disabled(!tutorial.permits(steps) || isLeavingPage)
+        .accessibilityLabel(L10n.text("Back"))
+        .tutorialChromeFade()
     }
 
     /// The circle exercise uses the guide's red ink.
@@ -816,84 +802,6 @@ struct TutorialPlayerView: View {
                       height: screen.size.height + insets.top + insets.bottom)
     }
 
-    /// Kept out of `body` so the compiler type-checks it on its own.
-    private var panGuide: some View {
-        let transition: AnyTransition = reduceMotion
-            ? .opacity : .scale(scale: 0.6).combined(with: .opacity)
-        return ZStack {
-            if page == .canvas && tutorial.showsPanGuide {
-                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                    .font(.title2.bold())
-                    .foregroundStyle(.white)
-                    .padding(10)
-                    .background(.regularMaterial, in: Circle())
-                    // Appears like the Crown mini watch: grows in with a light bounce.
-                    .scaleEffect(panGuideVisible || reduceMotion ? 1 : 0.6)
-                    .offset(panGuideOffset)
-                    .opacity(panGuideVisible ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .task { await runPanGuide() }
-                    // The first pan fades the guide out where it is, shrinking like the mini watch.
-                    .transition(transition)
-            }
-        }
-    }
-
-    @MainActor private func runPanGuide() async {
-        let offsets: [CGSize] = [
-            CGSize(width: -24, height: 0), .zero,
-            CGSize(width: 24, height: 0), .zero,
-            CGSize(width: 0, height: -24), .zero,
-            CGSize(width: 0, height: 24), .zero
-        ]
-        panGuideVisible = false
-        panGuideOffset = .zero
-        do {
-            try await Task.sleep(for: .seconds(1))
-            try Task.checkCancellation()
-            let appear: Animation = reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0.3)
-            withAnimation(appear) { panGuideVisible = true }
-            guard !reduceMotion else { return }
-            // Let the bounce settle before the arrows start moving.
-            try await Task.sleep(for: .milliseconds(450))
-            while !Task.isCancelled {
-                for offset in offsets {
-                    withAnimation(.easeInOut(duration: 0.45)) { panGuideOffset = offset }
-                    try await Task.sleep(for: .milliseconds(500))
-                }
-            }
-        // The next appearance resets both; resetting here would snap
-        // the guide away in the middle of its fade-out.
-        } catch {}
-    }
-
-    /// Kept out of `body` so the compiler type-checks it on its own.
-    private func savedNotice(bottomInset: CGFloat) -> some View {
-        let transition: AnyTransition = reduceMotion
-            ? .opacity : .scale(scale: 0.85).combined(with: .opacity)
-        return ZStack {
-            if let savedNoticeID, page == .canvas {
-                Text(L10n.text("Artwork saved to gallery"))
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.5)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 42)
-                    // Center in the space above the measured lesson card,
-                    // leaving a gap even when localized tips become taller.
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, bottomInset)
-                    .id(savedNoticeID)
-                    .transition(transition)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
     private var showsPrimaryControl: Bool {
         (page == .tools && tutorial.permits([.closeTools])) ||
         (page == .canvas && tutorial.permits([.finishLasso]) && !player.lasso.hidesControls) ||
@@ -949,11 +857,6 @@ struct TutorialPlayerView: View {
         }
     }
 
-    /// The countdown runs a minute like the editor's; at 0:00 the wheel turns for a moment, as in
-    /// a quiet autosave, and a new minute starts. Steps that end a picture save it at once.
-    private static let practiceTimerSeconds: TimeInterval = 60
-    private static let practiceSaveDuration: Duration = .seconds(1)
-
     private struct PracticeTimerRequest: Equatable {
         var runs: Bool
         var savesDrawing: Bool
@@ -969,135 +872,6 @@ struct TutorialPlayerView: View {
     /// and back on the resized canvas after the canvas size lesson, as another picture.
     private var savesPracticeDrawing: Bool {
         tutorial.step == .clearCanvas || (tutorial.step == .openMenu && tutorial.teachesGallerySelection)
-    }
-
-    /// Starts the minute on the canvas once autosave is on. A step that keeps the picture
-    /// saves it to the tutorial gallery and shows the save at once; otherwise each minute
-    /// ends with the same save animation, without a new picture.
-    @MainActor private func updatePracticeTimer() async {
-        // A replaced request can still start after its successor was scheduled: ✓ on Canvas
-        // size moves the step and then the page in one update, so the request for the old
-        // page starts already cancelled, on the canvas. Its save rendered a large canvas in
-        // strips, which stop on cancellation, and the flag kept the next request from saving.
-        guard !Task.isCancelled else { return }
-        if !savesPracticeDrawing { practiceSavedForStep = false }
-        guard runsPracticeTimer else { return }
-        if practiceTimerRange == nil { restartPracticeTimer() }
-        // Synchronous on the main actor, so the request cannot be cancelled while it saves.
-        // The copy goes to the tutorial gallery, for the selection lesson.
-        if savesPracticeDrawing, !practiceSavedForStep,
-           player.autosave(size: canvasSize, scale: displayScale) {
-            practiceSavedForStep = true
-            guard await showPracticeSave() else { return }
-        }
-        while let range = practiceTimerRange {
-            let wait = range.upperBound.timeIntervalSinceNow
-            if wait > 0 {
-                do {
-                    try await Task.sleep(until: .now + .seconds(wait), tolerance: .milliseconds(20),
-                                         clock: .continuous)
-                } catch { return }
-            }
-            guard practiceTimerRange == range else { return }
-            guard await showPracticeSave() else { return }
-        }
-    }
-
-    /// The countdown reads 0:00 while the wheel turns, then a new minute starts.
-    /// Returns false when the task was cancelled during the save.
-    @MainActor private func showPracticeSave() async -> Bool {
-        let now = Date()
-        practiceTimerRange = now.addingTimeInterval(-Self.practiceTimerSeconds)...now
-        practiceTimerSaving = true
-        let finished = (try? await Task.sleep(for: Self.practiceSaveDuration)) != nil
-        practiceTimerSaving = false
-        restartPracticeTimer()
-        return finished
-    }
-
-    private func restartPracticeTimer() {
-        let start = Date()
-        practiceTimerRange = start...start.addingTimeInterval(Self.practiceTimerSeconds)
-    }
-
-    /// The countdown capsule centered at the hidden clock's height, as on the editor's canvas.
-    private var practiceAutosaveTimer: some View {
-        // Hidden by the tour's Show timer, the countdown still runs and saves before a clear.
-        let range = runsPracticeTimer && player.practiceShowsTimer ? practiceTimerRange : nil
-        return GeometryReader { overlay in
-            if let range {
-                AutosaveCountdownView(timerRange: range, isSaving: practiceTimerSaving)
-                    .fixedSize()
-                    .position(x: overlay.size.width / 2,
-                              y: CanvasStatusOverlay.clockCenterY - overlay.frame(in: .global).minY)
-                    .transition(.opacity)
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.25), value: range == nil)
-    }
-
-    /// Drawn like the canvas's custom controls: a glass circle at the top that grows into
-    /// a column of its actions. Only the eraser toggle acts; the eyedropper answers with
-    /// the unavailable haptic, so the lesson stays on its one exercise.
-    private var practiceGroupControl: some View {
-        GeometryReader { proxy in
-            if let slot = player.practiceGroupSlot, let assignment = player.practiceLayout?.slots[slot] {
-                let geometry = MorphPanelGeometry(size: proxy.size, layoutDirection: layoutDirection)
-                let diameter = geometry.diameter
-                let expanded = practiceGroupExpanded
-                let height = expanded ? diameter * CGFloat(assignment.actions.count) : diameter
-                let anchor = practiceGroupAnchor(slot, geometry: geometry, proxy: proxy)
-                CanvasMorphContent(isExpanded: expanded) {
-                    VStack(spacing: 0) {
-                        ForEach(assignment.actions) { action in
-                            practiceGroupAction(action, height: diameter)
-                        }
-                    }
-                } collapsed: {
-                    Button {
-                        guard player.openPracticeGroup() else { return }
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
-                            practiceGroupExpanded = true
-                        }
-                    } label: {
-                        CanvasQuickActionIcon(action: assignment.actions[0],
-                                              instrument: controller.pencilStyle.instrument,
-                                              isMorph: true, morphIcon: assignment.icon)
-                            .tutorialHint(tutorial, steps: [.openPracticeGroup])
-                            .frame(width: diameter, height: diameter)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(CanvasMorphButtonStyle())
-                    .accessibilityLabel(L10n.format("Morph: %@", assignment.actions
-                        .map { L10n.text($0.title) }.joined(separator: ", ")))
-                }
-                .frame(width: diameter)
-                .modifier(CanvasMorphGlass(adaptsToCanvas: true, isInteractive: false))
-                .trackCanvasControl(.custom(slot), frames: $controls)
-                .position(x: anchor.x, y: anchor.y + (height - diameter) / 2)
-                .transition(.opacity)
-            }
-        }
-        .ignoresSafeArea()
-        .onChange(of: player.practiceGroupSlot) { _, slot in
-            if slot == nil { practiceGroupExpanded = false }
-        }
-    }
-
-    /// Where the canvas puts this corner's button: the tutorial measured its native brush
-    /// and ••• buttons in earlier lessons, so the group takes their place; otherwise the
-    /// fallback the editor's own custom layout uses.
-    private func practiceGroupAnchor(_ slot: Int, geometry: MorphPanelGeometry,
-                                     proxy: GeometryProxy) -> CGPoint {
-        let isLeading = slot == CanvasControlLayout.topLeadingSlot
-        let origin = proxy.frame(in: .global).origin
-        if let frame = controls[isLeading ? .more : .tools], !frame.isEmpty {
-            let point = CGPoint(x: frame.midX - origin.x, y: frame.midY - origin.y)
-            if CGRect(origin: .zero, size: proxy.size).insetBy(dx: 4, dy: 4).contains(point) { return point }
-        }
-        return CGPoint(x: isLeading ? geometry.leadingX : geometry.trailingX, y: geometry.top + 18)
     }
 
     /// Holds a top corner of the bar without showing anything, like the editor's empty slots.
@@ -1209,7 +983,7 @@ struct TutorialPlayerView: View {
         } label: {
             layersCornerIcon("chevron.backward", steps: back, isShown: isPage)
         }
-        .modifier(LayersCornerStyle(isPage: isPage, isLeavingPage: isLeavingPage, reduceMotion: reduceMotion))
+        .modifier(TutorialLayersCornerStyle(isPage: isPage, isLeavingPage: isLeavingPage, reduceMotion: reduceMotion))
         .disabled(!isPage || !tutorial.permits(back) || isLeavingPage)
         .accessibilityLabel(L10n.text("Back"))
         .accessibilityHidden(!isPage)
@@ -1225,7 +999,7 @@ struct TutorialPlayerView: View {
         } label: {
             layersCornerIcon("plus", steps: [.addLayer], isShown: isPage)
         }
-        .modifier(LayersCornerStyle(isPage: isPage, isLeavingPage: isLeavingPage, reduceMotion: reduceMotion))
+        .modifier(TutorialLayersCornerStyle(isPage: isPage, isLeavingPage: isLeavingPage, reduceMotion: reduceMotion))
         .disabled(!isPage || !tutorial.permits([.addLayer]) || isLeavingPage)
         .accessibilityLabel(L10n.text("Add layer"))
         .accessibilityHidden(!isPage)
@@ -1234,7 +1008,7 @@ struct TutorialPlayerView: View {
     private func layersCornerIcon(_ systemName: String, steps: Set<TutorialStep>, isShown: Bool) -> some View {
         Group {
             if isShown {
-                // The whole button grows in and fades out in `LayersCornerStyle`.
+                // The whole button grows in and fades out in `TutorialLayersCornerStyle`.
                 Image(systemName: systemName)
                     .tutorialHint(tutorial, steps: steps)
             } else {
@@ -1245,138 +1019,12 @@ struct TutorialPlayerView: View {
         .contentShape(Circle())
     }
 
-
-    private func practiceGroupAction(_ action: CanvasQuickAction, height: CGFloat) -> some View {
-        let acts = action == .eraserToggle
-        return Button {
-            guard acts, tutorial.permits([.toggleEraser, .eraseStroke]) else {
-                return UnavailableActionFeedback.play()
-            }
-            // Like the canvas: an action other than Undo or Redo collapses the group.
-            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
-                practiceGroupExpanded = false
-            }
-            player.toggleEraser()
-        } label: {
-            CanvasQuickActionIcon(action: action, instrument: controller.pencilStyle.instrument)
-                .tutorialHint(tutorial, steps: [.toggleEraser], isSuggested: acts)
-                .frame(width: MorphPanelGeometry.buttonDiameter, height: height)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CanvasMorphButtonStyle())
-        .environment(\.isCanvasActionUnavailable, !acts)
-        .accessibilityLabel(L10n.text(action.title))
-    }
-
     private var showsClearCanvasButton: Bool {
         page == .canvas && tutorial.step == .clearCanvas
     }
 
     private var showsTutorialBottomControls: Bool {
         page == .canvas && tutorial.permits([.history, .saveDrawing, .undoMarkerLine])
-    }
-
-    /// Undo stands alone in the blending lesson, where it removes the crossing line.
-    private var showsUndo: Bool { [.history, .undoMarkerLine].contains(tutorial.step) }
-
-    @ViewBuilder private func tutorialBottomControls(hitDiameter: CGFloat) -> some View {
-        if showsTutorialBottomControls {
-            HStack {
-                // Keep the same four slots as the regular canvas toolbar.
-                Button {} label: { BroomIcon() }
-                    .buttonStyle(TutorialOverlayButtonStyle(hitDiameter: hitDiameter))
-                    .hidden()
-                    .disabled(true)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-                Button {
-                    player.undo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .tutorialHint(tutorial, steps: [.history, .undoMarkerLine],
-                                      isSuggested: tutorial.step == .undoMarkerLine
-                                          || !historyEmphasizesRedo || !controller.canRedo)
-                }
-                .disabled(!controller.canUndo || !showsUndo)
-                .buttonStyle(TutorialOverlayButtonStyle(hitDiameter: hitDiameter))
-                .opacity(showsUndo ? 1 : 0)
-                .allowsHitTesting(showsUndo)
-                .accessibilityHidden(!showsUndo)
-                .accessibilityLabel(L10n.text("Undo"))
-                .trackCanvasControl(.undo, frames: $controls)
-                Spacer(minLength: 0)
-                Button {
-                    player.redo()
-                } label: { Image(systemName: "arrow.uturn.forward").tutorialHint(tutorial, steps: [.history], isSuggested: historyEmphasizesRedo || !controller.canUndo) }
-                .disabled(!controller.canRedo || tutorial.step != .history)
-                .buttonStyle(TutorialOverlayButtonStyle(hitDiameter: hitDiameter))
-                .opacity(tutorial.step == .history ? 1 : 0)
-                .allowsHitTesting(tutorial.step == .history)
-                .accessibilityHidden(tutorial.step != .history)
-                .accessibilityLabel(L10n.text("Redo"))
-                .trackCanvasControl(.redo, frames: $controls)
-                Spacer(minLength: 0)
-                Button { player.save(size: canvasSize, scale: displayScale) } label: {
-                    Image(systemName: "square.and.arrow.down").tutorialHint(tutorial, steps: [.saveDrawing])
-                }
-                .buttonStyle(TutorialOverlayButtonStyle(hitDiameter: hitDiameter))
-                .opacity(tutorial.step == .saveDrawing ? 1 : 0)
-                .allowsHitTesting(tutorial.step == .saveDrawing)
-                .disabled(tutorial.step != .saveDrawing)
-                .accessibilityHidden(tutorial.step != .saveDrawing)
-                .accessibilityLabel(L10n.text("Save drawing"))
-                .trackCanvasControl(.save, frames: $controls)
-            }
-            .transition(.opacity)
-        }
-        if page == .canvas && tutorial.step == .openLasso {
-            HStack {
-                Button {
-                    isMovingCanvas = false
-                    player.openLasso()
-                } label: {
-                    Image(systemName: "lasso").tutorialHint(tutorial, steps: [.openLasso])
-                }
-                .buttonStyle(TutorialOverlayButtonStyle(hitDiameter: hitDiameter))
-                .disabled(!tutorial.permits([.openLasso]))
-                .accessibilityLabel(L10n.text("Lasso"))
-                .trackCanvasControl(.canvasToolsMorph, frames: $controls)
-                Spacer()
-            }
-        }
-        if page == .canvas && tutorial.step == .openLayers {
-            HStack {
-                Button {
-                    isMovingCanvas = false
-                    // Animated by the page content only (see `page == .layers`).
-                    player.openLayers()
-                } label: {
-                    Image(systemName: "square.3.layers.3d").tutorialHint(tutorial, steps: [.openLayers])
-                }
-                .buttonStyle(TutorialOverlayButtonStyle(hitDiameter: hitDiameter))
-                .disabled(!tutorial.permits([.openLayers]))
-                .accessibilityLabel(L10n.text("Layers"))
-                .trackCanvasControl(.canvasToolsMorph, frames: $controls)
-                Spacer()
-            }
-        }
-        if showsClearCanvasButton {
-            Group {
-                HStack {
-                    Button {
-                        player.requestClear()
-                    } label: { BroomIcon().tutorialHint(tutorial, steps: [.clearCanvas]) }
-                    .buttonStyle(TutorialOverlayButtonStyle(diameter: GalleryMorphState.buttonDiameter,
-                                                           hitDiameter: hitDiameter))
-                    .disabled(!tutorial.permits([.clearCanvas]))
-                    .accessibilityLabel(L10n.text("Clear canvas"))
-                    .trackCanvasControl(.clear, frames: $controls)
-                    Spacer()
-                }
-            }
-            .transition(.opacity)
-        }
     }
 }
 
@@ -1385,215 +1033,6 @@ private struct TutorialHintHeightKey: PreferenceKey {
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
-    }
-}
-
-/// Prepare the paper before starting the demonstration. Removing this view on
-/// first contact removes the dimming immediately and cancels the pending guide.
-private struct TutorialCirclePresentation: View {
-    let guideHeight: CGFloat
-    let isFadingAttempt: Bool
-    @State private var paperOpacity = 0.0
-    @State private var isGuideReady = false
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Color.white.opacity(paperOpacity)
-            if isGuideReady && !isFadingAttempt {
-                TutorialCircleGuide()
-                    .frame(height: guideHeight)
-            }
-        }
-        .task {
-            do {
-                // Start alongside the failed stroke fade, using the same delay and duration.
-                try await Task.sleep(for: .milliseconds(20))
-                withAnimation(.easeOut(duration: 0.22)) { paperOpacity = 0.5 }
-                try await Task.sleep(for: .milliseconds(220))
-                try Task.checkCancellation()
-                isGuideReady = true
-            } catch { }
-        }
-    }
-}
-
-/// A display-only demonstration; never adds strokes to the practice drawing.
-private struct TutorialCircleGuide: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var startedAt = Date()
-
-    // Use the same red swatch as the tutorial's color picker.
-    private var ink: Color {
-        InkPreset.all.first { $0.nameKey == "Red" }?.color ?? .red
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-            let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
-            let phase = elapsed.truncatingRemainder(dividingBy: 4.4)
-            let drawn = min(1, max(0, (phase - 0.4) / 1.8))
-            // Match the real recognizer's half-second hold before straightening.
-            let straightened = min(1, max(0, (phase - 2.7) / 0.25))
-            let visibility = min(1, max(0, (4.4 - phase) / 0.4))
-            Canvas { context, size in
-                // Keep the entire loop and contact marker below the clock and
-                // above the coach card, even on the smallest watch viewport.
-                let top = min(50.0, size.height * 0.5)
-                let bottom = max(top, size.height - 12)
-                let radiusX = size.width * 0.27
-                let radiusY = min(radiusX * 0.65, max(0, (bottom - top) / 2 - 11) / 1.1)
-                let center = CGPoint(x: size.width / 2, y: (top + bottom) / 2)
-                var path = Path()
-                let count = max(1, Int(drawn * 160))
-                for index in 0...count {
-                    let fraction = min(drawn, Double(index) / 160)
-                    let point = point(at: fraction, radiusX: radiusX, radiusY: radiusY, center: center,
-                                      straightened: straightened)
-                    if index == 0 { path.move(to: point) }
-                    else { path.addLine(to: point) }
-                }
-                context.opacity = visibility
-                context.stroke(path, with: .color(ink),
-                               style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                let finger = point(at: drawn, radiusX: radiusX, radiusY: radiusY, center: center,
-                                   straightened: straightened)
-                // A stationary contact marker makes the hold visible after the loop closes.
-                if phase >= 0.4 && phase < 3.15 {
-                    let holding = drawn == 1 && straightened == 0
-                    let pulse = holding && !reduceMotion ? 1 + 0.15 * sin((phase - 2.2) * .pi * 4) : 1
-                    let marker = CGRect(x: finger.x - 8 * pulse, y: finger.y - 8 * pulse,
-                                        width: 16 * pulse, height: 16 * pulse)
-                    context.fill(Path(ellipseIn: marker), with: .color(.white.opacity(0.35)))
-                    context.stroke(Path(ellipseIn: marker), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
-                }
-            }
-            .onChange(of: straightened == 1) { _, isCircle in
-                // Match real shape recognition, once when each animated circle finishes snapping.
-                guard isCircle, !reduceMotion else { return }
-                WKInterfaceDevice.current().play(.click)
-            }
-        }
-        .onAppear { startedAt = Date() }
-    }
-
-    private func point(at fraction: Double, radiusX: CGFloat, radiusY: CGFloat, center: CGPoint,
-                       straightened: Double) -> CGPoint {
-        let angle = fraction * .pi * 2 - .pi / 2
-        // Periodic deviations close naturally, like a slightly uneven hand-drawn loop.
-        let wobble = 1 + (1 - straightened)
-            * (0.065 * sin(angle * 3 + 0.7) + 0.035 * sin(angle * 7 - 0.4))
-        return CGPoint(x: center.x + radiusX * wobble * cos(angle),
-                       y: center.y + radiusY * wobble * sin(angle))
-    }
-}
-
-/// The guide is separate from the document and disappears when the user touches the canvas.
-private struct TutorialLassoPresentation: View {
-    let guideHeight: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var paperOpacity = 0.0
-    @State private var showsGuide = false
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Color.white.opacity(paperOpacity)
-            if showsGuide {
-                TutorialLassoGuide()
-                    .frame(height: guideHeight)
-                    .transition(.opacity)
-            }
-        }
-        .task {
-            do {
-                try await Task.sleep(for: .milliseconds(20))
-                withAnimation(.easeInOut(duration: 0.25)) { paperOpacity = 0.6 }
-                try await Task.sleep(for: .milliseconds(250))
-                try Task.checkCancellation()
-                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { showsGuide = true }
-            } catch {}
-        }
-    }
-}
-
-private struct TutorialLassoGuide: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var startedAt = Date()
-
-    private func eased(_ value: Double) -> Double {
-        let t = min(1, max(0, value))
-        return t * t * (3 - 2 * t)
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-            let phase = max(0, timeline.date.timeIntervalSince(startedAt)).truncatingRemainder(dividingBy: 6)
-            let drawn = eased((phase - 0.5) / 1.8)
-            let selected = eased((phase - 2.5) / 0.3)
-            let moved = eased((phase - 3.2) / 1.2)
-            let visibility = eased(phase / 0.3) * (1 - eased((phase - 5.3) / 0.7))
-            Canvas { context, size in
-                let top = min(50.0, size.height * 0.5)
-                let availableHeight = max(0, size.height - top - 16)
-                let radiusX = min(size.width * 0.24, availableHeight * 0.65)
-                let radiusY = min(radiusX * 0.7, availableHeight * 0.34)
-                let center = CGPoint(x: size.width * 0.43, y: top + availableHeight * 0.55)
-                let translation = CGAffineTransform(translationX: moved * size.width * 0.17,
-                                                    y: -moved * availableHeight * 0.16)
-                let ink = Color(red: 0.20, green: 0.43, blue: 1)
-                context.opacity = visibility
-
-                // A small wave is the imaginary artwork being selected and moved.
-                var artwork = Path()
-                for index in 0...60 {
-                    let t = CGFloat(index) / 60
-                    let point = CGPoint(x: center.x + (t - 0.5) * radiusX * 1.3,
-                                        y: center.y + sin(t * .pi * 3) * radiusY * 0.35)
-                    if index == 0 { artwork.move(to: point) } else { artwork.addLine(to: point) }
-                }
-                context.stroke(artwork.applying(translation), with: .color(ink),
-                               style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-
-                var loop = Path()
-                for index in 0...120 {
-                    let fraction = min(drawn, Double(index) / 120)
-                    let angle = fraction * .pi * 2 - .pi / 2
-                    let wobble = 1 + 0.035 * sin(angle * 3)
-                    let point = CGPoint(x: center.x + cos(angle) * radiusX * wobble,
-                                        y: center.y + sin(angle) * radiusY * wobble)
-                    if index == 0 { loop.move(to: point) } else { loop.addLine(to: point) }
-                    if fraction == drawn { break }
-                }
-                var outlineContext = context
-                outlineContext.opacity *= 1 - selected
-                // Match the real lasso's dotted white underlay and gray trail.
-                outlineContext.stroke(loop, with: .color(.white.opacity(0.8)),
-                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round, dash: [0.1, 4]))
-                outlineContext.stroke(loop, with: .color(.gray),
-                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: [0.1, 4]))
-
-                let bounds = CGRect(x: center.x - radiusX * 0.72, y: center.y - radiusY * 0.5,
-                                    width: radiusX * 1.44, height: radiusY).applying(translation)
-                var selectionContext = context
-                selectionContext.opacity *= selected
-                selectionContext.stroke(Path(bounds), with: .color(ink), lineWidth: 1)
-                for point in WatchLassoGeometry.handles(bounds) {
-                    let handle = Path(ellipseIn: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5))
-                    selectionContext.fill(handle, with: .color(Color(red: 0.16, green: 0.67, blue: 0.87)))
-                    selectionContext.stroke(handle, with: .color(.white), lineWidth: 1)
-                }
-                if phase >= 3.2 && phase < 4.6 {
-                    let finger = center.applying(translation)
-                    let marker = Path(ellipseIn: CGRect(x: finger.x - 7, y: finger.y - 7, width: 14, height: 14))
-                    context.fill(marker, with: .color(.white.opacity(0.5)))
-                    context.stroke(marker, with: .color(.gray.opacity(0.7)), lineWidth: 1.5)
-                }
-            }
-            .onChange(of: phase >= 3.2 && phase < 4.6) { _, isGrabbing in
-                guard isGrabbing, !reduceMotion else { return }
-                WKInterfaceDevice.current().play(.click)
-            }
-        }
-        .onAppear { startedAt = Date() }
     }
 }
 
@@ -1689,89 +1128,5 @@ private extension TutorialPlayerView {
     var remainingChapters: [TutorialChapter] {
         guard let chapter = tutorial.chapter, let index = chapters.firstIndex(of: chapter) else { return [] }
         return Array(chapters[(index + 1)...])
-    }
-}
-
-// MARK: - Layers corners
-
-/// Back and + of the Layers pages, and their transparent placeholders on the canvas step that
-/// opens them. Canvas material: the whole button is drawn here, so it can stay invisible while
-/// the toolbar moves the item. The canvas hides the clock, so its corners sit higher than the
-/// Layers pages' and the toolbar slides the held item down as the page opens (about 17 pt on
-/// the 49 mm simulator). With native chrome the system circle appeared in place but the icon
-/// inside slid in from the corner; here the button appears once the item has arrived.
-private struct LayersCornerStyle: ViewModifier {
-    let isPage: Bool
-    let isLeavingPage: Bool
-    let reduceMotion: Bool
-    @State private var isRevealed = false
-
-    /// The toolbar's own move of the item, measured at about 0.4 s.
-    private static let toolbarSettleDelay: Duration = .milliseconds(420)
-
-    func body(content: Content) -> some View {
-        content
-            .watchToolbarButtonStyle(diameter: MorphPanelGeometry.buttonDiameter,
-                                     usesCanvasMaterial: true, hidesNativeChrome: !isPage)
-            .opacity(isRevealed && !isLeavingPage ? 1 : 0)
-            .scaleEffect(isRevealed || reduceMotion ? 1 : 0.5)
-            .animation(.easeInOut(duration: reduceMotion ? 0.15 : TutorialChromeFade.duration),
-                       value: isRevealed)
-            // The circle leaves with the page, as the icon does through `tutorialChromeFade`.
-            .animation(.easeInOut(duration: reduceMotion ? 0.15 : TutorialChromeFade.duration),
-                       value: isLeavingPage)
-            .task(id: isPage) {
-                guard isPage else { isRevealed = false; return }
-                do { try await Task.sleep(for: Self.toolbarSettleDelay) } catch { return }
-                isRevealed = true
-            }
-    }
-}
-
-// MARK: - Tutorial chrome fade
-
-/// Native toolbar items are inserted and removed without animation. In the tutorial a
-/// page's top buttons fade in when the page appears and fade out before it leaves:
-/// the player sets `tutorialChromeHidden`, waits for the fade, then changes the page.
-struct TutorialChromeFade: ViewModifier {
-    @Environment(\.tutorialChromeHidden) private var isHidden
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isRevealed = false
-
-    func body(content: Content) -> some View {
-        let shows = isRevealed && !isHidden
-        // The animation is scoped to the opacity and scale: a withAnimation in onAppear
-        // also animated the toolbar's first layout, so the button flew in from the edge.
-        content
-            .animation(.easeInOut(duration: reduceMotion ? 0.15 : TutorialChromeFade.duration)) { view in
-                view
-                    // Grows in place from its centre, as a newly shown button does.
-                    .scaleEffect(shows || reduceMotion ? 1 : 0.5)
-                    .opacity(shows ? 1 : 0)
-            }
-            .onAppear { isRevealed = true }
-            .onDisappear { isRevealed = false }
-    }
-
-    /// Matches the page crossfade, so buttons and page arrive and leave together.
-    static let duration: Double = 0.25
-}
-
-extension View {
-    /// Applies only in the tutorial; the editor's toolbar keeps its own behavior.
-    @ViewBuilder func tutorialChromeFade(_ isActive: Bool = true) -> some View {
-        if isActive { modifier(TutorialChromeFade()) } else { self }
-    }
-}
-
-private struct TutorialChromeHiddenKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    /// The tutorial page is leaving; its top buttons fade out with it.
-    var tutorialChromeHidden: Bool {
-        get { self[TutorialChromeHiddenKey.self] }
-        set { self[TutorialChromeHiddenKey.self] = newValue }
     }
 }
