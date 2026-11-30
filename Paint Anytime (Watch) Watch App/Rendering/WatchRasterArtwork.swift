@@ -22,9 +22,6 @@ struct WatchRasterArtwork: View {
     var fit: CGFloat = 1
     /// Lets the touch handler queue live frames directly (Direct submit).
     var liveSubmitter: LiveFrameSubmitter? = nil
-    /// The rasters on screen whose document frames show together; nil publishes each
-    /// frame when ready. See `FrameActivation`.
-    var activation: FrameActivation? = nil
     /// The live ink tip is drawn above every layer, so the caller allows it only when
     /// nothing covers or clips the live layer: topmost, fully opaque, not alpha-locked.
     var allowsInkTip = false
@@ -100,8 +97,7 @@ struct WatchRasterArtwork: View {
                         pixelGridScale: pixelGridScale, selectionViewport: selectionViewport,
                         onSelectionShown: onSelectionShown, onSelectionPrepared: onSelectionPrepared,
                         holdsSelectionFrame: holdsSelectionFrame,
-                        liveSubmitter: liveSubmitter, activation: activation,
-                        allowsInkTip: allowsInkTip && selectionPreview == nil)
+                        liveSubmitter: liveSubmitter, allowsInkTip: allowsInkTip && selectionPreview == nil)
         }
         .task(id: zoom) {
             do {
@@ -141,7 +137,6 @@ struct WatchRasterArtwork: View {
         var onSelectionPrepared: (UUID) -> Void
         let holdsSelectionFrame: Bool
         var liveSubmitter: LiveFrameSubmitter?
-        var activation: FrameActivation?
         var allowsInkTip: Bool
 
         @StateObject private var frames = CanvasFrameQueue()
@@ -325,7 +320,6 @@ struct WatchRasterArtwork: View {
             let _ = TutorialDebug.trace("raster.frame.body", "strokes=\(strokes.count) imageReady=\(frames.frame != nil)")
             let _ = RenderDiagnostics.bodyEvaluated()
             let _ = registerLiveSubmitter()
-            let _ = registerActivation()
             Group {
                 if let frame = displayFrame, showsRegionFrame {
                     artwork(frame)
@@ -410,15 +404,6 @@ struct WatchRasterArtwork: View {
         /// Hand the touch handler a closure with this body's layout and document, so a
         /// live frame can be queued without waiting for the `.task(id:)` hop. Assigning a
         /// plain property during body publishes nothing and invalidates no view.
-        /// Joins or leaves the group of rasters on screen; plain properties only, as above.
-        private func registerActivation() {
-            if let registered = frames.activation, registered !== activation {
-                registered.unregister(frames)
-            }
-            frames.activation = activation
-            activation?.register(frames)
-        }
-
         private func registerLiveSubmitter() {
             // A raster that stops drawing the live stroke must stop taking direct submits.
             if let registered = frames.liveRegistration, registered !== liveSubmitter {
@@ -450,8 +435,8 @@ struct WatchRasterArtwork: View {
 /// (Chromium's pending → active tree), a round hands one sample to every raster that
 /// does not show it yet and publishes their frames in the same main-actor turn once all
 /// are rendered. The next round starts with the newest sample: the stroke advances at
-/// the pace of the slowest tile, never torn. Document frames (the commit after lift,
-/// Undo/Redo) are shown together by `FrameActivation`.
+/// the pace of the slowest tile, never torn. The first frame after lift (the committed
+/// stroke) is held the same way, so no tile shows the whole stroke next to a live frame.
 ///
 /// Direct submit: the touch handler starts a round in the same run-loop pass that applied
 /// the sample. The `.task(id:)` submit of a live raster only offers its sample here.
@@ -490,10 +475,15 @@ final class LiveFrameSubmitter {
     private var round: Round?
     private var roundNumber: UInt64 = 0
     private var shown: [ObjectIdentifier: Shown] = [:]
+    /// Document frames held after lift: queue → the document revision rendered.
+    private var commits: [ObjectIdentifier: UInt64] = [:]
+    private var commitDeadline: Task<Void, Never>?
 
     /// A raster that does not finish a round (a tile far slower than the rest, or a lost
     /// job) stops holding back the others; its frame shows when it catches up.
     private static let roundTimeout: Duration = .milliseconds(800)
+    /// The committed frames show at the latest this long after the first is ready.
+    private static let commitTimeout: Duration = .milliseconds(300)
 
     func submitLive(_ stroke: Stroke?, revision: UInt64, strokeID: UInt64) {
         guard RenderStageSwitches.isOn(.directSubmit), let stroke else { return }
@@ -528,6 +518,7 @@ final class LiveFrameSubmitter {
         let id = ObjectIdentifier(queue)
         members[id] = nil
         shown[id] = nil
+        commits[id] = nil
         _ = round?.waiting.remove(id)
         scheduleSettle()
     }
@@ -599,6 +590,7 @@ final class LiveFrameSubmitter {
             if current.waiting.contains(id) { continue }
             if queue.releaseHeldLive() {
                 shown[id] = Shown(strokeID: current.strokeID, revision: current.revision, queue: ref)
+                commits[id] = nil
             }
         }
         startRoundIfIdle()
@@ -608,76 +600,58 @@ final class LiveFrameSubmitter {
         Task { @MainActor [weak self] in
             guard let self else { return }
             if let round = self.round, round.waiting.isEmpty { self.completeRound() }
-        }
-    }
-}
-
-/// Document frames of the rasters on screen (the zoom tiles over the view and the paper
-/// where it shows), activated together.
-///
-/// A document change (Undo/Redo, the commit after lift, any edit) reaches every raster in
-/// the same body evaluation, but each renders it in its own queue: published as each
-/// finished, the change appeared tile by tile across the grid. Like a compositor that
-/// activates a new tree only once the tiles it needs are rasterized, each member holds
-/// its first frame of a new document state until every member has settled on the newest
-/// one (nothing queued or rendering, latest request at that revision), then all publish
-/// in one main-actor turn. A member that is too slow stops holding back the rest after
-/// `timeout`. Live stroke frames are coordinated by `LiveFrameSubmitter` instead.
-@MainActor
-final class FrameActivation {
-    private struct Member { weak var queue: CanvasFrameQueue? }
-    private var members: [ObjectIdentifier: Member] = [:]
-    private var deadline: Task<Void, Never>?
-
-    /// A frame of a new state shows at the latest this long after the first one is held.
-    private static let timeout: Duration = .milliseconds(500)
-
-    fileprivate func register(_ queue: CanvasFrameQueue) {
-        members[ObjectIdentifier(queue)] = Member(queue: queue)
-    }
-
-    /// Called during body evaluation (the raster left the screen or the group): its held
-    /// frame and the others' check wait for the next turn.
-    fileprivate func unregister(_ queue: CanvasFrameQueue) {
-        guard members.removeValue(forKey: ObjectIdentifier(queue)) != nil else { return }
-        Task { @MainActor [weak self] in
-            queue.releaseHeldDocument()
-            self?.check()
+            self.settleCommits()
         }
     }
 
-    fileprivate func isMember(_ queue: CanvasFrameQueue) -> Bool {
-        members[ObjectIdentifier(queue)] != nil
+    // MARK: Commit after lift
+
+    /// The stroke whose live frame `queue` shows, if any.
+    fileprivate func shownStroke(of queue: CanvasFrameQueue) -> UInt64? {
+        shown[ObjectIdentifier(queue)]?.strokeID
     }
 
-    /// A member holds a frame of a new document state.
-    fileprivate func held() {
-        if deadline == nil {
-            deadline = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: Self.timeout)
+    /// A raster that showed a live frame of `strokeID` rendered its first document frame
+    /// since and holds it. False: publish it now.
+    fileprivate func commitReady(_ queue: CanvasFrameQueue, strokeID: UInt64, documentRevision: UInt64) -> Bool {
+        let id = ObjectIdentifier(queue)
+        guard shown[id]?.strokeID == strokeID else { return false }
+        commits[id] = documentRevision
+        if commitDeadline == nil {
+            commitDeadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.commitTimeout)
                 guard let self, !Task.isCancelled else { return }
-                self.deadline = nil
-                self.releaseAll()
+                self.releaseCommits()
             }
         }
-        check()
+        settleCommits()
+        return true
     }
 
-    /// Releases the held frames once every member has settled on the newest state.
-    fileprivate func check() {
-        let queues = members.values.compactMap(\.queue)
-        guard queues.contains(where: \.holdsDocumentFrame) else { return }
-        // A member whose `.task(id:)` has not queued the new revision yet still requests
-        // the old one: it is not settled, even with nothing queued.
-        let target = queues.map(\.requestedDocumentRevision).max() ?? 0
-        guard queues.allSatisfy({ $0.isSettled(at: target) }) else { return }
-        releaseAll()
+    /// The queue published a document frame: it no longer shows a live one.
+    fileprivate func showsDocument(_ queue: CanvasFrameQueue) {
+        let id = ObjectIdentifier(queue)
+        guard shown.removeValue(forKey: id) != nil else { return }
+        commits[id] = nil
     }
 
-    private func releaseAll() {
-        deadline?.cancel()
-        deadline = nil
-        for queue in members.values.compactMap(\.queue) { queue.releaseHeldDocument() }
+    /// Released together once every raster still showing a live frame of a stroke that
+    /// is being committed holds its document frame.
+    private func settleCommits() {
+        guard !commits.isEmpty else { return }
+        let strokes = Set(commits.keys.compactMap { shown[$0]?.strokeID })
+        let waiting = shown.contains { id, entry in
+            entry.queue.queue != nil && strokes.contains(entry.strokeID) && commits[id] == nil
+        }
+        if !waiting { releaseCommits() }
+    }
+
+    private func releaseCommits() {
+        commitDeadline?.cancel()
+        commitDeadline = nil
+        let queues = commits.keys.compactMap { shown[$0]?.queue.queue }
+        commits = [:]
+        for queue in queues { queue.releaseHeldCommit() }
     }
 }
 
@@ -913,11 +887,8 @@ private final class CanvasFrameQueue: ObservableObject {
     private weak var gate: LiveFrameSubmitter?
     /// A rendered round frame, published when every raster of the round has one.
     private var heldLive: (frame: WatchBitmapRenderer.ScreenFrame?, job: Job)?
-    /// A frame of a new document state, published with those of the other rasters on
-    /// screen; see `FrameActivation`.
-    private var heldDocument: (frame: WatchBitmapRenderer.ScreenFrame?, job: Job)?
-    /// The group this raster's document frames activate with, nil when it is not on screen.
-    var activation: FrameActivation?
+    /// The first document frame after a live one, published with those of the other rasters.
+    private var heldCommit: (frame: WatchBitmapRenderer.ScreenFrame?, job: Job)?
     private var pending: Job?
     private var latest: Job?
     private var worker: Task<Void, Never>?
@@ -1011,9 +982,8 @@ private final class CanvasFrameQueue: ObservableObject {
         return result
     }
 
-    /// After render: a round frame waits for the other live rasters (`LiveFrameSubmitter`),
-    /// a frame of a new document state for the other rasters on screen (`FrameActivation`);
-    /// any other frame publishes now.
+    /// After render: a round frame or the first document frame after a live one waits for
+    /// the other rasters (`LiveFrameSubmitter`); any other frame publishes now.
     private func finish(_ next: WatchBitmapRenderer.ScreenFrame?, for job: Job) {
         if job.gated {
             heldLive = (next, job)
@@ -1021,52 +991,36 @@ private final class CanvasFrameQueue: ObservableObject {
             if gate?.finished(self, strokeID: job.activeStrokeID, revision: job.activeStrokeRevision) != true {
                 heldLive = nil
             }
-            activation?.check()
             return
         }
-        // A new document state over a frame on screen: another revision, or the live
-        // stroke after lift (committed, or gone without a commit).
-        if job.activeStroke == nil, job.selectionPreview == nil, let activation, activation.isMember(self),
-           frame != nil, frameKey?.documentRevision != job.key.documentRevision || displayedStrokeID != nil {
-            heldDocument = (next, job)
-            activation.held()
+        if job.activeStroke == nil, job.selectionPreview == nil, let gate,
+           let strokeID = gate.shownStroke(of: self) {
+            heldCommit = (next, job)
+            if !gate.commitReady(self, strokeID: strokeID, documentRevision: job.key.documentRevision) {
+                releaseHeldCommit()
+            }
             return
         }
         publish(next, for: job)
-        activation?.check()
-    }
-
-    /// Something to release for `FrameActivation`.
-    var holdsDocumentFrame: Bool { heldDocument != nil }
-
-    /// The document revision this raster was last asked for.
-    var requestedDocumentRevision: UInt64 {
-        latest?.key.documentRevision ?? frameKey?.documentRevision ?? 0
-    }
-
-    /// Nothing queued or rendering, and the last request is at `target` or newer (or a
-    /// live or lasso frame, coordinated elsewhere).
-    func isSettled(at target: UInt64) -> Bool {
-        guard pending == nil, running == nil else { return false }
-        guard let latest else { return true }
-        if latest.activeStroke != nil || latest.selectionPreview != nil { return true }
-        return latest.key.documentRevision >= target
     }
 
     /// Publishes the held round frame; false when there was none (failed or dropped).
     fileprivate func releaseHeldLive() -> Bool {
         guard let held = heldLive else { return false }
         heldLive = nil
-        // A newer live frame replaces a document frame still waiting.
-        heldDocument = nil
+        // A newer live frame replaces the document frame waiting after an earlier stroke.
+        heldCommit = nil
         publish(held.frame, for: held.job)
         return true
     }
 
-    fileprivate func releaseHeldDocument() {
-        guard let held = heldDocument else { return }
-        heldDocument = nil
+    fileprivate func releaseHeldCommit() {
+        guard let held = heldCommit else { return }
+        heldCommit = nil
         publish(held.frame, for: held.job)
+        // Also when the frame was outdated: a newer document frame follows, and a stale
+        // entry would make the next commit wait for this raster.
+        gate?.showsDocument(self)
     }
 
     /// Publish stage: hand a still-current frame to SwiftUI.
@@ -1083,7 +1037,10 @@ private final class CanvasFrameQueue: ObservableObject {
             // Ink tip bookkeeping: which samples the displayed bitmap already contains.
             displayedStrokeID = job.activeStroke?.id
             displayedPointCount = job.activeStroke?.points.count ?? 0
-            if job.activeStroke == nil { heldTipStroke = nil }
+            if job.activeStroke == nil {
+                heldTipStroke = nil
+                gate?.showsDocument(self)
+            }
             // Plain property, set before the published frame that re-evaluates the body.
             frameKey = job.key
             frameSessionID = job.selectionPreview?.sessionID
@@ -1139,10 +1096,8 @@ private final class CanvasFrameQueue: ObservableObject {
         liveRegistration?.unregister(self)
         liveRegistration = nil
         gate?.forget(self)
-        activation?.unregister(self)
-        activation = nil
         heldLive = nil
-        heldDocument = nil
+        heldCommit = nil
         generation &+= 1
         preparationID = UUID()
         preparedFrame = nil
