@@ -117,9 +117,21 @@ struct PhoneHomeView: View {
                 // area, so with the bar's button the header ignores that area
                 // and centers the title on the button instead.
                 let titleMidY = verticalBarIsLeading ? nil : barButtonMidY
+                let startsAtWindowTop = titleMidY != nil
                 PhoneGalleryHeader(menu: verticalBarIsLeading ? galleryMoreMenu : nil,
                                    titleMidY: titleMidY)
-                    .ignoresSafeArea(.container, edges: titleMidY == nil ? [] : .top)
+                    // The header's bottom edge in window space; the gallery
+                    // viewport starts at the window top. Ignoring the top safe
+                    // area draws the header from the window top, but its reported
+                    // frame keeps the bar's offset (about 116 pt on iPhone), which
+                    // left that much empty space above the grid. The header pads
+                    // its title from the window top, so its height is its bottom.
+                    .onGeometryChange(for: CGFloat.self) { header in
+                        startsAtWindowTop ? header.size.height : header.frame(in: .global).maxY
+                    } action: { bottom in
+                        if galleryHeaderBottom != bottom { galleryHeaderBottom = bottom }
+                    }
+                    .ignoresSafeArea(.container, edges: startsAtWindowTop ? .top : [])
                     .background {
                         // The bar turns the menu into a UIKit bar button, so it
                         // cannot be measured; it is centered in the bar instead.
@@ -127,14 +139,6 @@ struct PhoneHomeView: View {
                             PhoneNavigationBarMidYReader(midY: $barButtonMidY)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
-                        }
-                    }
-                    .background {
-                        // The header's bottom edge in window space, which includes
-                        // the status bar; the gallery viewport starts at the window top.
-                        GeometryReader { header in
-                            Color.clear.preference(key: PhoneGalleryHeaderHeightKey.self,
-                                                   value: header.frame(in: .global).maxY)
                         }
                     }
             }
@@ -146,9 +150,6 @@ struct PhoneHomeView: View {
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoshopImport != nil)
-            .onPreferenceChange(PhoneGalleryHeaderHeightKey.self) { bottom in
-                if galleryHeaderBottom != bottom { galleryHeaderBottom = bottom }
-            }
             .refreshable { photoInbox.synchronize() }
             .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg]) { result in
                 switch result {
