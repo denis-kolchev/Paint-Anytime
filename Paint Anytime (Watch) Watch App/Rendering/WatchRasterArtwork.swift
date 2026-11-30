@@ -71,6 +71,9 @@ struct WatchRasterArtwork: View {
         let origin: CGPoint
         let size: CGSize
         let scale: CGFloat
+
+        /// A hashable identity for `.id` and `.task(id:)`.
+        var identity: [CGFloat] { [origin.x, origin.y, size.width, size.height, scale] }
     }
 
     private func key(paperSize: CGSize) -> WatchBitmapRenderer.CacheKey {
@@ -614,7 +617,7 @@ private struct InkTipOverlay: View {
 /// Each tile drawing the live stroke in its own frame replayed the whole stroke per tile
 /// and published at its own pace, so the stroke looked cut along the tile grid; holding
 /// the tiles back to one pace made input lag. Here the tiles keep the committed document
-/// and the stroke has one geometry for the whole view (`VectorStrokeOverlayModel`).
+/// and the stroke has one geometry for the whole view (`TileStrokeRouting`).
 /// The caller allows it only where the ink tip is allowed: nothing covers, fades or
 /// clips the stroke's layer.
 struct VectorStrokeOverlay: View {

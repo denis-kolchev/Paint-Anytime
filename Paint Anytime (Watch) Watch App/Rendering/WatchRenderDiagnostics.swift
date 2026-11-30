@@ -31,6 +31,9 @@ nonisolated enum RenderStage: Int, CaseIterable, Sendable {
     /// Zoom tiles: opaque vector brushes are drawn once, as vector geometry above every
     /// tile, instead of by each tile in its own frame (`VectorStrokeOverlay`).
     case vectorStrokeOverlay
+    /// Zoom tiles: other brushes are drawn by one region raster over the visible area,
+    /// kept warm on the tiles' pixel grid, instead of by each tile (`TileStrokeRouting`).
+    case viewportStrokeRaster
 
     /// Shipping behaviour: every stage on (incremental grains and pixel fill since 2026-11-06).
     var isDefaultOn: Bool { true }
@@ -42,6 +45,7 @@ nonisolated enum RenderStage: Int, CaseIterable, Sendable {
         case .incrementalDryGrains: "Incremental dry grains"
         case .pixelDryFill: "Pixel dry fill"
         case .vectorStrokeOverlay: "Vector stroke over tiles"
+        case .viewportStrokeRaster: "Viewport stroke raster"
         }
     }
 
@@ -52,6 +56,7 @@ nonisolated enum RenderStage: Int, CaseIterable, Sendable {
         case .incrementalDryGrains: "Off: per-tile grain search. From the next stroke"
         case .pixelDryFill: "With incremental grains. Off: Core Graphics fills grains. From the next stroke"
         case .vectorStrokeOverlay: "Off: each zoom tile draws the stroke. From the next stroke"
+        case .viewportStrokeRaster: "Off: each zoom tile draws other brushes, no extra raster. From the next stroke"
         }
     }
 }
