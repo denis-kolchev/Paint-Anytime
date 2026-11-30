@@ -348,6 +348,19 @@ struct WatchCanvasView: View {
                         // behind an Undo or Redo give way to the paper, which recalls that state
                         // from its history frames, instead of showing the old one cell by cell.
                         let staleTiles = liveRegion != nil ? strokeRouting.staleTiles : []
+                        // Transparent paper: a raster's transparent pixels show the one below, which
+                        // holds the same picture softer (paper, a lower tile scale) or older. Drawn
+                        // twice, translucent ink looked denser and edges soft until the viewport
+                        // raster covered the view. Each raster is clipped to where none above it
+                        // shows a frame; over opaque paper every raster is opaque and nothing is cut.
+                        let transparentPaper = controller.document.effectiveBackgroundColor.w < 1
+                        let visibleTiles = transparentPaper && !hidesBelowViewport
+                            ? shownTiles.filter { !staleTiles.contains($0.id) } : []
+                        let regionHoles: [CGRect] = transparentPaper && viewportRasterShown
+                            ? liveRegion.map { [CGRect(origin: $0.origin, size: $0.size)] } ?? [] : []
+                        let currentTileHoles = visibleTiles.filter { $0.id.scale == tileSet.tileScale }.map(\.rect)
+                        let paperClip = RasterClip(bounds: CGRect(origin: .zero, size: paperSize),
+                                                   holes: visibleTiles.map(\.rect) + regionHoles, scale: 1)
                         // The ink tip draws above its own raster only: the paper's while it is live,
                         // else the tile under the newest sample.
                         let tipTile: RegionTile.ID? = paperIsLive ? nil : controller.activeStroke?.points.last.flatMap { last in
@@ -379,6 +392,7 @@ struct WatchCanvasView: View {
                             .frame(width: paperSize.width, height: paperSize.height)
                             // Under the viewport raster only its checkerboard background stays.
                             .opacity(hidesBelowViewport ? 0 : 1)
+                            .clipShape(paperClip)
                             .overlay {
                                 if let failedCircleImage {
                                     Image(decorative: failedCircleImage, scale: displayScale)
@@ -436,6 +450,11 @@ struct WatchCanvasView: View {
                                         pixelGridScale: pixelGridScale)
                                         .opacity(shownIDs.contains(tile.id) && !hidesBelowViewport
                                                  && !staleTiles.contains(tile.id) ? 1 : 0)
+                                        // A tile of the fallback scale lies under the current one.
+                                        .clipShape(RasterClip(bounds: CGRect(origin: .zero, size: paperSize),
+                                            holes: tile.id.scale == tileSet.tileScale ? regionHoles
+                                                : regionHoles + currentTileHoles,
+                                            scale: screenScale))
                                 }
                             }
                             .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
