@@ -127,6 +127,27 @@
         alt="Paint Anytime iPhone app"
       >
     </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/iPhone/IMG_6753.PNG"
+        width="157"
+        alt="Paint Anytime iPhone app, screenshot 2"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/iPhone/IMG_6754.PNG"
+        width="157"
+        alt="Paint Anytime iPhone app, screenshot 3"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/iPhone/IMG_6756.PNG"
+        width="157"
+        alt="Paint Anytime iPhone app, screenshot 4"
+      >
+    </td>
   </tr>
 </table>
 
