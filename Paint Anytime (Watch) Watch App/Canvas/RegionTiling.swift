@@ -26,13 +26,26 @@ enum RegionTiling {
         pow(2, (log2(scale) * 2).rounded() / 2)
     }
 
+    /// Pixels each tile reaches into its neighbours. Tiles shown at a fractional screen
+    /// scale (zooming, or a scale off the screen's) meet inside a screen pixel that each
+    /// covers only in part, so the seam came out translucent and the paper below showed
+    /// through (its softer picture; before tiles carried the checkerboard over transparent
+    /// paper, the checkerboard as a light grid). Two
+    /// pixels keep every seam pixel fully covered by at least one tile down to tiles shown
+    /// at half a screen pixel per pixel; the neighbours hold the same picture there.
+    static let overlapPixels: CGFloat = 2
+
     /// The tile of `id`, clipped to the paper's pixels at its scale; nil past the paper.
+    /// It overlaps its neighbours by `overlapPixels`.
     static func tile(_ id: RegionTile.ID, paper: CGSize) -> RegionTile? {
         let scale = id.scale
         let width = ceil(paper.width * scale), height = ceil(paper.height * scale)
-        let minX = CGFloat(id.column) * tilePixels, minY = CGFloat(id.row) * tilePixels
-        let maxX = min(width, minX + tilePixels), maxY = min(height, minY + tilePixels)
-        guard id.column >= 0, id.row >= 0, maxX > minX, maxY > minY else { return nil }
+        let cellX = CGFloat(id.column) * tilePixels, cellY = CGFloat(id.row) * tilePixels
+        guard id.column >= 0, id.row >= 0, cellX < width, cellY < height else { return nil }
+        let minX = max(0, cellX - overlapPixels), minY = max(0, cellY - overlapPixels)
+        let maxX = min(width, cellX + tilePixels + overlapPixels)
+        let maxY = min(height, cellY + tilePixels + overlapPixels)
+        guard maxX > minX, maxY > minY else { return nil }
         // Slightly under the pixel count, so `ceil(size * scale)` cannot add a column.
         return RegionTile(id: id, region: WatchRasterArtwork.Region(
             origin: CGPoint(x: minX / scale, y: minY / scale),

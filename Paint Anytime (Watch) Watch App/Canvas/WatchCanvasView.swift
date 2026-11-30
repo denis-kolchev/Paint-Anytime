@@ -143,9 +143,9 @@ struct WatchCanvasView: View {
     /// The viewport raster is on screen: it exists, no lasso session shows its own textures,
     /// and it appeared with a frame of the current revision (`TileStrokeRouting.viewportVisible`).
     /// Shown at rest too: it renders every revision as one frame, so an Undo or Redo changes
-    /// the whole view at once instead of tile by tile. Over transparent paper the rasters
-    /// below are hidden while it covers the view (`hidesBelowViewport`), or they would show
-    /// through its transparent pixels.
+    /// the whole view at once instead of tile by tile. Its frames are opaque, also over
+    /// transparent paper (`fillCheckerboard`); while it covers the view the rasters below
+    /// are hidden (`hidesBelowViewport`), which spares compositing them.
     private var showsViewportRaster: Bool {
         strokeRouting.viewportVisible(liveRegion?.identity, revision: controller.documentRevision,
                                       allowed: !lasso.isActive)
@@ -341,26 +341,16 @@ struct WatchCanvasView: View {
                         // Tiles under it are hidden: they render behind it at background priority,
                         // leaving the cores to the raster on screen (Undo shows sooner).
                         let viewportCovers = viewportRasterCovers(visibleRect, paper: paperSize)
-                        // It alone is visible then: the rasters below are hidden (transparent
-                        // paper would show them through its transparent pixels) and keep rendering.
+                        // It alone is visible then: the rasters below are hidden (no compositing)
+                        // and keep rendering. Its edge lies off screen (`liveRegionPlan` pads it).
                         let hidesBelowViewport = viewportCovers
                         // Near it (a pan's edges, a new place before its first frame), tiles still
                         // behind an Undo or Redo give way to the paper, which recalls that state
                         // from its history frames, instead of showing the old one cell by cell.
                         let staleTiles = liveRegion != nil ? strokeRouting.staleTiles : []
-                        // Transparent paper: a raster's transparent pixels show the one below, which
-                        // holds the same picture softer (paper, a lower tile scale) or older. Drawn
-                        // twice, translucent ink looked denser and edges soft until the viewport
-                        // raster covered the view. Each raster is clipped to where none above it
-                        // shows a frame; over opaque paper every raster is opaque and nothing is cut.
-                        let transparentPaper = controller.document.effectiveBackgroundColor.w < 1
-                        let visibleTiles = transparentPaper && !hidesBelowViewport
-                            ? shownTiles.filter { !staleTiles.contains($0.id) } : []
-                        let regionHoles: [CGRect] = transparentPaper && viewportRasterShown
-                            ? liveRegion.map { [CGRect(origin: $0.origin, size: $0.size)] } ?? [] : []
-                        let currentTileHoles = visibleTiles.filter { $0.id.scale == tileSet.tileScale }.map(\.rect)
-                        let paperClip = RasterClip(bounds: CGRect(origin: .zero, size: paperSize),
-                                                   holes: visibleTiles.map(\.rect) + regionHoles, scale: 1)
+                        // Over transparent paper the tiles and the viewport raster carry the
+                        // checkerboard in their frames (`fillCheckerboard`): opaque like over opaque
+                        // paper, they hide what lies below, and the paper fills their seams.
                         // The ink tip draws above its own raster only: the paper's while it is live,
                         // else the tile under the newest sample.
                         let tipTile: RegionTile.ID? = paperIsLive ? nil : controller.activeStroke?.points.last.flatMap { last in
@@ -390,9 +380,8 @@ struct WatchCanvasView: View {
                                 onSelectionPrepared: { lasso.previewPrepared(sessionID: $0) },
                                 holdsSelectionFrame: lasso.isActive && tileSet.isCompleting)
                             .frame(width: paperSize.width, height: paperSize.height)
-                            // Under the viewport raster only its checkerboard background stays.
+                            // Hidden under the viewport raster; its checkerboard background stays.
                             .opacity(hidesBelowViewport ? 0 : 1)
-                            .clipShape(paperClip)
                             .overlay {
                                 if let failedCircleImage {
                                     Image(decorative: failedCircleImage, scale: displayScale)
@@ -450,11 +439,6 @@ struct WatchCanvasView: View {
                                         pixelGridScale: pixelGridScale)
                                         .opacity(shownIDs.contains(tile.id) && !hidesBelowViewport
                                                  && !staleTiles.contains(tile.id) ? 1 : 0)
-                                        // A tile of the fallback scale lies under the current one.
-                                        .clipShape(RasterClip(bounds: CGRect(origin: .zero, size: paperSize),
-                                            holes: tile.id.scale == tileSet.tileScale ? regionHoles
-                                                : regionHoles + currentTileHoles,
-                                            scale: screenScale))
                                 }
                             }
                             .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
