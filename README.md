@@ -58,28 +58,28 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-CD583986-CA33-4B7C-A8FC-039D9A7C0355.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-CD583986-CA33-4B7C-A8FC-039D9A7C0355.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 1"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-18D6E948-7A58-4EBB-991F-9704C5FE5E30.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-18D6E948-7A58-4EBB-991F-9704C5FE5E30.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 2"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-4E3E4793-5295-448D-84D5-496EA4E122A2.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-4E3E4793-5295-448D-84D5-496EA4E122A2.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 3"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-6FBC533E-7009-475F-8647-BEFFEFAD1808.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-6FBC533E-7009-475F-8647-BEFFEFAD1808.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 4"
       >
@@ -88,28 +88,28 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-8C254FDB-0C45-47C7-A118-73F23427EA86.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-8C254FDB-0C45-47C7-A118-73F23427EA86.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 5"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-3ACFD553-215C-4EC5-9906-35309578631F.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-3ACFD553-215C-4EC5-9906-35309578631F.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 6"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-4D2D5F4B-0080-4027-90C2-0D0496BF7369.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-4D2D5F4B-0080-4027-90C2-0D0496BF7369.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 7"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/watch/incoming-EE80BF22-304A-4C77-A428-2D7BC9E92237.PNG"
+        src="images/app%20previews/release%201.2/watch/incoming-EE80BF22-304A-4C77-A428-2D7BC9E92237.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 8"
       >
@@ -122,9 +122,30 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/iPhone/IMG_5912.PNG"
+        src="images/app%20previews/release%201.2/iPhone/IMG_5912.PNG"
         width="157"
         alt="Paint Anytime iPhone app"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="images/app%20previews/release%201.2/iPhone/IMG_6753.PNG"
+        width="157"
+        alt="Paint Anytime iPhone app, screenshot 2"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="images/app%20previews/release%201.2/iPhone/IMG_6754.PNG"
+        width="157"
+        alt="Paint Anytime iPhone app, screenshot 3"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="images/app%20previews/release%201.2/iPhone/IMG_6756.PNG"
+        width="157"
+        alt="Paint Anytime iPhone app, screenshot 4"
       >
     </td>
   </tr>
@@ -135,14 +156,14 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/Duo/duo-inner.png"
+        src="images/app%20previews/release%201.2/Duo/duo-inner.png"
         width="483"
         alt="Paint Anytime on iPhone Duo, inner screen"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/Duo/duo-outer.png"
+        src="images/app%20previews/release%201.2/Duo/duo-outer.png"
         width="234"
         alt="Paint Anytime on iPhone Duo, outer screen"
       >
@@ -151,14 +172,14 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/Duo/duo-inner%202.png"
+        src="images/app%20previews/release%201.2/Duo/duo-inner%202.png"
         width="483"
         alt="Paint Anytime on iPhone Duo, inner screen 2"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/Duo/duo-outer%202.png"
+        src="images/app%20previews/release%201.2/Duo/duo-outer%202.png"
         width="234"
         alt="Paint Anytime on iPhone Duo, outer screen 2"
       >
@@ -171,7 +192,7 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/main/images/app%20previews/release%201.2/iPad/Screenshot%202026-11-28%20at%2014.05.51.png"
+        src="images/app%20previews/release%201.2/iPad/Screenshot%202026-11-28%20at%2014.05.51.png"
         width="720"
         alt="Paint Anytime on iPad"
       >

@@ -17,14 +17,15 @@ struct WatchRasterArtwork: View {
     let activeStrokeRevision: UInt64
     let activeStrokeID: UInt64
     var onFramePrepared: (Bool) -> Void = { _ in }
+    /// The document revision of each new frame on screen (also of a failed render, which
+    /// shows nothing newer). `VectorStrokeOverlay` keeps a lifted stroke until the rasters
+    /// below show its commit.
+    var onFrameShown: (UInt64) -> Void = { _ in }
     let zoom: Double
     /// The paper's on-screen scale at 100% zoom; see `WatchBitmapRenderer.rasterScale`.
     var fit: CGFloat = 1
     /// Lets the touch handler queue live frames directly (Direct submit).
     var liveSubmitter: LiveFrameSubmitter? = nil
-    /// The rasters on screen whose document frames show together; nil publishes each
-    /// frame when ready. See `FrameActivation`.
-    var activation: FrameActivation? = nil
     /// The live ink tip is drawn above every layer, so the caller allows it only when
     /// nothing covers or clips the live layer: topmost, fully opaque, not alpha-locked.
     var allowsInkTip = false
@@ -70,6 +71,9 @@ struct WatchRasterArtwork: View {
         let origin: CGPoint
         let size: CGSize
         let scale: CGFloat
+
+        /// A hashable identity for `.id` and `.task(id:)`.
+        var identity: [CGFloat] { [origin.x, origin.y, size.width, size.height, scale] }
     }
 
     private func key(paperSize: CGSize) -> WatchBitmapRenderer.CacheKey {
@@ -92,7 +96,8 @@ struct WatchRasterArtwork: View {
         GeometryReader { geometry in
             let _ = TutorialDebug.trace("raster.geometry", "size=\(geometry.size)")
             let paperSize = paper ?? geometry.size
-            RasterFrame(clearDocumentRevision: clearDocumentRevision, onFramePrepared: onFramePrepared, document: document, selectedLayerID: selectedLayerID, selectionPreview: selectionPreview, selectionSeed: selectionSeed, strokes: strokes, activeStroke: activeStroke,
+            RasterFrame(clearDocumentRevision: clearDocumentRevision, onFramePrepared: onFramePrepared,
+                        onFrameShown: onFrameShown, document: document, selectedLayerID: selectedLayerID, selectionPreview: selectionPreview, selectionSeed: selectionSeed, strokes: strokes, activeStroke: activeStroke,
                         activeStrokeRevision: activeStrokeRevision, activeStrokeID: activeStrokeID,
                         key: key(paperSize: paperSize), paperSize: paperSize, layoutScale: layoutScale,
                         isRegion: region != nil,
@@ -100,8 +105,7 @@ struct WatchRasterArtwork: View {
                         pixelGridScale: pixelGridScale, selectionViewport: selectionViewport,
                         onSelectionShown: onSelectionShown, onSelectionPrepared: onSelectionPrepared,
                         holdsSelectionFrame: holdsSelectionFrame,
-                        liveSubmitter: liveSubmitter, activation: activation,
-                        allowsInkTip: allowsInkTip && selectionPreview == nil)
+                        liveSubmitter: liveSubmitter, allowsInkTip: allowsInkTip && selectionPreview == nil)
         }
         .task(id: zoom) {
             do {
@@ -119,6 +123,7 @@ struct WatchRasterArtwork: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var clearOpacity = 1.0
         var onFramePrepared: (Bool) -> Void
+        var onFrameShown: (UInt64) -> Void
         let document: CanvasDocument?
         let selectedLayerID: UUID?
         let selectionPreview: WatchSelectionPreview?
@@ -141,7 +146,6 @@ struct WatchRasterArtwork: View {
         var onSelectionPrepared: (UUID) -> Void
         let holdsSelectionFrame: Bool
         var liveSubmitter: LiveFrameSubmitter?
-        var activation: FrameActivation?
         var allowsInkTip: Bool
 
         @StateObject private var frames = CanvasFrameQueue()
@@ -325,7 +329,6 @@ struct WatchRasterArtwork: View {
             let _ = TutorialDebug.trace("raster.frame.body", "strokes=\(strokes.count) imageReady=\(frames.frame != nil)")
             let _ = RenderDiagnostics.bodyEvaluated()
             let _ = registerLiveSubmitter()
-            let _ = registerActivation()
             Group {
                 if let frame = displayFrame, showsRegionFrame {
                     artwork(frame)
@@ -403,6 +406,7 @@ struct WatchRasterArtwork: View {
             .onChange(of: frames.preparedResult) { _, result in
                 guard let result, result.key == key else { return }
                 onFramePrepared(result.succeeded)
+                onFrameShown(result.key.documentRevision)
             }
             .onDisappear { frames.stop() }
         }
@@ -410,274 +414,43 @@ struct WatchRasterArtwork: View {
         /// Hand the touch handler a closure with this body's layout and document, so a
         /// live frame can be queued without waiting for the `.task(id:)` hop. Assigning a
         /// plain property during body publishes nothing and invalidates no view.
-        /// Joins or leaves the group of rasters on screen; plain properties only, as above.
-        private func registerActivation() {
-            if let registered = frames.activation, registered !== activation {
-                registered.unregister(frames)
-            }
-            frames.activation = activation
-            activation?.register(frames)
-        }
-
         private func registerLiveSubmitter() {
+            let target = ObjectIdentifier(frames)
             // A raster that stops drawing the live stroke must stop taking direct submits.
             if let registered = frames.liveRegistration, registered !== liveSubmitter {
-                registered.unregister(frames)
+                registered.targets[target] = nil
             }
             frames.liveRegistration = liveSubmitter
             guard let liveSubmitter else { return }
             guard selectionPreview == nil, !hasSelectionTexture else {
-                liveSubmitter.unregister(frames)
+                liveSubmitter.targets[target] = nil
                 return
             }
             let frames = frames, document = document, selectedLayerID = selectedLayerID
             let strokes = strokes, key = key
-            liveSubmitter.register(frames) { [weak liveSubmitter] stroke, revision, strokeID in
+            liveSubmitter.targets[target] = { stroke, revision, strokeID in
                 frames.submit(document: document, selectedLayerID: selectedLayerID, selectionPreview: nil,
                               strokes: strokes, activeStroke: stroke, activeStrokeRevision: revision,
-                              key: key, activeStrokeID: strokeID, gate: liveSubmitter)
+                              key: key, activeStrokeID: strokeID)
             }
         }
     }
 }
 
-/// Live frames of every raster that draws the stroke (the paper and the zoom tiles it
-/// crosses), rendered in lockstep and shown together.
-///
-/// Each raster has its own frame queue. Published as each finished, neighbouring tiles
-/// showed different lengths of the stroke at once: it looked cut along the tile grid.
-/// Like a compositor that activates a new tree only once every tile it needs is ready
-/// (Chromium's pending → active tree), a round hands one sample to every raster that
-/// does not show it yet and publishes their frames in the same main-actor turn once all
-/// are rendered. The next round starts with the newest sample: the stroke advances at
-/// the pace of the slowest tile, never torn. Document frames (the commit after lift,
-/// Undo/Redo) are shown together by `FrameActivation`.
-///
-/// Direct submit: the touch handler starts a round in the same run-loop pass that applied
-/// the sample. The `.task(id:)` submit of a live raster only offers its sample here.
+/// Direct submit: the touch handler queues the live frame in the same run-loop
+/// pass that applied the sample. The raster view re-registers `submit` on every body
+/// evaluation; the later `.task(id:)` submit of the same revision is then dropped.
 @MainActor
 final class LiveFrameSubmitter {
-    fileprivate typealias Submit = (Stroke, UInt64, UInt64) -> Void
-
-    private struct Member {
-        weak var queue: CanvasFrameQueue?
-        var submit: Submit
-    }
-    private struct QueueRef { weak var queue: CanvasFrameQueue? }
-    private struct Sample {
-        let stroke: Stroke
-        let revision: UInt64
-        let strokeID: UInt64
-    }
-    private struct Round {
-        let number: UInt64
-        let strokeID: UInt64
-        let revision: UInt64
-        var waiting: Set<ObjectIdentifier>
-        let queues: [QueueRef]
-    }
-    /// The live frame a raster has on screen.
-    private struct Shown {
-        let strokeID: UInt64
-        let revision: UInt64
-        let queue: QueueRef
-    }
-
-    /// Rasters drawing the live stroke now, keyed by their frame queue. Each closure
-    /// carries the layout and document of the raster's latest body evaluation.
-    private var members: [ObjectIdentifier: Member] = [:]
-    private var latest: Sample?
-    private var round: Round?
-    private var roundNumber: UInt64 = 0
-    private var shown: [ObjectIdentifier: Shown] = [:]
-
-    /// A raster that does not finish a round (a tile far slower than the rest, or a lost
-    /// job) stops holding back the others; its frame shows when it catches up.
-    private static let roundTimeout: Duration = .milliseconds(800)
+    /// One closure per raster that draws the live stroke: the paper and each region tile
+    /// it crosses. Keyed by the raster's frame queue.
+    fileprivate var targets: [ObjectIdentifier: (Stroke, UInt64, UInt64) -> Void] = [:]
 
     func submitLive(_ stroke: Stroke?, revision: UInt64, strokeID: UInt64) {
         guard RenderStageSwitches.isOn(.directSubmit), let stroke else { return }
-        _ = offer(stroke, revision: revision, strokeID: strokeID)
-    }
-
-    /// Object erasing edits the document mid-stroke: a member's captured document would be
-    /// stale, so each raster queues its own `.task(id:)` frame, ungated, as before.
-    private static func bypasses(_ stroke: Stroke) -> Bool {
-        stroke.style.instrument == .eraser && stroke.style.eraserMode == .objects
-    }
-
-    // MARK: Membership
-
-    fileprivate func register(_ queue: CanvasFrameQueue, submit: @escaping Submit) {
-        members[ObjectIdentifier(queue)] = Member(queue: queue, submit: submit)
-    }
-
-    /// Called during body evaluation: anything that publishes frames waits for the next turn.
-    fileprivate func unregister(_ queue: CanvasFrameQueue) {
-        let id = ObjectIdentifier(queue)
-        guard members.removeValue(forKey: id) != nil else { return }
-        if round?.waiting.remove(id) != nil { scheduleSettle() }
-    }
-
-    fileprivate func isMember(_ queue: CanvasFrameQueue) -> Bool {
-        members[ObjectIdentifier(queue)] != nil
-    }
-
-    /// The queue stopped (its raster left the screen).
-    fileprivate func forget(_ queue: CanvasFrameQueue) {
-        let id = ObjectIdentifier(queue)
-        members[id] = nil
-        shown[id] = nil
-        _ = round?.waiting.remove(id)
-        scheduleSettle()
-    }
-
-    // MARK: Live rounds
-
-    /// Records the newest sample and starts a round if none is running. False when the
-    /// stroke is not gated: the caller queues its frame directly.
-    fileprivate func offer(_ stroke: Stroke, revision: UInt64, strokeID: UInt64) -> Bool {
-        if Self.bypasses(stroke) { return false }
-        if let latest, latest.strokeID == strokeID, latest.revision >= revision {
-            // Already known (the `.task(id:)` echo of a direct submit).
-        } else {
-            latest = Sample(stroke: stroke, revision: revision, strokeID: strokeID)
-        }
-        startRoundIfIdle()
-        return true
-    }
-
-    private func startRoundIfIdle() {
-        guard round == nil, let latest else { return }
-        // Rasters that already show this sample (a tile that joined after the round that
-        // rendered it is the one that does not) keep their frame.
-        let due = members.filter { id, member in
-            guard member.queue != nil else { return false }
-            guard let current = shown[id] else { return true }
-            return current.strokeID != latest.strokeID || current.revision != latest.revision
-        }
-        guard !due.isEmpty else { return }
-        roundNumber &+= 1
-        let number = roundNumber
-        round = Round(number: number, strokeID: latest.strokeID, revision: latest.revision,
-                      waiting: Set(due.keys), queues: due.values.map { QueueRef(queue: $0.queue) })
-        for member in due.values { member.submit(latest.stroke, latest.revision, latest.strokeID) }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.roundTimeout)
-            guard let self, self.round?.number == number else { return }
-            self.completeRound()
-        }
-    }
-
-    /// A queue rendered its frame of a round and holds it. False when the round is over
-    /// (timed out or superseded): the queue drops the frame.
-    fileprivate func finished(_ queue: CanvasFrameQueue, strokeID: UInt64, revision: UInt64) -> Bool {
-        let id = ObjectIdentifier(queue)
-        guard var current = round, current.strokeID == strokeID, current.revision == revision,
-              current.waiting.remove(id) != nil else { return false }
-        round = current
-        if current.waiting.isEmpty { completeRound() }
-        return true
-    }
-
-    /// A queue replaced a round's job before rendering it (a commit after lift).
-    fileprivate func abandoned(_ queue: CanvasFrameQueue, strokeID: UInt64, revision: UInt64) {
-        guard let current = round, current.strokeID == strokeID, current.revision == revision,
-              current.waiting.contains(ObjectIdentifier(queue)) else { return }
-        _ = round?.waiting.remove(ObjectIdentifier(queue))
-        // Inside the queue's own submit: settle in the next turn.
-        scheduleSettle()
-    }
-
-    private func completeRound() {
-        guard let current = round else { return }
-        round = nil
-        for ref in current.queues {
-            guard let queue = ref.queue else { continue }
-            let id = ObjectIdentifier(queue)
-            // Timed out: still rendering, it shows its frame when a later round completes.
-            if current.waiting.contains(id) { continue }
-            if queue.releaseHeldLive() {
-                shown[id] = Shown(strokeID: current.strokeID, revision: current.revision, queue: ref)
-            }
-        }
-        startRoundIfIdle()
-    }
-
-    private func scheduleSettle() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let round = self.round, round.waiting.isEmpty { self.completeRound() }
-        }
-    }
-}
-
-/// Document frames of the rasters on screen (the zoom tiles over the view and the paper
-/// where it shows), activated together.
-///
-/// A document change (Undo/Redo, the commit after lift, any edit) reaches every raster in
-/// the same body evaluation, but each renders it in its own queue: published as each
-/// finished, the change appeared tile by tile across the grid. Like a compositor that
-/// activates a new tree only once the tiles it needs are rasterized, each member holds
-/// its first frame of a new document state until every member has settled on the newest
-/// one (nothing queued or rendering, latest request at that revision), then all publish
-/// in one main-actor turn. A member that is too slow stops holding back the rest after
-/// `timeout`. Live stroke frames are coordinated by `LiveFrameSubmitter` instead.
-@MainActor
-final class FrameActivation {
-    private struct Member { weak var queue: CanvasFrameQueue? }
-    private var members: [ObjectIdentifier: Member] = [:]
-    private var deadline: Task<Void, Never>?
-
-    /// A frame of a new state shows at the latest this long after the first one is held.
-    private static let timeout: Duration = .milliseconds(500)
-
-    fileprivate func register(_ queue: CanvasFrameQueue) {
-        members[ObjectIdentifier(queue)] = Member(queue: queue)
-    }
-
-    /// Called during body evaluation (the raster left the screen or the group): its held
-    /// frame and the others' check wait for the next turn.
-    fileprivate func unregister(_ queue: CanvasFrameQueue) {
-        guard members.removeValue(forKey: ObjectIdentifier(queue)) != nil else { return }
-        Task { @MainActor [weak self] in
-            queue.releaseHeldDocument()
-            self?.check()
-        }
-    }
-
-    fileprivate func isMember(_ queue: CanvasFrameQueue) -> Bool {
-        members[ObjectIdentifier(queue)] != nil
-    }
-
-    /// A member holds a frame of a new document state.
-    fileprivate func held() {
-        if deadline == nil {
-            deadline = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: Self.timeout)
-                guard let self, !Task.isCancelled else { return }
-                self.deadline = nil
-                self.releaseAll()
-            }
-        }
-        check()
-    }
-
-    /// Releases the held frames once every member has settled on the newest state.
-    fileprivate func check() {
-        let queues = members.values.compactMap(\.queue)
-        guard queues.contains(where: \.holdsDocumentFrame) else { return }
-        // A member whose `.task(id:)` has not queued the new revision yet still requests
-        // the old one: it is not settled, even with nothing queued.
-        let target = queues.map(\.requestedDocumentRevision).max() ?? 0
-        guard queues.allSatisfy({ $0.isSettled(at: target) }) else { return }
-        releaseAll()
-    }
-
-    private func releaseAll() {
-        deadline?.cancel()
-        deadline = nil
-        for queue in members.values.compactMap(\.queue) { queue.releaseHeldDocument() }
+        // Object erasing edits the document mid-stroke; the captured one would be stale.
+        if stroke.style.instrument == .eraser, stroke.style.eraserMode == .objects { return }
+        for submit in targets.values { submit(stroke, revision, strokeID) }
     }
 }
 
@@ -714,19 +487,13 @@ private struct InkTipOverlay: View {
     /// now covers only the tail, at the resolution of the raster below it (screen
     /// resolution in zoom tiles), and is shrunk back so the zoom restores its size.
     var body: some View {
-        if let path = tailPath(), let area = area(of: path) {
+        if let path = Self.tailPath(of: stroke, renderedPoints: renderedPoints), let area = area(of: path) {
             let k = magnification(for: area)
-            let ink = stroke.style.color
-            let color = Color(.sRGB, red: Double(ink.x), green: Double(ink.y), blue: Double(ink.z), opacity: 1)
+            let color = Self.color(of: stroke)
             Canvas { context, _ in
                 context.scaleBy(x: k, y: k)
                 context.translateBy(x: -area.minX, y: -area.minY)
-                switch path {
-                case let .fill(shape):
-                    context.fill(shape, with: .color(color))
-                case let .stroke(line, style):
-                    context.stroke(line, with: .color(color), style: style)
-                }
+                path.draw(in: &context, color: color)
             }
             .frame(width: area.width * k, height: area.height * k)
             .scaleEffect(layoutScale / k, anchor: .topLeading)
@@ -736,19 +503,12 @@ private struct InkTipOverlay: View {
         }
     }
 
-    /// The tail's bounds within reach of the raster below. A tile's tip runs into the
-    /// neighbouring tiles, which have not drawn the newest samples either (live frames of
-    /// all tiles show together, see `LiveFrameSubmitter`): it is not limited to its own
-    /// tile. Limited to one tile around, a tail longer than that (a slow round at high
-    /// zoom) was cut along the tile grid. `maximumPixelSide` bounds its cost.
+    /// The tail's bounds within reach of the raster below. A tile's tip may run into
+    /// neighbouring tiles that have not drawn the newest samples yet, so it reaches one
+    /// tile size past its own.
     private func area(of path: TailPath) -> CGRect? {
-        let bounds: CGRect
-        switch path {
-        case let .fill(shape): bounds = shape.boundingRect
-        case let .stroke(line, style):
-            bounds = line.boundingRect.insetBy(dx: -style.lineWidth / 2, dy: -style.lineWidth / 2)
-        }
-        let reach = isRegion ? CGRect.infinite : raster
+        let bounds = path.bounds
+        let reach = isRegion ? raster.insetBy(dx: -raster.width, dy: -raster.height) : raster
         // One pixel of margin keeps the antialiased edge inside the Canvas.
         let pad = 1 / max(1, rasterScale)
         let area = bounds.insetBy(dx: -pad, dy: -pad).intersection(reach)
@@ -765,13 +525,48 @@ private struct InkTipOverlay: View {
         return min(wanted, max(0.25, Self.maximumPixelSide / side))
     }
 
-    private enum TailPath {
+    enum TailPath {
         case fill(Path)
         case stroke(Path, StrokeStyle)
+
+        var bounds: CGRect {
+            switch self {
+            case let .fill(shape): shape.boundingRect
+            case let .stroke(line, style):
+                line.boundingRect.insetBy(dx: -style.lineWidth / 2, dy: -style.lineWidth / 2)
+            }
+        }
+
+        func draw(in context: inout GraphicsContext, color: Color) {
+            switch self {
+            case let .fill(shape): context.fill(shape, with: .color(color))
+            case let .stroke(line, style): context.stroke(line, with: .color(color), style: style)
+            }
+        }
+
+        /// The stroke's own transform (a snapped shape being adjusted), applied the way
+        /// `WatchStrokeDrawing` does: to the outline, so the width scales with it.
+        func applying(_ transform: StrokeTransform) -> TailPath {
+            guard transform != .identity else { return self }
+            let affine = transform.affine
+            switch self {
+            case let .fill(shape): return .fill(shape.applying(affine))
+            case let .stroke(line, style): return .fill(line.strokedPath(style).applying(affine))
+            }
+        }
+    }
+
+    static func color(of stroke: Stroke) -> Color {
+        let ink = stroke.style.color
+        return Color(.sRGB, red: Double(ink.x), green: Double(ink.y), blue: Double(ink.z), opacity: 1)
+    }
+
+    static func tailPath(of stroke: Stroke, renderedPoints: Int) -> TailPath? {
+        untransformedTailPath(of: stroke, renderedPoints: renderedPoints)?.applying(stroke.transform)
     }
 
     /// The same geometry `WatchStrokeDrawing` uses for these brushes, for the tail only.
-    private func tailPath() -> TailPath? {
+    private static func untransformedTailPath(of stroke: Stroke, renderedPoints: Int) -> TailPath? {
         let samples = stroke.points
         guard Self.supports(stroke.style), !samples.isEmpty else { return nil }
         // Overlap the last rendered sample so the tail joins the bitmap without a gap.
@@ -815,6 +610,69 @@ private struct InkTipOverlay: View {
             path.closeSubpath()
         }
         return path
+    }
+}
+
+/// Opaque vector strokes drawn once, in screen points, above every zoom tile.
+/// Each tile drawing the live stroke in its own frame replayed the whole stroke per tile
+/// and published at its own pace, so the stroke looked cut along the tile grid; holding
+/// the tiles back to one pace made input lag. Here the tiles keep the committed document
+/// and the stroke has one geometry for the whole view (`TileStrokeRouting`).
+/// The caller allows it only where the ink tip is allowed: nothing covers, fades or
+/// clips the stroke's layer.
+struct VectorStrokeOverlay: View {
+    /// Bottom to top: lifted strokes the tiles do not show yet, then the live one.
+    let strokes: [Stroke]
+    /// Canvas points on screen.
+    let visible: CGRect
+    /// Screen points per canvas point.
+    let layoutScale: CGFloat
+    /// Pixels per canvas point of the rasters below, which show the stroke after the lift.
+    /// On a large canvas the tiles' memory budget can keep them under the screen's
+    /// resolution, magnified: drawn at the screen's, the live stroke was sharper than the
+    /// picture and softened at the lift. It is drawn at theirs and magnified the same way.
+    let rasterScale: CGFloat
+    @Environment(\.displayScale) private var displayScale
+
+    static func supports(_ style: PencilStyle) -> Bool { InkTipOverlay.supports(style) }
+
+    var body: some View {
+        let paths = strokes.compactMap { stroke in
+            InkTipOverlay.tailPath(of: stroke, renderedPoints: 0).map { (InkTipOverlay.color(of: stroke), $0) }
+        }
+        // Pixels per canvas point: the rasters' below, never finer than the screen shows.
+        let screenPixels = layoutScale * max(1, displayScale)
+        let pixels = min(screenPixels, rasterScale > 0 ? rasterScale : screenPixels)
+        // The Canvas covers the strokes on screen only: its size and cost stay within the
+        // screen's whatever the zoom. A few screen points of margin keep the antialiased
+        // edge off the screen's border. Snapped to the rasters' pixel grid, so its pixels
+        // magnify onto theirs.
+        let pad = 2 / max(0.01, layoutScale)
+        let bounds = paths.reduce(CGRect.null) { $0.union($1.1.bounds) }
+        let area = Self.snapped(bounds.insetBy(dx: -pad, dy: -pad).intersection(visible.insetBy(dx: -pad, dy: -pad)),
+                                to: pixels)
+        if !paths.isEmpty, !area.isNull, area.width > 0, area.height > 0 {
+            // Canvas points per canvas point; the Canvas rasterizes at its own layout size and
+            // `scaleEffect` magnifies that bitmap (see `InkTipOverlay`).
+            let k = pixels / max(1, displayScale)
+            Canvas { context, _ in
+                context.scaleBy(x: k, y: k)
+                context.translateBy(x: -area.minX, y: -area.minY)
+                for (color, path) in paths { path.draw(in: &context, color: color) }
+            }
+            .frame(width: area.width * k, height: area.height * k)
+            .scaleEffect(layoutScale / k, anchor: .topLeading)
+            .offset(x: area.minX * layoutScale, y: area.minY * layoutScale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private static func snapped(_ rect: CGRect, to scale: CGFloat) -> CGRect {
+        guard !rect.isNull, rect.width > 0, rect.height > 0, scale > 0 else { return rect }
+        let minX = floor(rect.minX * scale), minY = floor(rect.minY * scale)
+        let maxX = ceil(rect.maxX * scale), maxY = ceil(rect.maxY * scale)
+        return CGRect(x: minX / scale, y: minY / scale, width: (maxX - minX) / scale, height: (maxY - minY) / scale)
     }
 }
 
@@ -906,18 +764,7 @@ private final class CanvasFrameQueue: ObservableObject {
         let submittedAt: UInt64
         /// Touch event this live frame answers, for the end-to-end figure; 0 otherwise.
         let eventAt: UInt64
-        /// A round of `LiveFrameSubmitter`: the frame is held until the round completes.
-        let gated: Bool
     }
-    /// The submitter whose rounds this queue renders; see `LiveFrameSubmitter`.
-    private weak var gate: LiveFrameSubmitter?
-    /// A rendered round frame, published when every raster of the round has one.
-    private var heldLive: (frame: WatchBitmapRenderer.ScreenFrame?, job: Job)?
-    /// A frame of a new document state, published with those of the other rasters on
-    /// screen; see `FrameActivation`.
-    private var heldDocument: (frame: WatchBitmapRenderer.ScreenFrame?, job: Job)?
-    /// The group this raster's document frames activate with, nil when it is not on screen.
-    var activation: FrameActivation?
     private var pending: Job?
     private var latest: Job?
     private var worker: Task<Void, Never>?
@@ -929,34 +776,19 @@ private final class CanvasFrameQueue: ObservableObject {
     func submit(document: CanvasDocument?, selectedLayerID: UUID?, selectionPreview: WatchSelectionPreview?,
                 selectionViewport: WatchBitmapRenderer.SelectionViewport? = nil, strokes: [Stroke], activeStroke: Stroke?,
                 activeStrokeRevision: UInt64 = 0, key: WatchBitmapRenderer.CacheKey,
-                activeStrokeID: UInt64, animatesClear: Bool = false, priority: TaskPriority? = nil,
-                gate: LiveFrameSubmitter? = nil) {
-        // A live raster renders the stroke in the submitter's rounds: offer the sample there.
-        if gate == nil, let activeStroke, selectionPreview == nil, let registration = liveRegistration,
-           registration.isMember(self),
-           registration.offer(activeStroke, revision: activeStrokeRevision, strokeID: activeStrokeID) {
-            return
-        }
+                activeStrokeID: UInt64, animatesClear: Bool = false, priority: TaskPriority? = nil) {
         // Direct submit already queued this live sample; drop the `.task(id:)` duplicate.
-        if gate == nil, let activeStroke, selectionPreview == nil, let latest,
+        if let activeStroke, selectionPreview == nil, let latest,
            latest.selectionPreview == nil, latest.key == key,
            latest.activeStrokeID == activeStrokeID, latest.activeStroke?.id == activeStroke.id,
            latest.activeStrokeRevision == activeStrokeRevision { return }
-        if let gate { self.gate = gate }
         if !animatesClear, clearTransition != nil { clearTransition = nil }
-        if let replaced = pending {
-            RenderDiagnostics.frameCoalesced()
-            // Never rendered: its round must not wait for it.
-            if replaced.gated {
-                self.gate?.abandoned(self, strokeID: replaced.activeStrokeID, revision: replaced.activeStrokeRevision)
-            }
-        }
+        if pending != nil { RenderDiagnostics.frameCoalesced() }
         let job = Job(document: document, selectedLayerID: selectedLayerID, selectionPreview: selectionPreview,
                       selectionViewport: selectionViewport, strokes: strokes, activeStroke: activeStroke, key: key, activeStrokeID: activeStrokeID, animatesClear: animatesClear,
                       activeStrokeRevision: activeStrokeRevision,
                       submittedAt: RenderDiagnostics.begin(),
-                      eventAt: RenderDiagnostics.frameSubmitted(live: activeStroke != nil),
-                      gated: gate != nil && activeStroke != nil)
+                      eventAt: RenderDiagnostics.frameSubmitted(live: activeStroke != nil))
         pending = job
         latest = job
         // A committed frame of another state can no longer be published (see `publish`), so
@@ -981,7 +813,7 @@ private final class CanvasFrameQueue: ObservableObject {
                 let next = await self.render(job)
                 if self.workerID == id { self.running = nil }
                 guard !Task.isCancelled, self.generation == token else { return }
-                self.finish(next, for: job)
+                self.publish(next, for: job)
             }
             // A worker cancelled for a newer one must not clear its successor.
             if self.generation == token, self.workerID == id { self.worker = nil }
@@ -1009,64 +841,6 @@ private final class CanvasFrameQueue: ObservableObject {
         // Renderer finished → this main-actor continuation runs: the wait for the main thread.
         RenderDiagnostics.resumedOnMain()
         return result
-    }
-
-    /// After render: a round frame waits for the other live rasters (`LiveFrameSubmitter`),
-    /// a frame of a new document state for the other rasters on screen (`FrameActivation`);
-    /// any other frame publishes now.
-    private func finish(_ next: WatchBitmapRenderer.ScreenFrame?, for job: Job) {
-        if job.gated {
-            heldLive = (next, job)
-            // May release this frame at once, with the rest of the round.
-            if gate?.finished(self, strokeID: job.activeStrokeID, revision: job.activeStrokeRevision) != true {
-                heldLive = nil
-            }
-            activation?.check()
-            return
-        }
-        // A new document state over a frame on screen: another revision, or the live
-        // stroke after lift (committed, or gone without a commit).
-        if job.activeStroke == nil, job.selectionPreview == nil, let activation, activation.isMember(self),
-           frame != nil, frameKey?.documentRevision != job.key.documentRevision || displayedStrokeID != nil {
-            heldDocument = (next, job)
-            activation.held()
-            return
-        }
-        publish(next, for: job)
-        activation?.check()
-    }
-
-    /// Something to release for `FrameActivation`.
-    var holdsDocumentFrame: Bool { heldDocument != nil }
-
-    /// The document revision this raster was last asked for.
-    var requestedDocumentRevision: UInt64 {
-        latest?.key.documentRevision ?? frameKey?.documentRevision ?? 0
-    }
-
-    /// Nothing queued or rendering, and the last request is at `target` or newer (or a
-    /// live or lasso frame, coordinated elsewhere).
-    func isSettled(at target: UInt64) -> Bool {
-        guard pending == nil, running == nil else { return false }
-        guard let latest else { return true }
-        if latest.activeStroke != nil || latest.selectionPreview != nil { return true }
-        return latest.key.documentRevision >= target
-    }
-
-    /// Publishes the held round frame; false when there was none (failed or dropped).
-    fileprivate func releaseHeldLive() -> Bool {
-        guard let held = heldLive else { return false }
-        heldLive = nil
-        // A newer live frame replaces a document frame still waiting.
-        heldDocument = nil
-        publish(held.frame, for: held.job)
-        return true
-    }
-
-    fileprivate func releaseHeldDocument() {
-        guard let held = heldDocument else { return }
-        heldDocument = nil
-        publish(held.frame, for: held.job)
     }
 
     /// Publish stage: hand a still-current frame to SwiftUI.
@@ -1136,13 +910,8 @@ private final class CanvasFrameQueue: ObservableObject {
     var liveRegistration: LiveFrameSubmitter?
 
     func stop() {
-        liveRegistration?.unregister(self)
+        liveRegistration?.targets[ObjectIdentifier(self)] = nil
         liveRegistration = nil
-        gate?.forget(self)
-        activation?.unregister(self)
-        activation = nil
-        heldLive = nil
-        heldDocument = nil
         generation &+= 1
         preparationID = UUID()
         preparedFrame = nil

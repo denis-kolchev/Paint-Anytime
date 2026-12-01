@@ -37,6 +37,11 @@ struct WatchCanvasView: View {
         let plan: CanvasTilePlan?
         let isIdle: Bool
     }
+    /// The viewport raster's planned place; a drag holds it until the finger lifts.
+    private struct LiveRegionRequest: Equatable {
+        let identity: [CGFloat]?
+        let isDragging: Bool
+    }
     @State private var eyedropper = CanvasEyedropper()
     var onCanvasInteraction: () -> Void = {}
     /// A short tap that landed on the canvas inside a protected control's zone. With the
@@ -74,9 +79,13 @@ struct WatchCanvasView: View {
     @ObservedObject var renderDebug = RenderDebugSettings.shared
     /// Queues live frames straight from the touch handler (Direct submit).
     @State private var liveSubmitter = LiveFrameSubmitter()
-    /// Tiles over the view (and the paper where it shows between them) publish frames of a
-    /// new document state together: Undo/Redo no longer appears tile by tile.
-    @State private var frameActivation = FrameActivation()
+    /// Who draws the live stroke over zoom tiles, and lifted strokes held there.
+    @State private var strokeRouting = TileStrokeRouting()
+    /// One region raster over the visible area on the tiles' grid; see `TileStrokeRouting`.
+    @State private var liveRegion: WatchRasterArtwork.Region?
+    /// A viewport raster whose render failed (memory): shown at rest it would keep an old
+    /// frame over the view, so the tiles show that place instead until the view moves.
+    @State private var failedRegion: [CGFloat]?
     @State private var guideDrag: PerspectiveGuideDrag?
     /// Guide state before the current handle drag, recorded as one Undo step when it ends.
     @State private var guidesBeforeDrag: PerspectiveGuides.Snapshot?
@@ -100,6 +109,150 @@ struct WatchCanvasView: View {
         let layer = controller.selectedLayer
         return !lasso.isActive && layer.isVisible && layer.opacity >= 1 && !layer.locksTransparency
             && controller.document.layers.last(where: { $0.isVisible && $0.opacity > 0 })?.id == layer.id
+    }
+
+    /// Zoom tiles are on screen and an opaque vector stroke may be drawn once above them
+    /// (`VectorStrokeOverlay`) instead of by each tile: under the same conditions as the
+    /// ink tip, and not in pixel view, where the tiles show blocky pixels the smooth
+    /// geometry would jump to at the lift.
+    private var strokeOverlayAllowed: Bool {
+        RenderStageSwitches.isOn(.vectorStrokeOverlay) && !tileSet.tiles.isEmpty && pixelGridScale == nil
+            && allowsInkTip
+    }
+
+    private func drawsOverTiles(_ style: PencilStyle) -> Bool {
+        strokeOverlayAllowed && VectorStrokeOverlay.supports(style)
+    }
+
+    /// Who draws `stroke` (`TileStrokeRouting`), decided at its first sample.
+    private func strokeRoute(_ stroke: Stroke, visible: CGRect, paper: CGSize) -> TileStrokeRouting.Route {
+        strokeRouting.route(for: stroke, layerID: controller.selectedLayer.id) {
+            if drawsOverTiles(stroke.style) { return .vectorOverlay }
+            if viewportRasterTakes(stroke, visible: visible, paper: paper) { return .viewportRaster }
+            return .tiles
+        }
+    }
+
+    /// The viewport raster is shown, covers the view and has a frame there. Object erasing
+    /// edits the document mid-stroke and stays with the tiles, like a lasso session.
+    private func viewportRasterTakes(_ stroke: Stroke, visible: CGRect, paper: CGSize) -> Bool {
+        RenderStageSwitches.isOn(.viewportStrokeRaster) && viewportRasterCovers(visible, paper: paper)
+            && !(stroke.style.instrument == .eraser && stroke.style.eraserMode == .objects)
+    }
+
+    /// The viewport raster is on screen: it exists, no lasso session shows its own textures,
+    /// and it appeared with a frame of the current revision (`TileStrokeRouting.viewportVisible`).
+    /// Shown at rest too: it renders every revision as one frame, so an Undo or Redo changes
+    /// the whole view at once instead of tile by tile. Its frames are opaque, also over
+    /// transparent paper (`fillCheckerboard`); while it covers the view the rasters below
+    /// are hidden (`hidesBelowViewport`), which spares compositing them.
+    private var showsViewportRaster: Bool {
+        strokeRouting.viewportVisible(liveRegion?.identity, revision: controller.documentRevision,
+                                      allowed: !lasso.isActive)
+    }
+
+    /// The shown viewport raster covers all of the paper in view: the tiles below are hidden.
+    private func viewportRasterCovers(_ visible: CGRect, paper: CGSize) -> Bool {
+        guard showsViewportRaster, let region = liveRegion else { return false }
+        let shown = visible.intersection(CGRect(origin: .zero, size: paper))
+        let rect = CGRect(origin: region.origin, size: region.size).insetBy(dx: -1 / region.scale, dy: -1 / region.scale)
+        return !shown.isNull && rect.contains(shown)
+    }
+
+    /// The region raster over the visible area that draws strokes of other brushes, or nil.
+    /// On the tiles' pixel grid, so it matches them pixel for pixel; only once the tiles of
+    /// their scale are complete (no fallback scale, whose memory it would add to); only over
+    /// an opaque paper, so the tiles below never show through it.
+    private func liveRegionPlan(size: CGSize, paper: CGSize) -> WatchRasterArtwork.Region? {
+        // Kept through a lasso session (hidden, rendering behind), so it is warm when the
+        // session ends; its edits hide the tiles until they rerender (`completeScale` nil),
+        // which keeps a raster of their scale rather than dropping it.
+        guard RenderStageSwitches.isOn(.viewportStrokeRaster), let scale = tileSet.tileScale,
+              tileSet.fallbackScale == nil,
+              tileSet.completeScale == scale || liveRegion?.scale == scale else { return nil }
+        let view = viewport(size)
+        // A couple of screen points of margin keep the view's edge pixels inside.
+        let pad = 2 / max(0.01, CGFloat(view.zoom) * view.fit)
+        let rect = view.visibleRect.insetBy(dx: -pad, dy: -pad).intersection(CGRect(origin: .zero, size: paper))
+        guard !rect.isNull, !rect.isEmpty else { return nil }
+        let minX = floor(rect.minX * scale), minY = floor(rect.minY * scale)
+        let maxX = min(ceil(paper.width * scale), ceil(rect.maxX * scale))
+        let maxY = min(ceil(paper.height * scale), ceil(rect.maxY * scale))
+        guard maxX > minX, maxY > minY else { return nil }
+        // Slightly under the pixel count, like `RegionTiling.tile`.
+        let region = WatchRasterArtwork.Region(origin: CGPoint(x: minX / scale, y: minY / scale),
+            size: CGSize(width: (maxX - minX - 0.001) / scale, height: (maxY - minY - 0.001) / scale),
+            scale: scale)
+        return region.identity == failedRegion ? nil : region
+    }
+
+    /// Moves the viewport raster: each new place renders every layer there again. After a
+    /// pan, as soon as the finger lifts (nothing moves the view until the next gesture);
+    /// after a Crown zoom, once it has been still for a moment. Never under a stroke or a
+    /// hold it is showing.
+    private func updateLiveRegion(size: CGSize, paper: CGSize) async {
+        let plan = liveRegionPlan(size: size, paper: paper)
+        guard plan != liveRegion, !isDragging else { return }
+        let isPan = plan.map { next in liveRegion.map { $0.size == next.size && $0.scale == next.scale } ?? false } ?? false
+        if plan != nil, !isPan {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        }
+        while controller.activeStroke != nil || strokeRouting.holdsViewportRaster {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        liveRegion = plan
+    }
+
+    /// Bottom to top: held lifted strokes, then the live one if the overlay draws it.
+    /// Called in the live-stroke observer, which alone re-evaluates when a hold ends.
+    private func overlayStrokes(drawsLive: Bool, document: CanvasDocument) -> [Stroke] {
+        var strokes = strokeOverlayAllowed
+            ? strokeRouting.heldVectorStrokes(in: document, layerID: controller.selectedLayer.id) : []
+        if drawsLive, let stroke = controller.activeStroke {
+            strokes.append(stroke)
+        } else if controller.activeStroke == nil, strokeOverlayAllowed, strokeRouting.liftedRoute == .vectorOverlay,
+                  let drawing = strokeRouting.drawing, drawing.layerID == controller.selectedLayer.id,
+                  let lifted = document.layers.first(where: { $0.id == drawing.layerID })?
+                      .strokes.last(where: { $0.id == drawing.strokeID }),
+                  !strokes.contains(where: { $0.id == lifted.id }) {
+            // Lifted, and the hold starts in `onChange` after this update: draw the committed
+            // stroke meanwhile, or it would be missing for a frame.
+            strokes.append(lifted)
+        }
+        return strokes
+    }
+
+    /// Pixels per canvas point of the rasters the vector overlay's strokes land in: the
+    /// finest shown tiles over the view (their scale can sit under the screen's when the
+    /// memory budget lowers it), else the paper's.
+    private func overlayRasterScale(shownTiles: [RegionTile], visible: CGRect, paper: CGSize, fit: CGFloat) -> CGFloat {
+        if let scale = shownTiles.filter({ $0.rect.intersects(visible) }).map(\.id.scale).max() { return scale }
+        return WatchBitmapRenderer.rasterScale(displayScale: displayScale, zoom: 1, fit: fit, canvasSize: paper,
+                                               layerCount: controller.document.layers.count)
+    }
+
+    /// The stroke drawn above the tiles is committed: keep it there until the rasters on
+    /// screen show the commit, instead of letting it vanish and come back tile by tile.
+    private func holdLiftedStroke(size: CGSize, paper: CGSize) {
+        guard let drawing = strokeRouting.takeDrawing(), drawing.layerID == controller.selectedLayer.id,
+              controller.selectedLayer.strokes.last(where: { $0.id == drawing.strokeID }) != nil else { return }
+        strokeRouting.noteCommit(revision: controller.documentRevision)
+        guard drawing.route != .tiles else { return }
+        let visible = visibleCanvasRect(size)
+        var rasters: Set<TileStrokeRouting.Raster> = []
+        if viewportRasterCovers(visible, paper: paper) {
+            // Only the viewport raster is visible: the tiles below catch up unseen.
+            rasters.insert(.viewport)
+        } else {
+            let shown = tileSet.shownTiles().filter { $0.rect.intersects(visible) }
+            rasters.formUnion(shown.map { .tile($0.id) })
+            if !tileSet.coversView(visible, paper: paper, shownIDs: Set(shown.map(\.id))) {
+                rasters.insert(.paper)
+            }
+            if showsViewportRaster { rasters.insert(.viewport) }
+        }
+        strokeRouting.hold(strokeID: drawing.strokeID, layerID: drawing.layerID, route: drawing.route,
+                           revision: controller.documentRevision, over: rasters)
     }
 
     private var zoom: Double { abs(crownZoom - 1) <= 0.075 ? 1 : crownZoom }
@@ -156,7 +309,8 @@ struct WatchCanvasView: View {
                         // Evaluated per live sample too. Shown tiles stay on screen and draw the
                         // live stroke where it reaches them, at their resolution. The paper
                         // below draws it too unless shown tiles of the current scale cover the
-                        // view (cheap: the paper is at screen resolution).
+                        // view (cheap: the paper is at screen resolution). Over zoom tiles the
+                        // stroke is usually drawn above them instead (`TileStrokeRouting`).
                         let visibleRect = visibleCanvasRect(geometry.size)
                         // Padded by a few screen points, so a tile starts drawing the stroke
                         // before it arrives there.
@@ -169,23 +323,40 @@ struct WatchCanvasView: View {
                         // They stay until the paper shows it, sharp rather than a stale frame.
                         let shownTiles = lasso.previewState != nil && paperShowsSelection ? [] : tileSet.shownTiles()
                         let shownIDs = Set(shownTiles.map(\.id))
-                        let liveIDs = Set(shownTiles.filter {
+                        // Over zoom tiles the stroke is drawn once above them, by the vector
+                        // overlay or the viewport raster; neither the tiles nor the paper draw it then.
+                        let chosenRoute = controller.activeStroke.map {
+                            strokeRoute($0, visible: visibleRect, paper: paperSize)
+                        } ?? .tiles
+                        // A viewport raster dropped mid-stroke (failed render): the tiles take over.
+                        let route: TileStrokeRouting.Route = chosenRoute == .viewportRaster && liveRegion == nil
+                            ? .tiles : chosenRoute
+                        let liveIDs: Set<RegionTile.ID> = route != .tiles ? [] : Set(shownTiles.filter {
                             $0.rect.intersects(strokeReach) && $0.rect.intersects(visibleRect)
                         }.map(\.id))
                         let tilesCoverView = tileSet.coversView(visibleRect, paper: paperSize, shownIDs: shownIDs)
-                        let paperIsLive = !tilesCoverView
-                        // Without shown tiles the paper is alone: nothing to activate with.
-                        let paperActivation = paperIsLive && !shownTiles.isEmpty ? frameActivation : nil
-                        // The ink tip draws above the tile under the newest sample (raised above the
-                        // other tiles), and above the paper while it is live: the paper lies below
-                        // every tile, so its tip alone was hidden wherever a tile is shown.
-                        let tipTile: RegionTile.ID? = controller.activeStroke?.points.last.flatMap { last in
+                        let paperIsLive = !tilesCoverView && route == .tiles
+                        let strokesOverTiles = overlayStrokes(drawsLive: route == .vectorOverlay, document: displayedDocument)
+                        let viewportRasterShown = showsViewportRaster
+                        // Tiles under it are hidden: they render behind it at background priority,
+                        // leaving the cores to the raster on screen (Undo shows sooner).
+                        let viewportCovers = viewportRasterCovers(visibleRect, paper: paperSize)
+                        // It alone is visible then: the rasters below are hidden (no compositing)
+                        // and keep rendering. Its edge lies off screen (`liveRegionPlan` pads it).
+                        let hidesBelowViewport = viewportCovers
+                        // Near it (a pan's edges, a new place before its first frame), tiles still
+                        // behind an Undo or Redo give way to the paper, which recalls that state
+                        // from its history frames, instead of showing the old one cell by cell.
+                        let staleTiles = liveRegion != nil ? strokeRouting.staleTiles : []
+                        // Over transparent paper the tiles and the viewport raster carry the
+                        // checkerboard in their frames (`fillCheckerboard`): opaque like over opaque
+                        // paper, they hide what lies below, and the paper fills their seams.
+                        // The ink tip draws above its own raster only: the paper's while it is live,
+                        // else the tile under the newest sample.
+                        let tipTile: RegionTile.ID? = paperIsLive ? nil : controller.activeStroke?.points.last.flatMap { last in
                             let p = CGPoint(x: CGFloat(last.position.x), y: CGFloat(last.position.y))
                                 .applying(controller.activeStroke?.transform.affine ?? .identity)
-                            // Any live tile will do (its tip is not limited to its rect; all live
-                            // tiles show the same sample): one under the newest sample if any.
-                            return (shownTiles.last { liveIDs.contains($0.id) && $0.rect.contains(p) }
-                                ?? shownTiles.last { liveIDs.contains($0.id) })?.id
+                            return shownTiles.last { liveIDs.contains($0.id) && $0.rect.contains(p) }?.id
                         }
                         let screenScale = CGFloat(zoom) * fit
                         ZStack {
@@ -200,15 +371,17 @@ struct WatchCanvasView: View {
                                 documentRevision: controller.documentRevision,
                                 clearDocumentRevision: controller.clearDocumentRevision,
                                 activeStrokeRevision: paperIsLive ? controller.activeStrokeRevision : 0,
-                                activeStrokeID: controller.activeStrokeID, onFramePrepared: onArtworkPrepared, zoom: 1,
+                                activeStrokeID: controller.activeStrokeID, onFramePrepared: onArtworkPrepared,
+                                onFrameShown: { strokeRouting.frameShown(.paper, revision: $0) }, zoom: 1,
                                 fit: fit, liveSubmitter: paperIsLive ? liveSubmitter : nil,
-                                activation: paperActivation,
                                 allowsInkTip: paperIsLive && allowsInkTip, pixelGridScale: pixelGridScale,
                                 selectionViewport: selectionViewport(size: geometry.size),
                                 onSelectionShown: { paperShowsSelection = $0 },
                                 onSelectionPrepared: { lasso.previewPrepared(sessionID: $0) },
                                 holdsSelectionFrame: lasso.isActive && tileSet.isCompleting)
                             .frame(width: paperSize.width, height: paperSize.height)
+                            // Hidden under the viewport raster; its checkerboard background stays.
+                            .opacity(hidesBelowViewport ? 0 : 1)
                             .overlay {
                                 if let failedCircleImage {
                                     Image(decorative: failedCircleImage, scale: displayScale)
@@ -258,19 +431,14 @@ struct WatchCanvasView: View {
                                         activeStrokeRevision: live ? controller.activeStrokeRevision : 0,
                                         activeStrokeID: controller.activeStrokeID,
                                         onFramePrepared: { succeeded in tileFramePrepared(tile.id, succeeded: succeeded) },
+                                        onFrameShown: { strokeRouting.frameShown(.tile(tile.id), revision: $0) },
                                         zoom: zoom, fit: fit, liveSubmitter: live ? liveSubmitter : nil,
-                                        // On screen only: hidden or off-view tiles must not hold back the rest.
-                                        activation: shownIDs.contains(tile.id) && tile.rect.intersects(visibleRect)
-                                            ? frameActivation : nil,
                                         allowsInkTip: live && tile.id == tipTile && allowsInkTip, region: tile.region,
                                         layoutScale: screenScale, paper: paperSize,
-                                        rendersInBackground: !tile.rect.intersects(visibleRect),
+                                        rendersInBackground: viewportCovers || !tile.rect.intersects(visibleRect),
                                         pixelGridScale: pixelGridScale)
-                                        .opacity(shownIDs.contains(tile.id) ? 1 : 0)
-                                        // The ink tip is part of its tile's view: tiles later in the
-                                        // stack are opaque and hid it along their edges, so the newest
-                                        // samples looked cut along the tile grid. Its tile goes on top.
-                                        .zIndex(tile.id == tipTile ? 1 : 0)
+                                        .opacity(shownIDs.contains(tile.id) && !hidesBelowViewport
+                                                 && !staleTiles.contains(tile.id) ? 1 : 0)
                                 }
                             }
                             .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
@@ -278,6 +446,50 @@ struct WatchCanvasView: View {
                             .clipped()
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .offset(offset)
+                            if let region = liveRegion {
+                                // Shown over the view whenever it may be (`showsViewportRaster`),
+                                // also at rest; hidden it still renders each revision (at background
+                                // priority), so it is ready when it shows again.
+                                let draws = route == .viewportRaster
+                                WatchRasterArtwork(document: displayedDocument,
+                                    selectedLayerID: controller.selectedLayer.id,
+                                    strokes: [], activeStroke: draws ? controller.activeStroke : nil,
+                                    documentID: ObjectIdentifier(controller),
+                                    documentRevision: controller.documentRevision,
+                                    activeStrokeRevision: draws ? controller.activeStrokeRevision : 0,
+                                    activeStrokeID: controller.activeStrokeID,
+                                    onFramePrepared: { succeeded in
+                                        guard !succeeded, liveRegion == region else { return }
+                                        failedRegion = region.identity
+                                        liveRegion = nil
+                                    },
+                                    onFrameShown: { strokeRouting.viewportFrameShown(region.identity, revision: $0) },
+                                    zoom: zoom, fit: fit, liveSubmitter: draws ? liveSubmitter : nil,
+                                    allowsInkTip: draws && allowsInkTip, region: region,
+                                    layoutScale: screenScale, paper: paperSize,
+                                    // Hidden only in a lasso session; a new place renders at
+                                    // full priority so it appears soon.
+                                    rendersInBackground: lasso.isActive,
+                                    pixelGridScale: pixelGridScale)
+                                    .id(region.identity)
+                                    .opacity(viewportRasterShown ? 1 : 0)
+                                    .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
+                                           alignment: .topLeading)
+                                    .clipped()
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                                    .offset(offset)
+                            }
+                            if !strokesOverTiles.isEmpty {
+                                VectorStrokeOverlay(strokes: strokesOverTiles, visible: visibleRect,
+                                                    layoutScale: screenScale,
+                                                    rasterScale: overlayRasterScale(shownTiles: shownTiles,
+                                                        visible: visibleRect, paper: paperSize, fit: fit))
+                                    .frame(width: paperSize.width * screenScale, height: paperSize.height * screenScale,
+                                           alignment: .topLeading)
+                                    .clipped()
+                                    .frame(width: geometry.size.width, height: geometry.size.height)
+                                    .offset(offset)
+                            }
                         }
                     }
                         .opacity(rendersArtwork ? 1 : 0)
@@ -360,15 +572,23 @@ struct WatchCanvasView: View {
             .task(id: TileRequest(plan: tilePlan(size: geometry.size), isIdle: controller.activeStroke == nil)) {
                 await updateTiles(size: geometry.size, paper: paperSize)
             }
+            .task(id: LiveRegionRequest(identity: liveRegionPlan(size: geometry.size, paper: paperSize)?.identity,
+                                        isDragging: isDragging)) {
+                await updateLiveRegion(size: geometry.size, paper: paperSize)
+            }
             .onChange(of: controller.activeStroke == nil) { _, idle in
-                if idle { tileSet.strokeEnded() }
+                if idle {
+                    tileSet.strokeEnded()
+                    holdLiftedStroke(size: geometry.size, paper: paperSize)
+                }
             }
             .onChange(of: geometry.size) { _, size in
                 if isEyedropperActive { prepareSampler(size: size) }
             }
             .onChange(of: geometry.size, initial: true) { _, size in viewportSize = size }
-            .onChange(of: controller.documentRevision) { _, _ in
+            .onChange(of: controller.documentRevision) { _, revision in
                 if isEyedropperActive { prepareSampler(size: geometry.size) }
+                strokeRouting.documentChanged(to: revision, isStroking: controller.activeStroke != nil)
             }
             .onChange(of: crownZoom) { _, _ in
                 if isEyedropperActive { updateSample(at: eyedropper.loupePoint ?? CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2), size: geometry.size) }

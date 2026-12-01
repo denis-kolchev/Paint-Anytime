@@ -185,7 +185,9 @@ actor WatchArtworkRenderer {
         if let frame = recall(state) { return frame }
         guard let image = WatchBitmapRenderer.render(document: document, size: key.size, scale: key.scale,
             origin: key.origin, isRegion: key.isRegion, activeStroke: activeStroke, selectedLayerID: selectedLayerID, cache: layers,
-            paper: key.paper), !Task.isCancelled else { return nil }
+            // Zoom tiles and the viewport raster lie over the paper view: opaque, like over
+            // opaque paper (`fillCheckerboard`).
+            paper: key.paper, checkerboard: key.isRegion), !Task.isCancelled else { return nil }
         let frame = WatchBitmapRenderer.ScreenFrame(background: image, tiles: [])
         if let state { rememberFrame(frame, key: state) }
         return frame

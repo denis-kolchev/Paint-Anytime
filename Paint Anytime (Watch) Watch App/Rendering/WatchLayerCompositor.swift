@@ -842,7 +842,7 @@ nonisolated extension WatchBitmapRenderer {
                        isRegion: Bool = false,
                        activeStroke: Stroke? = nil, selectedLayerID: UUID? = nil,
                        cache: LayerCache? = nil, selection: WatchSelectionPreview? = nil,
-                       paper: CGSize? = nil) -> CGImage? {
+                       paper: CGSize? = nil, checkerboard: Bool = false) -> CGImage? {
         // One-off whole-canvas renders (save, share, eyedropper, previews) of a large canvas
         // go through horizontal strips: each layer's float ink (16 B/px) then exists for
         // one strip at a time instead of for the whole paper.
@@ -857,6 +857,9 @@ nonisolated extension WatchBitmapRenderer {
                                               height: Int(ceil(size.height * scale))) else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: output.width, height: output.height)
         let background = document.effectiveBackgroundColor
+        if checkerboard, background.w < 1 {
+            fillCheckerboard(output, origin: origin, scale: scale)
+        }
         fillPaper(output, color: background, bounds: bounds)
         if let cache { prepare(cache, for: document, size: size, scale: scale, origin: origin, isRegion: isRegion) }
         let visible = document.layers.filter { $0.isVisible && $0.opacity > 0 }
@@ -1030,6 +1033,37 @@ nonisolated extension WatchBitmapRenderer {
     }
 
     // MARK: Layer pipeline stages
+
+    /// Side of a transparency checkerboard cell, canvas points: `TransparencyCheckerboard`'s,
+    /// drawn behind the paper in canvas points too.
+    static let checkerboardCell: CGFloat = 8
+
+    /// The transparency checkerboard of the canvas view, in canvas coordinates, under a
+    /// display frame of transparent paper: zoom tiles and the viewport raster are then opaque
+    /// like over opaque paper. Left transparent they showed whatever lay below (the paper,
+    /// which draws the same picture softer, or the tiles under the viewport raster) twice
+    /// through translucent ink, and the checkerboard through the seams between them.
+    /// Display frames only: saved and shared images keep their transparency.
+    private static func fillCheckerboard(_ output: CGContext, origin: CGPoint, scale: CGFloat) {
+        let width = CGFloat(output.width), height = CGFloat(output.height)
+        output.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        output.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cell = checkerboardCell
+        let minX = origin.x, minY = origin.y
+        let maxX = origin.x + width / scale, maxY = origin.y + height / scale
+        let gray = CGMutablePath()
+        for row in Int(floor(minY / cell))..<Int(ceil(maxY / cell)) {
+            for column in Int(floor(minX / cell))..<Int(ceil(maxX / cell)) where !(row + column).isMultiple(of: 2) {
+                // Canvas rows run down; the bitmap's run up from its bottom row.
+                let x = (CGFloat(column) * cell - minX) * scale
+                let top = (CGFloat(row) * cell - minY) * scale
+                gray.addRect(CGRect(x: x, y: height - top - cell * scale, width: cell * scale, height: cell * scale))
+            }
+        }
+        output.addPath(gray)
+        output.setFillColor(CGColor(srgbRed: 0.78, green: 0.78, blue: 0.78, alpha: 1))
+        output.fillPath()
+    }
 
     private static func fillPaper(_ output: CGContext, color c: SIMD4<Float>, bounds: CGRect) {
         output.setFillColor(CGColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w)))
