@@ -16,7 +16,16 @@ struct WatchLayersView: View {
     var showsTitle = true
     var onEditLayer: ((UUID) -> Void)? = nil
     @Environment(\.tutorialHintReservedHeight) private var tutorialHintReservedHeight
+    @Environment(\.displayScale) private var displayScale
     private let rowSpacing: CGFloat = 4
+    // Selection mode, as in the gallery: cards toggle membership for the bottom panel's actions.
+    @State private var isSelecting = false
+    @State private var selectedLayerIDs: Set<UUID> = []
+    @State private var confirmsSelectionDeletion = false
+    @State private var mergeTask: Task<Void, Never>?
+    /// The tutorial hosts its own +, and has no selection lesson.
+    private var showsBottomPanel: Bool { showsAddButton && !tutorial.isActive }
+    private var bottomPanelInset: CGFloat { showsBottomPanel ? GalleryMorphState.buttonDiameter + 12 : 0 }
     @State private var editingLayer: UUID?
     @State private var pendingLayerDeletion: UUID?
     @State private var showsPaperEditor = false
@@ -90,10 +99,13 @@ struct WatchLayersView: View {
                     }
                     LayerCard(title: L10n.text("Canvas"), canvasSize: canvasSize,
                               onSelect: nil,
-                              onEdit: { if !tutorial.isActive { showsPaperEditor = true } }) {
+                              onEdit: { if !tutorial.isActive && !isSelecting { showsPaperEditor = true } }) {
                         CanvasBackgroundPreview(color: controller.document.effectiveBackgroundColor)
                             .aspectRatio(previewAspectRatio, contentMode: .fit)
                     }
+                    // The paper is not a layer: it cannot be selected, merged or deleted.
+                    .opacity(isSelecting ? 0.45 : 1)
+                    .allowsHitTesting(!isSelecting)
                     .id(canvasRowID)
                     .background {
                         GeometryReader { geometry in
@@ -105,7 +117,7 @@ struct WatchLayersView: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 8)
                 // Keep the last card scrollable above the tutorial's lesson card.
-                .padding(.bottom, tutorial.isActive ? tutorialHintReservedHeight + 8 : 8)
+                .padding(.bottom, tutorial.isActive ? tutorialHintReservedHeight + 8 : 8 + bottomPanelInset)
                 .id(contentID)
                 .background {
                     GeometryReader { geometry in
@@ -198,19 +210,42 @@ struct WatchLayersView: View {
                 resetDrag()
             }
         }
-        .onDisappear { resetDrag() }
+        .overlay(alignment: .bottom) {
+            if showsBottomPanel {
+                LayerSelectionActions(
+                    isSelecting: isSelecting, selectedCount: selectedLayerIDs.count,
+                    layerCount: controller.document.layers.count, isMerging: mergeTask != nil,
+                    onAdd: { controller.addLayer() },
+                    onDuplicate: {
+                        controller.duplicateLayers(selectedLayerIDs)
+                        setSelecting(false)
+                    },
+                    onMerge: mergeSelectedLayers,
+                    onDelete: { confirmsSelectionDeletion = true })
+                    .padding(.bottom, 4)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSelecting)
+            }
+        }
+        .onChange(of: controller.document.layers.map(\.id)) { _, ids in
+            selectedLayerIDs.formIntersection(ids)
+        }
+        .onDisappear {
+            resetDrag()
+            mergeTask?.cancel()
+            mergeTask = nil
+        }
         .task(id: grabHintLayer) { await runGrabHint() }
         .layersNavigationTitle(showsTitle)
         .toolbar {
-            if showsAddButton {
+            if showsBottomPanel {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        guard tutorial.permits([.addLayer]) else { return }
-                        controller.addLayer()
-                        tutorial.record(.addedLayer)
-                    } label: { Image(systemName: "plus").tutorialHint(tutorial, steps: [.addLayer]) }
-                    .disabled(!tutorial.permits([.addLayer]))
-                    .accessibilityLabel(L10n.text("Add layer"))
+                    // Same symbols as the gallery's Select / Cancel.
+                    Button { setSelecting(!isSelecting) } label: {
+                        Image(systemName: isSelecting ? "xmark" : "checkmark.circle")
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .disabled(mergeTask != nil)
+                    .accessibilityLabel(L10n.text(isSelecting ? "Cancel" : "Select"))
                 }
             }
         }
@@ -230,6 +265,17 @@ struct WatchLayersView: View {
             } onConfirm: {
                 if let id = pendingLayerDeletion { controller.deleteLayer(id) }
                 pendingLayerDeletion = nil
+            }
+        }
+        .fullScreenCover(isPresented: $confirmsSelectionDeletion) {
+            DestructiveConfirmationView(
+                title: L10n.text(selectedLayerIDs.count == 1 ? "Delete this layer?" : "Delete the selected layers?"),
+                confirmTitle: L10n.text("Delete")) {
+                confirmsSelectionDeletion = false
+            } onConfirm: {
+                controller.deleteLayers(selectedLayerIDs)
+                confirmsSelectionDeletion = false
+                setSelecting(false)
             }
         }
         .navigationDestination(isPresented: $showsPaperEditor) {
@@ -262,15 +308,17 @@ struct WatchLayersView: View {
         LayerCard(title: layer.displayName, canvasSize: canvasSize, onSelect: {
             guard draggedLayer == nil, !isReordering, !tutorial.isActive,
                   Date() >= selectionBlockedUntil else { return }
-            controller.selectLayer(layer.id)
+            if isSelecting { toggleSelection(layer.id) } else { controller.selectLayer(layer.id) }
         }, onEdit: {
             guard draggedLayer == nil, !isReordering, tutorial.permits([.openLayerSettings]),
                   Date() >= selectionBlockedUntil else { return }
+            if isSelecting { toggleSelection(layer.id); return }
             if let onEditLayer { onEditLayer(layer.id) } else { editingLayer = layer.id }
-        }, tutorial: controller.selectedLayer.id == layer.id ? tutorial : .inactive) {
+        }, tutorial: controller.selectedLayer.id == layer.id ? tutorial : .inactive,
+           isMember: isSelecting ? selectedLayerIDs.contains(layer.id) : nil) {
             LayerThumbnail(layer: layer, canvasSize: canvasSize)
         }
-        .accessibilityAddTraits(controller.selectedLayer.id == layer.id ? [.isSelected] : [])
+        .accessibilityAddTraits(isHighlighted(layer.id) ? [.isSelected] : [])
         .accessibilityAction(named: Text(L10n.text("Move up"))) { move(layer.id, up: true) }
         .accessibilityAction(named: Text(L10n.text("Move down"))) { move(layer.id, up: false) }
         .accessibilityActions {
@@ -280,7 +328,7 @@ struct WatchLayersView: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(controller.selectedLayer.id == layer.id ? Color.accentColor : .clear, lineWidth: 2)
+                .strokeBorder(isHighlighted(layer.id) ? Color.accentColor : .clear, lineWidth: 2)
                 .transaction { $0.disablesAnimations = true }
                 .allowsHitTesting(false)
         }
@@ -442,8 +490,55 @@ struct WatchLayersView: View {
     }
 
     /// The tutorial keeps the layer order fixed, except for moving the new layer in its lesson.
+    /// Selection mode keeps it fixed too: a hold there is a tap that toggles membership.
     private func canMove(_ id: UUID) -> Bool {
-        !tutorial.isActive || (tutorial.permits([.moveLayerDown]) && id == controller.selectedLayer.id)
+        !isSelecting
+            && (!tutorial.isActive || (tutorial.permits([.moveLayerDown]) && id == controller.selectedLayer.id))
+    }
+
+    /// The outline marks selection members in selection mode, the drawing layer otherwise.
+    private func isHighlighted(_ id: UUID) -> Bool {
+        isSelecting ? selectedLayerIDs.contains(id) : controller.selectedLayer.id == id
+    }
+
+    private func setSelecting(_ selecting: Bool) {
+        guard isSelecting != selecting else { return }
+        resetDrag()
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            isSelecting = selecting
+            if !selecting { selectedLayerIDs = [] }
+        }
+    }
+
+    private func toggleSelection(_ id: UUID) {
+        if selectedLayerIDs.contains(id) { selectedLayerIDs.remove(id) } else { selectedLayerIDs.insert(id) }
+    }
+
+    /// Layers above an opaque lowest layer are baked into one image off the main actor
+    /// (`LayerMerge`); the result applies only if the drawing has not changed meanwhile.
+    private func mergeSelectedLayers() {
+        guard mergeTask == nil, let plan = LayerMerge.plan(selectedLayerIDs, in: controller.document) else { return }
+        let revision = controller.documentRevision
+        let size = canvasSize, scale = displayScale
+        mergeTask = Task { @MainActor in
+            var merged = plan.base
+            if let baked = plan.baked {
+                let work = Task.detached(priority: .userInitiated) {
+                    LayerMerge.bake(baked, size: size, scale: scale)
+                }
+                let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled else { return }
+                guard controller.documentRevision == revision, let result else {
+                    mergeTask = nil
+                    WKInterfaceDevice.current().play(.failure)
+                    return
+                }
+                if case .stroke(let stroke) = result { merged.strokes.append(stroke) }
+            }
+            controller.mergeLayers(plan.ids, into: merged)
+            mergeTask = nil
+            setSelecting(false)
+        }
     }
 
     private func move(_ id: UUID, up: Bool) {

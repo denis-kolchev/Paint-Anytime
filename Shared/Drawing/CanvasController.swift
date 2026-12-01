@@ -154,6 +154,47 @@ final class CanvasController: ObservableObject {
         if selectedLayerID == id { selectedLayerID = document.layers.last?.id }
     }
 
+    /// One undo step; at least one layer always remains.
+    func deleteLayers(_ ids: Set<UUID>) {
+        guard document.layers.contains(where: { ids.contains($0.id) }),
+              document.layers.contains(where: { !ids.contains($0.id) }) else { return }
+        editLayers { $0.layers.removeAll { ids.contains($0.id) } }
+        if let selectedLayerID, ids.contains(selectedLayerID) { self.selectedLayerID = document.layers.last?.id }
+    }
+
+    /// Places a copy above each layer in one undo step and selects the topmost copy.
+    /// Copies get new stroke IDs: caches and the lasso key their work by stroke.
+    func duplicateLayers(_ ids: Set<UUID>) {
+        guard document.layers.contains(where: { ids.contains($0.id) }) else { return }
+        var topCopy: UUID?
+        editLayers { document in
+            var layers: [CanvasLayer] = []
+            for layer in document.layers {
+                layers.append(layer)
+                guard ids.contains(layer.id) else { continue }
+                var copy = layer
+                copy.id = UUID()
+                copy.strokes = layer.strokes.map { $0.copy() }
+                layers.append(copy)
+                topCopy = copy.id
+            }
+            document.layers = layers
+        }
+        if let topCopy { selectedLayerID = topCopy }
+    }
+
+    /// Replaces `ids` with `merged` in one undo step, at the topmost merged layer's place.
+    func mergeLayers(_ ids: Set<UUID>, into merged: CanvasLayer) {
+        guard ids.count >= 2,
+              let top = document.layers.lastIndex(where: { ids.contains($0.id) }) else { return }
+        let below = document.layers[..<top].filter { ids.contains($0.id) }.count
+        editLayers {
+            $0.layers.removeAll { ids.contains($0.id) }
+            $0.layers.insert(merged, at: top - below)
+        }
+        selectedLayerID = merged.id
+    }
+
     func moveLayer(_ id: UUID, to target: UUID) {
         guard let from = document.layers.firstIndex(where: { $0.id == id }),
               let to = document.layers.firstIndex(where: { $0.id == target }), from != to else { return }

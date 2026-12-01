@@ -7,6 +7,8 @@ struct LayerCard<Preview: View>: View {
     let onSelect: (() -> Void)?
     let onEdit: () -> Void
     var tutorial: TutorialSession = .inactive
+    /// In selection mode the settings slot shows membership instead; `onEdit` then toggles it.
+    var isMember: Bool? = nil
     @ViewBuilder let preview: () -> Preview
 
     private let previewHeight: CGFloat = 52
@@ -36,13 +38,16 @@ struct LayerCard<Preview: View>: View {
                 .frame(maxWidth: .infinity)
 
                 Button(action: onEdit) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: isMember.map { $0 ? "checkmark.circle.fill" : "circle" }
+                          ?? "slider.horizontal.3")
+                        .font(.system(size: isMember == nil ? 15 : 19, weight: .semibold))
+                        .foregroundStyle(isMember == true ? Color.accentColor : .primary)
+                        .contentTransition(.symbolEffect(.replace))
                         .tutorialHint(tutorial, steps: [.openLayerSettings])
                         .frame(width: 30, height: previewHeight)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(L10n.text("Settings") + ": " + title)
+                .accessibilityLabel(isMember == nil ? L10n.text("Settings") + ": " + title : title)
             }
             .frame(height: previewHeight)
             .buttonStyle(.plain)

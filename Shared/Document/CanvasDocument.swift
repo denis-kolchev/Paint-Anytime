@@ -317,6 +317,18 @@ nonisolated struct Stroke: Codable, Equatable, Identifiable {
         self.style = style
     }
 
+    /// The same stroke under a new ID, for duplicated layers.
+    func copy(id: UUID = UUID()) -> Stroke {
+        var copy = Stroke(points: points, style: style, id: id)
+        copy.locksTransparency = locksTransparency
+        copy.transform = transform
+        copy.raster = raster
+        copy.excludedAreas = excludedAreas
+        copy.erasures = erasures
+        copy.fillRects = fillRects
+        return copy
+    }
+
     /// A placement of a shared eraser from the document's eraser table, in this stroke's coordinates.
     nonisolated struct StoredErasure: Codable, Equatable {
         let id: UUID
