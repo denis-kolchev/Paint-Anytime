@@ -385,6 +385,73 @@ nonisolated struct CanvasLayer: Codable, Equatable, Identifiable {
     var isVisible = true
     var opacity: Float = 1
     var locksTransparency = false
+    /// Clipping mask: the layer shows only over the paint of its base, the nearest
+    /// unclipped layer below (`CanvasDocument.clippingBaseIndex`). The bottom layer is
+    /// never clipped, whatever this says.
+    var clipsToLayerBelow = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, strokes, isVisible, opacity, locksTransparency, clipsToLayerBelow
+    }
+}
+
+nonisolated extension CanvasLayer {
+    /// Older files have no clipping key; files from older apps keep decoding as before.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        strokes = try values.decode([Stroke].self, forKey: .strokes)
+        isVisible = try values.decode(Bool.self, forKey: .isVisible)
+        opacity = try values.decode(Float.self, forKey: .opacity)
+        locksTransparency = try values.decode(Bool.self, forKey: .locksTransparency)
+        clipsToLayerBelow = try values.decodeIfPresent(Bool.self, forKey: .clipsToLayerBelow) ?? false
+    }
+}
+
+nonisolated extension CanvasDocument {
+    /// Whether the layer at `index` is drawn as a clipping mask over a base below it.
+    func isClipped(at index: Int) -> Bool {
+        index > 0 && index < layers.count && layers[index].clipsToLayerBelow
+    }
+
+    /// The base a clipped layer shows through: the nearest unclipped layer below it
+    /// (the bottom layer always counts as one). Nil when the layer is not clipped.
+    func clippingBaseIndex(of index: Int) -> Int? {
+        guard isClipped(at: index) else { return nil }
+        return layers.indices[..<index].last { !isClipped(at: $0) }
+    }
+
+    /// The layer at `index` is the base of clipped layers directly above it.
+    func hasClippedLayers(above index: Int) -> Bool {
+        isClipped(at: index + 1) && !isClipped(at: index)
+    }
+
+    /// Keeps clipping groups as they were after layers moved or were removed (`old` is
+    /// the document before): a clipped layer whose base was removed or moved away is
+    /// released instead of clipping to whatever now lies below it. `moved` joins the group
+    /// it was dropped into (a clipped layer above it) and stays clipped only on top of
+    /// another group; dropped elsewhere it is released. `merged`: layers replaced by one
+    /// layer, which keeps its own setting and stays the base of layers clipped to them.
+    mutating func repairClipping(after old: CanvasDocument, moved: UUID? = nil,
+                                 merged: (ids: Set<UUID>, into: UUID)? = nil) {
+        var oldBase: [UUID: UUID] = [:]
+        for index in old.layers.indices {
+            if let base = old.clippingBaseIndex(of: index) { oldBase[old.layers[index].id] = old.layers[base].id }
+        }
+        if let moved, let index = layers.firstIndex(where: { $0.id == moved }) {
+            let wasClipped = oldBase[moved] != nil
+            layers[index].clipsToLayerBelow = isClipped(at: index + 1) || (wasClipped && isClipped(at: index - 1))
+        }
+        // Bottom to top: a released layer becomes a base for the layers checked after it.
+        for index in layers.indices where layers[index].id != moved && layers[index].id != merged?.into {
+            guard var base = oldBase[layers[index].id] else { continue }
+            if let merged, merged.ids.contains(base) { base = merged.into }
+            if clippingBaseIndex(of: index).map({ layers[$0].id }) != base {
+                layers[index].clipsToLayerBelow = false
+            }
+        }
+    }
 }
 
 nonisolated struct CanvasDocument: Codable, Equatable {

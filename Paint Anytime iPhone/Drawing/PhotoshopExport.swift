@@ -27,7 +27,8 @@ enum PhotoshopExport {
 
     /// The project's layers bottom to top over its paper, at the resolution of its preview
     /// (the gallery image): each layer rendered alone, opaque and over no paper, then
-    /// given its own opacity, visibility and transparency lock in the file.
+    /// given its own opacity, visibility, transparency lock and clipping mask in the file.
+    /// The paper's solid layer is never a clipping base: the bottom layer is never clipped.
     static func encode(projectAt url: URL, paperName: String) throws -> Data {
         do {
             let project = try PaintProject.read(url)
@@ -42,7 +43,7 @@ enum PhotoshopExport {
             var writer = try PSDWriter(width: width, height: height, resolution: document.resolution)
             writer.appendSolidLayer(name: paperName, color: document.backgroundColor,
                                     isVisible: document.backgroundIsVisible)
-            for layer in document.layers {
+            for (index, layer) in document.layers.enumerated() {
                 try autoreleasepool {
                     var image: CGImage?
                     if !layer.strokes.isEmpty {
@@ -56,7 +57,8 @@ enum PhotoshopExport {
                         guard image != nil else { throw ExportError.failed }
                     }
                     try writer.appendLayer(name: layer.name, image: image, opacity: layer.opacity,
-                                           isVisible: layer.isVisible, locksTransparency: layer.locksTransparency)
+                                           isVisible: layer.isVisible, locksTransparency: layer.locksTransparency,
+                                           isClipped: document.isClipped(at: index))
                 }
             }
             let isOpaque = document.backgroundIsVisible && document.backgroundColor.w >= 1

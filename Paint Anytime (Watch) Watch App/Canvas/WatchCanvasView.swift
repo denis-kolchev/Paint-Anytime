@@ -108,6 +108,7 @@ struct WatchCanvasView: View {
     private var allowsInkTip: Bool {
         let layer = controller.selectedLayer
         return !lasso.isActive && layer.isVisible && layer.opacity >= 1 && !layer.locksTransparency
+            && !controller.document.isClipped(at: controller.selectedLayerIndex)
             && controller.document.layers.last(where: { $0.isVisible && $0.opacity > 0 })?.id == layer.id
     }
 

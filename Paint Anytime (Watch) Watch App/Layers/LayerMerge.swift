@@ -23,14 +23,26 @@ nonisolated enum LayerMerge {
     }
 
     static func plan(_ ids: Set<UUID>, in document: CanvasDocument) -> Plan? {
-        let layers = document.layers.filter { ids.contains($0.id) }
+        let indices = document.layers.indices.filter { ids.contains(document.layers[$0].id) }
+        var layers = indices.map { document.layers[$0] }
         guard layers.count >= 2, let bottom = layers.first, let top = layers.last else { return nil }
-        let keepsBottom = bottom.isVisible && bottom.opacity >= 1
+        // Clipping masks: a layer keeps its mask in the baked image when its base is merged
+        // too, and loses it otherwise. Their strokes cannot simply follow the lowest
+        // layer's, so then every layer is baked.
+        for (position, index) in indices.enumerated() {
+            let base = document.clippingBaseIndex(of: index)
+            layers[position].clipsToLayerBelow = base.map { ids.contains(document.layers[$0].id) } ?? false
+        }
+        let clipsInside = layers.dropFirst().contains(where: \.clipsToLayerBelow)
+        let keepsBottom = bottom.isVisible && bottom.opacity >= 1 && !clipsInside
         // Keeping the lowest layer's ID lets the canvas reuse its cached ink.
+        // The result takes the lowest layer's place in a clipping group.
         let base = CanvasLayer(id: keepsBottom ? bottom.id : UUID(), name: top.name,
-                               strokes: keepsBottom ? bottom.strokes : [])
+                               strokes: keepsBottom ? bottom.strokes : [],
+                               clipsToLayerBelow: indices.first.map { document.isClipped(at: $0) } ?? false)
+        // Hidden bases stay in the baked document: they hide the layers clipped to them.
         let rest = layers.dropFirst(keepsBottom ? 1 : 0)
-            .filter { $0.isVisible && $0.opacity > 0 && !$0.strokes.isEmpty }
+            .filter { ($0.isVisible && $0.opacity > 0 && !$0.strokes.isEmpty) || clipsInside }
         var baked: CanvasDocument?
         if !rest.isEmpty {
             var single = document

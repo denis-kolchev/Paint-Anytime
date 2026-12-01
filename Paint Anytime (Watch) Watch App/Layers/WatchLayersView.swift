@@ -335,6 +335,24 @@ struct WatchLayersView: View {
         .sensoryFeedback(.selection, trigger: draggedLayer) { oldValue, newValue in
             newValue == layer.id && oldValue != newValue
         }
+        // Clipped layers are indented under their base with the arrow, as in Photoshop.
+        .padding(.leading, isClipped(layer.id) ? clippedIndent : 0)
+        .overlay(alignment: .leading) {
+            if isClipped(layer.id) {
+                LayerClippingIcon()
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: clippedIndent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityValue(isClipped(layer.id) ? L10n.text("Clipping mask") : "")
+    }
+
+    private let clippedIndent: CGFloat = 14
+
+    private func isClipped(_ id: UUID) -> Bool {
+        controller.document.layers.firstIndex { $0.id == id }.map { controller.document.isClipped(at: $0) } ?? false
     }
 
     private var layerListGesture: some Gesture {

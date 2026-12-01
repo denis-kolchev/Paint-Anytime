@@ -141,15 +141,22 @@ final class CanvasController: ObservableObject {
         let usedNumbers = document.layers.compactMap { Int($0.name.replacingOccurrences(of: "Layer ", with: "")) }
         let layer = CanvasLayer(name: "Layer \((usedNumbers.max() ?? 0) + 1)")
         let index = selectedLayerIndex + 1
-        editLayers { $0.layers.insert(layer, at: index) }
+        let old = document
+        editLayers {
+            $0.layers.insert(layer, at: index)
+            // Inside a clipping group the new layer joins it instead of becoming its base.
+            $0.repairClipping(after: old, moved: layer.id)
+        }
         selectedLayerID = layer.id
     }
 
     func deleteLayer(_ id: UUID) {
         guard document.layers.count > 1, document.layers.contains(where: { $0.id == id }) else { return }
+        let old = document
         editLayers {
             $0.layers.removeAll { $0.id == id }
             if $0.layers.isEmpty { $0.layers = [CanvasLayer()] }
+            $0.repairClipping(after: old)
         }
         if selectedLayerID == id { selectedLayerID = document.layers.last?.id }
     }
@@ -158,7 +165,11 @@ final class CanvasController: ObservableObject {
     func deleteLayers(_ ids: Set<UUID>) {
         guard document.layers.contains(where: { ids.contains($0.id) }),
               document.layers.contains(where: { !ids.contains($0.id) }) else { return }
-        editLayers { $0.layers.removeAll { ids.contains($0.id) } }
+        let old = document
+        editLayers {
+            $0.layers.removeAll { ids.contains($0.id) }
+            $0.repairClipping(after: old)
+        }
         if let selectedLayerID, ids.contains(selectedLayerID) { self.selectedLayerID = document.layers.last?.id }
     }
 
@@ -188,9 +199,11 @@ final class CanvasController: ObservableObject {
         guard ids.count >= 2,
               let top = document.layers.lastIndex(where: { ids.contains($0.id) }) else { return }
         let below = document.layers[..<top].filter { ids.contains($0.id) }.count
+        let old = document
         editLayers {
             $0.layers.removeAll { ids.contains($0.id) }
             $0.layers.insert(merged, at: top - below)
+            $0.repairClipping(after: old, merged: (ids, merged.id))
         }
         selectedLayerID = merged.id
     }
@@ -198,9 +211,11 @@ final class CanvasController: ObservableObject {
     func moveLayer(_ id: UUID, to target: UUID) {
         guard let from = document.layers.firstIndex(where: { $0.id == id }),
               let to = document.layers.firstIndex(where: { $0.id == target }), from != to else { return }
+        let old = document
         editLayers {
             let layer = $0.layers.remove(at: from)
             $0.layers.insert(layer, at: to)
+            $0.repairClipping(after: old, moved: id)
         }
     }
 

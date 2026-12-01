@@ -552,6 +552,7 @@ nonisolated extension WatchBitmapRenderer {
                 let id: UUID
                 let revisions: [UUID]
                 let opacity: Float
+                let clipped: Bool
             }
             let background: SIMD4<Float>
             let layers: [Layer]
@@ -862,13 +863,17 @@ nonisolated extension WatchBitmapRenderer {
         }
         fillPaper(output, color: background, bounds: bounds)
         if let cache { prepare(cache, for: document, size: size, scale: scale, origin: origin, isRegion: isRegion) }
-        let visible = document.layers.filter { $0.isVisible && $0.opacity > 0 }
+        let composited = compositedLayers(document)
+        let visible = composited.map(\.layer)
         // Preserve the exact sequential blend order and 8-bit rounding. Cache the
         // paper and layers below the live layer, or the entire frame when idle.
         let liveLayerID = selection?.layerID ?? (activeStroke == nil ? nil : selectedLayerID)
-        let prefixCount = visible.firstIndex { $0.id == liveLayerID } ?? visible.count
-        let compositeKey = LayerCache.CompositeKey(background: background, layers: visible.prefix(prefixCount).map {
-            .init(id: $0.id, revisions: $0.strokes.map(\.geometryRevision), opacity: $0.opacity)
+        var prefixCount = visible.firstIndex { $0.id == liveLayerID } ?? visible.count
+        // A clipping group is composited as a whole: the cached prefix ends below its base.
+        while prefixCount < visible.count, composited[prefixCount].clipped { prefixCount -= 1 }
+        let compositeKey = LayerCache.CompositeKey(background: background, layers: composited.prefix(prefixCount).map {
+            .init(id: $0.layer.id, revisions: $0.layer.strokes.map(\.geometryRevision), opacity: $0.layer.opacity,
+                  clipped: $0.clipped)
         })
         let reusedComposite = RenderDiagnostics.measure(.composite) {
             reuseComposite(compositeKey, cache: cache, in: output, bounds: bounds)
@@ -881,8 +886,22 @@ nonisolated extension WatchBitmapRenderer {
         let blurPaper: CGSize? = isRegion && cache != nil ? (paper ?? document.canvasSize) : nil
         let progress = cache == nil ? RenderProgress.current : nil
         progress?.expect(visible.reduce(0) { $0 + RenderProgress.units(of: $1) })
+        // A base and the layers clipped to it are drawn into `group`, which then goes onto
+        // the frame at the base's opacity, as Photoshop composites a clipping group.
+        var group: (context: CGContext, opacity: Float)?
+        func flushGroup() {
+            guard let finished = group else { return }
+            group = nil
+            guard let image = finished.context.makeImage() else { return }
+            output.saveGState()
+            output.setAlpha(CGFloat(finished.opacity))
+            output.draw(image, in: bounds)
+            output.restoreGState()
+        }
         for (index, layer) in visible.enumerated() {
             defer { progress?.complete(RenderProgress.units(of: layer)) }
+            let isClipped = composited[index].clipped
+            if !isClipped { RenderDiagnostics.measure(.composite) { flushGroup() } }
             if index == prefixCount, !reusedComposite, let cache {
                 RenderDiagnostics.measure(.composite) { storeComposite(compositeKey, from: output, in: cache) }
             }
@@ -902,10 +921,22 @@ nonisolated extension WatchBitmapRenderer {
                 }) else { return nil }
                 ink = live
             }
-            RenderDiagnostics.measure(.composite) {
-                drawLayer(ink, opacity: layer.opacity, in: output, bounds: bounds)
+            let startsGroup = !isClipped && composited.indices.contains(index + 1) && composited[index + 1].clipped
+            let drawn = RenderDiagnostics.measure(.composite) { () -> Bool in
+                if isClipped, let group {
+                    drawClipped(ink, opacity: layer.opacity, in: group.context, bounds: bounds)
+                } else if startsGroup {
+                    guard let context = makeDisplayContext(width: output.width, height: output.height) else { return false }
+                    context.draw(ink.image, in: bounds)
+                    group = (context, layer.opacity)
+                } else {
+                    drawLayer(ink, opacity: layer.opacity, in: output, bounds: bounds)
+                }
+                return true
             }
+            guard drawn else { return nil }
         }
+        RenderDiagnostics.measure(.composite) { flushGroup() }
         if activeStroke == nil || !visible.contains(where: { $0.id == selectedLayerID }) || selection != nil {
             cache?.clearLive()
         }
@@ -934,7 +965,7 @@ nonisolated extension WatchBitmapRenderer {
 
     /// Each visible layer's blurs in drawing order (layers with none left out).
     private static func stripBlurs(_ document: CanvasDocument) -> [[StripBlur]] {
-        document.layers.filter { $0.isVisible && $0.opacity > 0 }.compactMap { layer in
+        compositedLayers(document).map(\.layer).compactMap { layer in
             let blurs = layer.strokes.compactMap { stroke -> StripBlur? in
                 guard stroke.style.instrument == .blur else { return nil }
                 let reach = WatchBitmapRenderer.reach(of: stroke)
@@ -1004,7 +1035,7 @@ nonisolated extension WatchBitmapRenderer {
         output.setBlendMode(.copy)
         let rows = max(64, Int(stripPixels) / width)
         let stripCount = (height + rows - 1) / rows
-        RenderProgress.current?.expect(document.layers.filter { $0.isVisible && $0.opacity > 0 }
+        RenderProgress.current?.expect(compositedLayers(document).map(\.layer)
             .reduce(0) { $0 + RenderProgress.units(of: $1) } * Double(stripCount))
         let blurs = stripBlurs(document)
         var top = 0
@@ -1180,6 +1211,31 @@ nonisolated extension WatchBitmapRenderer {
         output.setAlpha(CGFloat(opacity))
         output.draw(ink.image, in: bounds)
         output.restoreGState()
+    }
+
+    /// Source-atop: paints only where the group (its base) has alpha and keeps that alpha.
+    private static func drawClipped(_ ink: InkSnapshot, opacity: Float, in group: CGContext, bounds: CGRect) {
+        group.saveGState()
+        group.setBlendMode(.sourceAtop)
+        group.setAlpha(CGFloat(opacity))
+        group.draw(ink.image, in: bounds)
+        group.restoreGState()
+    }
+
+    /// Layers in compositing order, with whether each is clipped to the layer before it in
+    /// this list. Hidden layers are left out, and so are layers clipped to a hidden base:
+    /// a base's visibility and opacity apply to its whole clipping group.
+    static func compositedLayers(_ document: CanvasDocument) -> [(layer: CanvasLayer, clipped: Bool)] {
+        var result: [(layer: CanvasLayer, clipped: Bool)] = []
+        var baseShown = false
+        for (index, layer) in document.layers.enumerated() {
+            let clipped = document.isClipped(at: index)
+            let shown = layer.isVisible && layer.opacity > 0
+            if !clipped { baseShown = shown }
+            guard shown, !clipped || baseShown else { continue }
+            result.append((layer, clipped))
+        }
+        return result
     }
 
 
