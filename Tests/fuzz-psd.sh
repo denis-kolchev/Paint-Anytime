@@ -3,13 +3,14 @@
 #
 #   Tests/fuzz-psd.sh [reader|import] [options]
 #
-# reader  PSDReader only (default; fast, ~50 000 inputs).
+# reader  PSDReader only (default; ~3 000 inputs/s).
 # import  The whole PhotoshopImport: layers, clipping, raster strokes, ImageIO fallback,
-#         project encoding (slower, ~1 000 inputs).
+#         project encoding (~500 inputs/s). Both stop at 50 000 inputs or --seconds.
 #
 # Options: --iterations N, --seconds S (default 120), --seed N (repeat a run),
 #          --layer-budget-mb N (default 256), --slow-ms N (default 2000),
-#          --no-screen (really decode oversized layers), --replay FILE... (check files).
+#          --no-screen (really decode oversized layers), --replay FILE... (check files),
+#          --valid (with --replay: the files are valid, so the import must accept them).
 #
 # Findings: .agents/artifacts/fuzz/psd/findings/<kind>.psd + .txt (first input per kind).
 # A crash saves its input as findings/crash-<time>.psd; replay it with --replay.

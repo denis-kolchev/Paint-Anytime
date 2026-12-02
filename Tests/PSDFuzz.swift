@@ -75,6 +75,8 @@ struct FuzzOptions {
     var corpusDirectory: String?
     var crashFile = ".agents/artifacts/fuzz/psd/crash-current.psd"
     var screens = true
+    /// `--valid`: replayed files are valid PSDs, so the import must accept them.
+    var replaysValidFiles = false
     var layerBudgetMB = 256
     var slowMilliseconds = 2_000.0
 
@@ -103,6 +105,7 @@ struct FuzzOptions {
             case "--corpus": corpusDirectory = value()
             case "--crash-file": crashFile = value()
             case "--no-screen": screens = false
+            case "--valid": replaysValidFiles = true
             case "--layer-budget-mb":
                 guard let budget = Int(value()), budget > 0 else { fail("--layer-budget-mb needs a positive number") }
                 layerBudgetMB = budget
@@ -300,6 +303,8 @@ final class Fuzzer {
     var corpus: [Data] = []
     var counts: [String: Int] = [:]
     var details: [String: String] = [:]
+    /// Import mode: how inputs ended, so a run that only exercises refusals is visible.
+    var importOutcomes: [String: Int] = [:]
     private var lastInput = Data()
     #if PSD_FUZZ_IMPORT
     private let importURL = FileManager.default.temporaryDirectory
@@ -327,7 +332,7 @@ final class Fuzzer {
 
     func run() -> Int32 {
         try? FileManager.default.createDirectory(atPath: options.findingsDirectory, withIntermediateDirectories: true)
-        let iterations = options.iterations ?? (options.mode == .import ? 1_000 : 50_000)
+        let iterations = options.iterations ?? 50_000
         print("PSD fuzz: mode \(options.mode.rawValue), seed \(options.seed), up to \(iterations) inputs "
               + "or \(Int(options.seconds)) s, corpus \(corpus.count) file(s)")
         let start = uptime()
@@ -345,6 +350,7 @@ final class Fuzzer {
             if done % 5_000 == 0 { print("  \(done) inputs, \(counts.count) finding kind(s)") }
         }
         print("Done: \(done) inputs in \(Int(uptime() - start)) s, seed \(options.seed).")
+        for outcome in importOutcomes.keys.sorted() { print("  \(outcome): \(importOutcomes[outcome]!)") }
         if counts.isEmpty {
             print("No findings.")
             return 0
@@ -364,7 +370,7 @@ final class Fuzzer {
                 failed = true
                 continue
             }
-            let findings = test(data, expectation: nil)
+            let findings = test(data, expectation: nil, isValid: options.replaysValidFiles)
             if findings.isEmpty {
                 print("\(path): ok")
             } else {
@@ -388,12 +394,12 @@ final class Fuzzer {
 
     // MARK: Checks
 
-    func test(_ input: Data, expectation: Expectation?) -> [Finding] {
+    func test(_ input: Data, expectation: Expectation?, isValid: Bool = false) -> [Finding] {
         setCurrentInput(input)
         let started = uptime()
         var (findings, screened) = checkReader(input, expectation: expectation)
         #if PSD_FUZZ_IMPORT
-        if options.mode == .import, !screened { findings += checkImport(input) }
+        if options.mode == .import, !screened { findings += checkImport(input, isSeed: isValid || expectation != nil) }
         #endif
         _ = screened
         let milliseconds = (uptime() - started) * 1_000
@@ -526,15 +532,20 @@ final class Fuzzer {
     }
 
     #if PSD_FUZZ_IMPORT
-    private func checkImport(_ input: Data) -> [Finding] {
+    /// `isSeed`: an unmutated, valid file, which must import.
+    private func checkImport(_ input: Data, isSeed: Bool) -> [Finding] {
         do { try input.write(to: importURL) } catch { return [] }
         defer { try? FileManager.default.removeItem(at: importURL) }
         let imported: PhotoshopImport.Imported
         do {
             imported = try PhotoshopImport.project(from: importURL)
         } catch {
-            return [] // Refusing a damaged file is the expected outcome.
+            importOutcomes["\(isSeed ? "seed" : "mutated") threw \(error)", default: 0] += 1
+            guard isSeed else { return [] } // Refusing a damaged file is the expected outcome.
+            return [Finding(signature: "seed-import-failed", detail: "a valid PSD did not import: \(error)")]
         }
+        let kind = imported.notice == nil ? "layers" : imported.notice!.contains("single layer") ? "flattened" : "simplified"
+        importOutcomes["\(isSeed ? "seed" : "mutated") imported (\(kind))", default: 0] += 1
         do {
             let document = try JSONDecoder().decode(CanvasDocument.self, from: imported.project.document)
             let size = document.canvasSize ?? .zero

@@ -304,7 +304,8 @@ enum PhotoshopImport {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
               image.width > 0, image.height > 0,
-              let png = png(image) else { throw ImportError.unreadable }
+              let png = png(image) ?? redrawnAs8BitSRGB(image).flatMap({ png($0) })
+        else { throw ImportError.unreadable }
         try Task.checkCancellation()
         progress(layersEnd)
         let canvas = CGSize(width: CGFloat(image.width) / watchScale, height: CGFloat(image.height) / watchScale)
@@ -317,6 +318,18 @@ enum PhotoshopImport {
         }
         document.layers = [CanvasLayer(strokes: [rasterStroke(png: png, bounds: CGRect(origin: .zero, size: canvas))])]
         return try finish(document, canvas: canvas, loss: loss, progress: progress)
+    }
+
+    /// The PNG encoder refuses some formats ImageIO decodes, such as 16-bit grayscale with
+    /// premultiplied alpha. The flattened image keeps its own format when it can.
+    private nonisolated static func redrawnAs8BitSRGB(_ image: CGImage) -> CGImage? {
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: sRGB,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 
     // MARK: - Project
