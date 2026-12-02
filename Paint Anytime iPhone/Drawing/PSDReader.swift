@@ -8,16 +8,30 @@ import Foundation
 /// `pixels(of:)` decodes one layer at a time, so the whole document never has to be
 /// in memory as bitmaps. Anything else (PSB, CMYK, Lab, 32-bit, indexed) throws
 /// `ReadError.unsupported`, and the caller falls back to the flattened image.
+/// So does a layer or mask too large to decode (`Rect.isDecodable`).
 nonisolated struct PSDReader {
     enum ReadError: Error { case invalid, unsupported }
 
     enum ColorMode: Int { case grayscale = 1, rgb = 3 }
+
+    /// Layers and masks may extend past the canvas, but not this far per side.
+    static let maximumRectSide = 4 * PSDWriter.maximumSide
+    /// Pixels in one layer or mask: decoding one takes 4 bytes per pixel as RGBA,
+    /// plus copies while it becomes a stroke. 8192 × 8192 keeps that within an
+    /// iPhone's memory; larger files open as one layer from their flattened image.
+    static let maximumRectPixels = 8_192 * 8_192
 
     struct Rect: Equatable {
         var top = 0, left = 0, bottom = 0, right = 0
         var width: Int { max(0, right - left) }
         var height: Int { max(0, bottom - top) }
         var isEmpty: Bool { width == 0 || height == 0 }
+        /// Within the size limits, so `width × height` buffers neither overflow nor
+        /// exhaust memory. Coordinates come from 32-bit fields: a side can reach 2³².
+        var isDecodable: Bool {
+            width <= PSDReader.maximumRectSide && height <= PSDReader.maximumRectSide
+                && width * height <= PSDReader.maximumRectPixels
+        }
     }
 
     struct Channel {
@@ -225,6 +239,7 @@ nonisolated struct PSDReader {
         var layer = Layer()
         layer.rect = Rect(top: Int(try cursor.i32()), left: Int(try cursor.i32()),
                           bottom: Int(try cursor.i32()), right: Int(try cursor.i32()))
+        guard layer.rect.isDecodable else { throw ReadError.invalid }
         let channelCount = Int(try cursor.u16())
         guard channelCount <= 56 else { throw ReadError.invalid }
         for _ in 0..<channelCount {
@@ -298,9 +313,10 @@ nonisolated struct PSDReader {
         var body = cursor
         let rect = Rect(top: Int(try body.i32()), left: Int(try body.i32()),
                         bottom: Int(try body.i32()), right: Int(try body.i32()))
+        guard rect.isDecodable else { throw ReadError.invalid }
         let defaultValue = try body.u8()
         let flags = try body.u8()
-        var mask = Mask(rect: rect, defaultValue: defaultValue, isDisabled: flags & 0x02 != 0, channelID: -2)
+        let mask = Mask(rect: rect, defaultValue: defaultValue, isDisabled: flags & 0x02 != 0, channelID: -2)
         guard hasRealMask, length >= 36 else { return mask }
         // With both a vector and a pixel mask, the pixel mask is the "real" one. Writers
         // disagree on whether mask parameters come before the real fields; take the
@@ -313,18 +329,23 @@ nonisolated struct PSDReader {
                 + (present & 0x04 != 0 ? 1 : 0) + (present & 0x08 != 0 ? 8 : 0)
         }
         let maskStart = cursor.offset
+        var tooLarge = false
         for skip in (parameters == 0 ? [0] : [parameters, 0]) where 18 + skip + 18 <= length {
             var real = Cursor(data: cursor.data, offset: maskStart + 18 + skip)
             let realFlags = try real.u8()
             let realDefault = try real.u8()
             let realRect = Rect(top: Int(try real.i32()), left: Int(try real.i32()),
                                 bottom: Int(try real.i32()), right: Int(try real.i32()))
-            guard realRect.bottom >= realRect.top, realRect.right >= realRect.left,
-                  realRect.width <= 4 * PSDWriter.maximumSide, realRect.height <= 4 * PSDWriter.maximumSide
-            else { continue }
-            mask = Mask(rect: realRect, defaultValue: realDefault, isDisabled: realFlags & 0x02 != 0, channelID: -3)
-            break
+            guard realRect.bottom >= realRect.top, realRect.right >= realRect.left else { continue }
+            guard realRect.isDecodable else {
+                // Possibly the other reading; if none fits, the mask cannot be applied.
+                tooLarge = true
+                continue
+            }
+            return Mask(rect: realRect, defaultValue: realDefault, isDisabled: realFlags & 0x02 != 0, channelID: -3)
         }
+        // Dropping the pixel mask silently would show what it hides: open flattened instead.
+        if tooLarge { throw ReadError.invalid }
         return mask
     }
 
