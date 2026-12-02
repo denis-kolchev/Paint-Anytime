@@ -21,6 +21,11 @@ nonisolated final class WatchStrokeCoverage {
     static func geometry(for stroke: Stroke) throws -> Geometry {
         let recorder = WatchStrokeCoverage(style: stroke.style, width: 1, height: 1, scale: 1)
         recorder.recordedGeometry = Geometry()
+        // Recorded stamps are drawn later through the stroke's transform, on any raster of the
+        // canvas: the 2048 pt canvas limit and 512 pt around it, in the stroke's own coordinates.
+        recorder.reachable = CGRect(x: -512, y: -512, width: 3_072, height: 3_072)
+            .applying(stroke.transform.affine.inverted())
+            .intersection(CGRect(x: -1_048_576, y: -1_048_576, width: 2_097_152, height: 2_097_152))
         var source = stroke
         source.transform = .identity
         source.excludedAreas = []
@@ -61,6 +66,11 @@ nonisolated final class WatchStrokeCoverage {
     private let scratch: UnsafeMutablePointer<Float>
     private var distanceToNext: Float
     private var stampIndex = 0
+    /// Canvas points where a watercolor stamp can still change this raster (or, when recording,
+    /// any raster). Only segments longer than `maximumStampsPerSegment` stamps are clipped to it.
+    private var reachable: CGRect
+    /// A 2048 pt canvas diagonal at the smallest spacing (0.5 pt) is under 6 000 stamps.
+    private static let maximumStampsPerSegment: Float = 65_536
     private(set) var processedPointCount = 0
     private(set) var lastProcessedPoint: PointerSample?
     private var firstPoint: PointerSample?
@@ -88,6 +98,7 @@ nonisolated final class WatchStrokeCoverage {
         self.height = height
         self.scale = scale
         self.origin = origin
+        reachable = CGRect(x: origin.x, y: origin.y, width: CGFloat(width) / scale, height: CGFloat(height) / scale)
         distanceToNext = max(0.5, style.width * 0.12)
         masks = (0..<(style.instrument == .watercolor ? 6 : 1)).map { _ in
             let pixels = UnsafeMutablePointer<Float>.allocate(capacity: width * height)
@@ -117,18 +128,25 @@ nonisolated final class WatchStrokeCoverage {
         guard stroke.points.count > processedPointCount else { return dirty }
         if processedPointCount == 0 { firstPoint = stroke.points.first }
         if style.instrument == .watercolor {
-            if processedPointCount == 0, let first = stroke.points.first {
+            if processedPointCount == 0, let first = stroke.points.first, Self.isFinite(first.position) {
                 dirty = dirty.union(try stamp(at: first.position))
             }
             for index in max(1, processedPointCount)..<stroke.points.count {
                 let a = stroke.points[index - 1].position
                 let delta = stroke.points[index].position - a
                 let length = simd_length(delta)
-                guard length > 0.001 else { continue }
+                // Non-finite points (NaN, ±inf) made the loop below endless.
+                guard length > 0.001, length.isFinite, Self.isFinite(a) else { continue }
+                let spacing = max(0.5, style.width * 0.12)
                 var distance = distanceToNext
-                while distance <= length {
-                    dirty = dirty.union(try stamp(at: a + delta * (distance / length)))
-                    distance += max(0.5, style.width * 0.12)
+                if (length - distance) / spacing > Self.maximumStampsPerSegment {
+                    distance = try stampReachable(from: a, delta: delta, length: length, spacing: spacing,
+                                                  first: distance, dirty: &dirty)
+                } else {
+                    while distance <= length {
+                        dirty = dirty.union(try stamp(at: a + delta * (distance / length)))
+                        distance += spacing
+                    }
                 }
                 distanceToNext = distance - length
             }
@@ -152,6 +170,8 @@ nonisolated final class WatchStrokeCoverage {
             }
             if let direction = markerDirection {
                 for index in startIndex..<stroke.points.count {
+                    guard Self.isFinite(stroke.points[index - 1].position),
+                          Self.isFinite(stroke.points[index].position) else { continue }
                     let polygon = BrushGeometry.markerSegment(
                         from: stroke.points[index - 1].position, to: stroke.points[index].position,
                         width: style.width, direction: direction)
@@ -159,7 +179,7 @@ nonisolated final class WatchStrokeCoverage {
                     markerBounds = markerBounds.union(bounds)
                     dirty = dirty.union(bounds)
                 }
-            } else if let first = stroke.points.first {
+            } else if let first = stroke.points.first, Self.isFinite(first.position) {
                 endCap = try patch(markerPath(BrushGeometry.markerNib(
                     at: first.position, width: style.width, direction: SIMD2(0, 1))))
             }
@@ -168,6 +188,51 @@ nonisolated final class WatchStrokeCoverage {
         processedPointCount = stroke.points.count
         lastProcessedPoint = stroke.points.last
         return dirty
+    }
+
+    private static func isFinite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }
+
+    /// Stamps of one very long segment (a damaged file's huge coordinate): only those that can
+    /// reach `reachable`, at the positions the plain loop would use, with `stampIndex` advanced
+    /// past the skipped ones. Returns the distance after the last stamp, as the plain loop does.
+    private func stampReachable(from a: SIMD2<Float>, delta: SIMD2<Float>, length: Float, spacing: Float,
+                                first: Float, dirty: inout CGRect) throws -> Float {
+        let count = first <= length ? ((Double(length) - Double(first)) / Double(spacing)).rounded(.down) + 1 : 0
+        let radius = Double(style.width) / 2 + 1
+        var stamped = 0.0
+        if let span = Self.clip(from: a, delta: delta, length: length,
+                                to: reachable.insetBy(dx: -radius, dy: -radius)) {
+            let low = max(0, ((span.lowerBound - Double(first)) / Double(spacing)).rounded(.up))
+            let high = min(count - 1, ((span.upperBound - Double(first)) / Double(spacing)).rounded(.down))
+            if low <= high {
+                stampIndex &+= Int(min(low, 1e15))
+                // `high - low` is bounded by the reachable area; `low` alone may be astronomic.
+                for offset in 0...Int(high - low) {
+                    let distance = first + Float(low + Double(offset)) * spacing
+                    dirty = dirty.union(try stamp(at: a + delta * (distance / length)))
+                }
+                stamped = low + (high - low + 1)
+            }
+        }
+        stampIndex &+= Int(min(count - stamped, 1e15))
+        return first + Float(count) * spacing
+    }
+
+    /// The distances along `a + delta · t` (t in 0...1) inside `rect` (Liang–Barsky).
+    private static func clip(from a: SIMD2<Float>, delta: SIMD2<Float>, length: Float,
+                             to rect: CGRect) -> ClosedRange<Double>? {
+        var t0 = 0.0, t1 = 1.0
+        let p = [-Double(delta.x), Double(delta.x), -Double(delta.y), Double(delta.y)]
+        let q = [Double(a.x) - rect.minX, rect.maxX - Double(a.x), Double(a.y) - rect.minY, rect.maxY - Double(a.y)]
+        for side in 0..<4 {
+            if p[side] == 0 {
+                if q[side] < 0 { return nil }
+                continue
+            }
+            let ratio = q[side] / p[side]
+            if p[side] < 0 { t0 = max(t0, ratio) } else { t1 = min(t1, ratio) }
+        }
+        return t0 <= t1 ? (t0 * Double(length))...(t1 * Double(length)) : nil
     }
 
     private func stamp(at position: SIMD2<Float>) throws -> CGRect {
