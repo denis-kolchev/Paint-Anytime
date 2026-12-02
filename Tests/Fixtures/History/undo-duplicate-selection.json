@@ -1,0 +1,29 @@
+{
+  "config" : {
+    "height" : 51,
+    "mergeTolerance" : 8,
+    "renderTolerance" : 2,
+    "roundTripEveryStep" : true,
+    "scale" : 1,
+    "stage" : 3,
+    "width" : 47
+  },
+  "kind" : "stale-selected-layer",
+  "message" : "selectedLayerID is not in the document; drawing falls back to layer 0 of 1 [op 1: undo(3)]",
+  "opIndex" : 1,
+  "ops" : [
+    {
+      "duplicateLayers" : {
+        "_0" : [
+          4,
+          0
+        ]
+      }
+    },
+    {
+      "undo" : {
+        "_0" : 3
+      }
+    }
+  ]
+}

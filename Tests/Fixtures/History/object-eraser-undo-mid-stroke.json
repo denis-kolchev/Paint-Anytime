@@ -1,0 +1,8 @@
+{"kind":"manual","message":"stroke A, stroke B, object eraser across B with Undo before lift, then Redo","opIndex":-1,
+ "config":{"width":80,"height":80,"scale":1,"stage":1,"renderTolerance":2,"mergeTolerance":8,"roundTripEveryStep":true},
+ "ops":[
+  {"stroke":{"_0":{"instrument":0,"objectEraser":false,"width":4,"opacity":1,"color":[0,0,0,1],"blend":"hybrid","points":[[10,20,1],[40,20,1],[70,20,1]],"finish":"lift","layer":0}}},
+  {"stroke":{"_0":{"instrument":0,"objectEraser":false,"width":4,"opacity":1,"color":[0,0,1,1],"blend":"hybrid","points":[[10,60,1],[40,60,1],[70,60,1]],"finish":"lift","layer":0}}},
+  {"stroke":{"_0":{"instrument":8,"objectEraser":true,"width":8,"opacity":1,"color":[0,0,0,1],"blend":"hybrid","points":[[40,50,1],[40,58,1],[40,62,1],[40,66,1],[40,70,1]],"finish":"undoMidStroke","layer":0}}},
+  {"redo":{"_0":1}}
+ ]}
