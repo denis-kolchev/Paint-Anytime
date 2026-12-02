@@ -34,7 +34,8 @@ final class CanvasEyedropper {
         samplerTask?.cancel()
         samplerTask = Task { @MainActor in
             let work = Task.detached(priority: .userInitiated) {
-                WatchBitmapRenderer.render(document: document, size: paper, scale: scale)
+                // The frame lies over the canvas, so it can be picked like any paint.
+                WatchBitmapRenderer.render(document: document, size: paper, scale: scale, drawsFrame: true)
             }
             let image = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, isCurrent(), let image else { return }

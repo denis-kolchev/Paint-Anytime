@@ -839,18 +839,21 @@ nonisolated extension WatchBitmapRenderer {
 
     /// Layered frame: paper, the cached composite of lower layers, then each layer's
     /// committed ink (with the live stroke on the selected layer) in sequential blend order.
+    /// `drawsFrame` adds the document's frame over everything: for whole-canvas images that
+    /// leave the canvas (save, share, eyedropper). Lasso, merge and the canvas's own tiles
+    /// leave it out; the canvas view draws it above its rasters.
     static func render(document: CanvasDocument, size: CGSize, scale: CGFloat, origin: CGPoint = .zero,
                        isRegion: Bool = false,
                        activeStroke: Stroke? = nil, selectedLayerID: UUID? = nil,
                        cache: LayerCache? = nil, selection: WatchSelectionPreview? = nil,
-                       paper: CGSize? = nil, checkerboard: Bool = false) -> CGImage? {
+                       paper: CGSize? = nil, checkerboard: Bool = false, drawsFrame: Bool = false) -> CGImage? {
         // One-off whole-canvas renders (save, share, eyedropper, previews) of a large canvas
         // go through horizontal strips: each layer's float ink (16 B/px) then exists for
         // one strip at a time instead of for the whole paper.
         if cache == nil, !isRegion, origin == .zero, activeStroke == nil, selection == nil,
            size.width > 0, size.height > 0, scale > 0,
            ceil(size.width * scale) * ceil(size.height * scale) > stripRenderPixelThreshold {
-            return renderInStrips(document: document, size: size, scale: scale)
+            return renderInStrips(document: document, size: size, scale: scale, drawsFrame: drawsFrame)
         }
         guard size.width > 0, size.height > 0, scale > 0,
               size.width * scale <= 8192, size.height * scale <= 8192,
@@ -940,6 +943,10 @@ nonisolated extension WatchBitmapRenderer {
         if activeStroke == nil || !visible.contains(where: { $0.id == selectedLayerID }) || selection != nil {
             cache?.clearLive()
         }
+        // Never with a cache: its composite must stay the layers alone.
+        if drawsFrame, cache == nil, let frame = document.frame {
+            drawFrame(frame, in: output, canvas: paper ?? size, scale: scale, origin: origin)
+        }
         return RenderDiagnostics.measure(.composite) {
             guard let image = output.makeImage() else { return nil }
             if prefixCount == visible.count, !reusedComposite, let cache {
@@ -1027,7 +1034,8 @@ nonisolated extension WatchBitmapRenderer {
     /// and each strip renders the rows its blurs read (`stripRows`), then keeps only its own.
     /// No layer cache: like the single pass, one layer's float ink exists at a time
     /// (a cache kept every layer's ink of the strip, up to its whole budget).
-    static func renderInStrips(document: CanvasDocument, size: CGSize, scale: CGFloat) -> CGImage? {
+    static func renderInStrips(document: CanvasDocument, size: CGSize, scale: CGFloat,
+                               drawsFrame: Bool = false) -> CGImage? {
         let width = Int(ceil(size.width * scale)), height = Int(ceil(size.height * scale))
         guard width > 0, height > 0, width <= 8192, height <= 8192,
               let output = makeDisplayContext(width: width, height: height) else { return nil }
@@ -1060,7 +1068,28 @@ nonisolated extension WatchBitmapRenderer {
             output.draw(image, in: CGRect(x: 0, y: height - bottom, width: width, height: bottom - top))
             top = bottom
         }
+        if drawsFrame, let frame = document.frame {
+            drawFrame(frame, in: output, canvas: size, scale: scale, origin: .zero)
+        }
         return output.makeImage()
+    }
+
+    /// The frame over a bitmap whose top-left pixel shows canvas point `origin`.
+    /// `canvas` is the whole canvas, which gives the frame its shape.
+    static func drawFrame(_ frame: CanvasFrame, in output: CGContext, canvas: CGSize, scale: CGFloat,
+                          origin: CGPoint) {
+        guard frame.width > 0, canvas.width > 0, canvas.height > 0 else { return }
+        let c = frame.color
+        output.saveGState()
+        output.setBlendMode(.normal)
+        // Canvas points run down from the top; the bitmap's rows run up from its bottom.
+        output.translateBy(x: 0, y: CGFloat(output.height))
+        output.scaleBy(x: scale, y: -scale)
+        output.translateBy(x: -origin.x, y: -origin.y)
+        output.addPath(frame.outline(canvas: canvas))
+        output.setFillColor(CGColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w)))
+        output.fillPath(using: .evenOdd)
+        output.restoreGState()
     }
 
     // MARK: Layer pipeline stages

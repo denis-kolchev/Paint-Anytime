@@ -397,6 +397,13 @@ struct CanvasSettingsView: View {
                     Label(L10n.text("Reference"), systemImage: "photo")
                 }
                 canvasSizeRow
+                // The paper's frame, over every layer; the tour has no lesson for it.
+                NavigationLink {
+                    CanvasFrameEditorView(controller: controller, viewportSize: viewportSize)
+                        .onAppear { controller.cancelStroke() }
+                } label: {
+                    Label(L10n.text("Frame"), systemImage: "app")
+                }
                 // Changed now and then for pixel work, more often than the layout.
                 NavigationLink {
                     DisplaySettingsView()

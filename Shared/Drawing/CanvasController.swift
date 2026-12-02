@@ -101,6 +101,7 @@ final class CanvasController: ObservableObject {
             || document.layers.first.map { $0 != CanvasLayer(id: $0.id) } == true
             || document.backgroundColor != SIMD4<Float>(1, 1, 1, 1)
             || !document.backgroundIsVisible
+            || document.frame != nil
     }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -257,6 +258,14 @@ final class CanvasController: ObservableObject {
         clearDocumentRevision = documentRevision
     }
 
+    /// Sets or removes the frame over every layer as one Undo step; a frame without
+    /// width is removed.
+    func setFrame(_ frame: CanvasFrame?) {
+        let frame = frame.flatMap { $0.width > 0 ? $0 : nil }
+        guard frame != document.frame else { return }
+        editLayers { $0.frame = frame }
+    }
+
     /// Geometry stays editable; the complete document participates in history.
     /// The canvas turns clockwise by `quarterTurns` first; `origin` and resampling then
     /// apply to the turned canvas, so one change can rotate, resize and place the drawing.
@@ -283,6 +292,11 @@ final class CanvasController: ObservableObject {
         editLayers { document in
             document.canvasSize = newSize
             if let resolution { document.resolution = resolution }
+            // The frame keeps its share of a resampled drawing, as stroke widths do.
+            if var frame = document.frame {
+                frame.width = min(CanvasFrame.maximumWidth, max(1, frame.width * sqrt(sx * sy)))
+                document.frame = frame
+            }
             for layer in document.layers.indices {
                 document.layers[layer].strokes = document.layers[layer].strokes.map { original in
                     if original.transform != .identity || original.raster != nil || !original.excludedAreas.isEmpty || !original.erasures.isEmpty {
@@ -506,6 +520,7 @@ final class CanvasController: ObservableObject {
         document.layers = [firstLayer]
         document.backgroundColor = SIMD4(1, 1, 1, 1)
         document.backgroundIsVisible = true
+        document.frame = nil
         clearDocumentRevision = documentRevision
         // A cleared canvas starts a new drawing; its first stroke sets the start time.
         resetMetadata(to: ProjectMetadata())

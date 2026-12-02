@@ -77,7 +77,8 @@ enum WatchPhotoOverlay {
         let scale = max(WKInterfaceDevice.current().screenScale,
                         min(4, CGFloat(PhotoImportProtocol.maximumOverlayPixelSide) / longest))
         Task.detached(priority: .utility) {
-            guard let image = WatchBitmapRenderer.render(document: overlay, size: canvas, scale: scale),
+            guard let image = WatchBitmapRenderer.render(document: overlay, size: canvas, scale: scale,
+                                                            drawsFrame: true),
                   let png = WatchPhotoImport.png(image) else { return }
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("PhotoOverlay-\(UUID().uuidString)")

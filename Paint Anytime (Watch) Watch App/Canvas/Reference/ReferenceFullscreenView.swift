@@ -357,7 +357,8 @@ struct ReferenceFullscreenView: View {
             let screenSide = max(viewportSize.width, viewportSize.height) * displayScale
             let scale = min(displayScale, screenSide / max(1, max(size.width, size.height)))
             guard size.width > 0, size.height > 0, scale > 0,
-                  let rendered = WatchBitmapRenderer.render(document: document, size: size, scale: scale)
+                  let rendered = WatchBitmapRenderer.render(document: document, size: size, scale: scale,
+                                                            drawsFrame: true)
             else { return UnavailableActionFeedback.play() }
             canvasImage = rendered
         }

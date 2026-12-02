@@ -497,6 +497,15 @@ struct WatchCanvasView: View {
                 }
             .clipped()
             .overlay {
+                // Over every layer, as in saved images; hidden with the artwork.
+                if let frame = controller.document.frame {
+                    CanvasFrameOverlay(frame: frame, canvasSize: paperSize,
+                                       canvasToScreen: canvasToScreen(geometry.size))
+                        .clipped()
+                        .opacity(rendersArtwork ? 1 : 0)
+                }
+            }
+            .overlay {
                 ZStack {
                     if showsGuides {
                         PerspectiveGuidesOverlay(layout: guides.layout(paperSize: paperSize),

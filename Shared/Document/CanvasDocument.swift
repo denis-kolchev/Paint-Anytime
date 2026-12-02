@@ -454,6 +454,107 @@ nonisolated extension CanvasDocument {
     }
 }
 
+/// A frame drawn over every layer, shaped like the watch screen it was made on:
+/// its inner edge follows the screen's rounded corners, concentric with them.
+nonisolated struct CanvasFrame: Codable, Equatable {
+    /// Thickness in canvas points; a document without a frame stores none.
+    var width: Float
+    var color = SIMD4<Float>(0, 0, 0, 1)
+    /// Where the screen's corner curve starts, from the corner, as a share of its shorter
+    /// side: the shape follows the canvas when it is resized and stays the same on a phone
+    /// or another watch.
+    var cornerRatio: Float
+    /// The corner curve's superellipse exponent: |x|ⁿ + |y|ⁿ = 1. Watch screens are
+    /// 2.6–3.4 (measured from simulator masks, 2026-12-02); 2 would be a circle.
+    var cornerExponent: Float
+
+    static let maximumWidth: Float = 80
+    static let defaultCornerExponent: Float = 2.64
+
+    init(width: Float, color: SIMD4<Float> = SIMD4(0, 0, 0, 1), cornerRatio: Float,
+         cornerExponent: Float = CanvasFrame.defaultCornerExponent) {
+        self.width = width
+        self.color = color
+        self.cornerRatio = cornerRatio
+        self.cornerExponent = cornerExponent
+    }
+
+    private enum CodingKeys: String, CodingKey { case width, color, cornerRatio, cornerExponent }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let width = try values.decode(Float.self, forKey: .width)
+        self.width = width.isFinite ? min(Self.maximumWidth, max(0, width)) : 0
+        let color = try values.decodeIfPresent(SIMD4<Float>.self, forKey: .color) ?? SIMD4(0, 0, 0, 1)
+        self.color = color.x.isFinite && color.y.isFinite && color.z.isFinite && color.w.isFinite
+            ? simd_clamp(color, SIMD4(repeating: 0), SIMD4(repeating: 1)) : SIMD4(0, 0, 0, 1)
+        let ratio = try values.decodeIfPresent(Float.self, forKey: .cornerRatio) ?? 0
+        cornerRatio = ratio.isFinite ? min(0.5, max(0, ratio)) : 0
+        let exponent = try values.decodeIfPresent(Float.self, forKey: .cornerExponent) ?? Self.defaultCornerExponent
+        cornerExponent = exponent.isFinite ? min(8, max(1, exponent)) : Self.defaultCornerExponent
+    }
+
+    /// How far the screen's corner curve reaches along each edge, for a canvas of `size` points.
+    func cornerSize(in size: CGSize) -> CGFloat {
+        CGFloat(cornerRatio) * min(size.width, size.height)
+    }
+
+    /// The screen's shape over a canvas of `size` points (y down).
+    func screen(canvas size: CGSize) -> CGPath {
+        Self.superellipseRect(CGRect(origin: .zero, size: size), corner: cornerSize(in: size),
+                              exponent: CGFloat(cornerExponent))
+    }
+
+    /// The frame in canvas points (y down), to fill with the even-odd rule: the canvas
+    /// rectangle with the opening cut out. The opening is inset by the width; its corners
+    /// keep the screen's curve, shorter by the width, so the band follows the screen's edge.
+    func outline(canvas size: CGSize) -> CGPath {
+        let path = CGMutablePath()
+        let bounds = CGRect(origin: .zero, size: size)
+        path.addRect(bounds)
+        let inset = min(CGFloat(width), min(size.width, size.height) / 2)
+        let opening = bounds.insetBy(dx: inset, dy: inset)
+        if opening.width > 0, opening.height > 0 {
+            path.addPath(Self.superellipseRect(opening, corner: max(0, cornerSize(in: size) - inset),
+                                               exponent: CGFloat(cornerExponent)))
+        }
+        return path
+    }
+
+    /// A rectangle whose corners are quarter superellipses of size `corner`, as Apple
+    /// Watch screens are. Core Graphics only, so every target can draw it.
+    static func superellipseRect(_ rect: CGRect, corner: CGFloat, exponent: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let a = max(0, min(corner, min(rect.width, rect.height) / 2))
+        guard a > 0 else {
+            path.addRect(rect)
+            return path
+        }
+        let power = 2 / max(1, exponent)
+        // Fine enough that a corner shows no facets at the canvas's largest zoom.
+        let steps = 64
+        // Clockwise on screen (y down): centre of each corner's curve, its direction, and
+        // the angle it starts from (π/2 on a horizontal edge, 0 on a vertical one).
+        let corners: [(center: CGPoint, sx: CGFloat, sy: CGFloat, fromTop: Bool)] = [
+            (CGPoint(x: rect.maxX - a, y: rect.minY + a), 1, -1, true),
+            (CGPoint(x: rect.maxX - a, y: rect.maxY - a), 1, 1, false),
+            (CGPoint(x: rect.minX + a, y: rect.maxY - a), -1, 1, true),
+            (CGPoint(x: rect.minX + a, y: rect.minY + a), -1, -1, false)
+        ]
+        path.move(to: CGPoint(x: rect.minX + a, y: rect.minY))
+        for (center, sx, sy, fromTop) in corners {
+            for step in 0...steps {
+                let t = CGFloat(step) / CGFloat(steps)
+                let angle = (fromTop ? 1 - t : t) * .pi / 2
+                let x = pow(max(0, cos(angle)), power), y = pow(max(0, sin(angle)), power)
+                path.addLine(to: CGPoint(x: center.x + sx * a * x, y: center.y + sy * a * y))
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
 nonisolated struct CanvasDocument: Codable, Equatable {
     var id = UUID()
     // Stored bottom to top. The paper is always below every drawing layer.
@@ -464,6 +565,8 @@ nonisolated struct CanvasDocument: Codable, Equatable {
     func size(fallback: CGSize) -> CGSize { canvasSize ?? fallback }
     var backgroundColor = SIMD4<Float>(1, 1, 1, 1)
     var backgroundIsVisible = true
+    /// Lies above every layer; nil without one. Older apps ignore it.
+    var frame: CanvasFrame?
     /// Present in saved files; nil in `CanvasController.document`, which keeps it apart from history.
     var metadata: ProjectMetadata?
     var effectiveBackgroundColor: SIMD4<Float> {
@@ -481,7 +584,7 @@ nonisolated struct CanvasDocument: Codable, Equatable {
 
     init(strokes: [Stroke] = []) { layers = [CanvasLayer(strokes: strokes)] }
 
-    private enum CodingKeys: String, CodingKey { case id, layers, backgroundColor, backgroundIsVisible, strokes, canvasSize, resolution, erasers, metadata }
+    private enum CodingKeys: String, CodingKey { case id, layers, backgroundColor, backgroundIsVisible, strokes, canvasSize, resolution, erasers, metadata, frame }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         if let decoded = try values.decodeIfPresent([CanvasLayer].self, forKey: .layers) {
@@ -518,6 +621,8 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         backgroundColor = try values.decodeIfPresent(SIMD4<Float>.self, forKey: .backgroundColor) ?? SIMD4(1, 1, 1, 1)
         // Older apps ignore this key; damaged metadata is dropped rather than failing the drawing.
         metadata = (try? values.decodeIfPresent(ProjectMetadata.self, forKey: .metadata)) ?? nil
+        // A damaged frame is dropped too; a zero-width frame is no frame.
+        frame = ((try? values.decodeIfPresent(CanvasFrame.self, forKey: .frame)) ?? nil).flatMap { $0.width > 0 ? $0 : nil }
     }
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -557,6 +662,7 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         try values.encode(backgroundColor, forKey: .backgroundColor)
         try values.encode(backgroundIsVisible, forKey: .backgroundIsVisible)
         try values.encodeIfPresent(metadata, forKey: .metadata)
+        try values.encodeIfPresent(frame, forKey: .frame)
     }
 }
 
