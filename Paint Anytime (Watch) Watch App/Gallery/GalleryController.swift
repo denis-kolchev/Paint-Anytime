@@ -84,6 +84,19 @@ final class GalleryController: ObservableObject {
         } catch { errorMessage = error.localizedDescription }
     }
 
+    func rename(_ drawing: CanvasExport, to input: String, in folder: URL? = nil) {
+        let title = String(input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(ProjectMetadata.maximumTextLength))
+        guard !title.isEmpty else { return }
+        do {
+            try CanvasExportStore.setTitle(title, for: drawing, in: DebugGallerySamples.contains(drawing.url) ? DebugGallerySamples.directory() : folder)
+            if let index = drawings.firstIndex(where: { $0.id == drawing.id }) {
+                drawings[index].title = title
+            }
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
+    }
+
     func loadDocument(for drawing: CanvasExport) async -> CanvasDocument? {
         let url = drawing.url
         do {

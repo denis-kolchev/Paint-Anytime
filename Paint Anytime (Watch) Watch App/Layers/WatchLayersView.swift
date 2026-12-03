@@ -24,8 +24,10 @@ struct WatchLayersView: View {
     @State private var confirmsSelectionDeletion = false
     @State private var mergeTask: Task<Void, Never>?
     /// The tutorial hosts its own +, and has no selection lesson.
-    private var showsBottomPanel: Bool { showsAddButton && !tutorial.isActive }
-    private var bottomPanelInset: CGFloat { showsBottomPanel ? GalleryMorphState.buttonDiameter + 12 : 0 }
+    private var showsActions: Bool { showsAddButton && !tutorial.isActive }
+    /// The bottom panel acts on the selected layers, so it exists only in selection mode.
+    private var bottomPanelInset: CGFloat { isSelecting ? GalleryMorphState.buttonDiameter + 12 : 0 }
+    @State private var morphState = GalleryMorphState()
     @State private var editingLayer: UUID?
     @State private var pendingLayerDeletion: UUID?
     @State private var showsPaperEditor = false
@@ -211,11 +213,10 @@ struct WatchLayersView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if showsBottomPanel {
+            if isSelecting {
                 LayerSelectionActions(
-                    isSelecting: isSelecting, selectedCount: selectedLayerIDs.count,
+                    selectedCount: selectedLayerIDs.count,
                     layerCount: controller.document.layers.count, isMerging: mergeTask != nil,
-                    onAdd: { controller.addLayer() },
                     onDuplicate: {
                         controller.duplicateLayers(selectedLayerIDs)
                         setSelecting(false)
@@ -223,9 +224,19 @@ struct WatchLayersView: View {
                     onMerge: mergeSelectedLayers,
                     onDelete: { confirmsSelectionDeletion = true })
                     .padding(.bottom, 4)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSelecting)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
             }
         }
+        .overlay {
+            if showsActions {
+                LayerListMorphPanel(state: morphState, isSelecting: isSelecting, isDisabled: mergeTask != nil,
+                                    selectedLayerName: controller.selectedLayer.displayName,
+                                    onSelect: { setSelecting(true) },
+                                    onAdd: { controller.addLayer() },
+                                    onRename: renameSelectedLayer)
+            }
+        }
+        .modifier(LayerListBarBackground(hostsMorph: showsActions))
         .onChange(of: controller.document.layers.map(\.id)) { _, ids in
             selectedLayerIDs.formIntersection(ids)
         }
@@ -237,15 +248,11 @@ struct WatchLayersView: View {
         .task(id: grabHintLayer) { await runGrabHint() }
         .layersNavigationTitle(showsTitle)
         .toolbar {
-            if showsBottomPanel {
+            if showsActions {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Same symbols as the gallery's Select / Cancel.
-                    Button { setSelecting(!isSelecting) } label: {
-                        Image(systemName: isSelecting ? "xmark" : "checkmark.circle")
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    .disabled(mergeTask != nil)
-                    .accessibilityLabel(L10n.text(isSelecting ? "Cancel" : "Select"))
+                    LayerListMorphButton(state: morphState, isSelecting: isSelecting,
+                                         onCancelSelection: { setSelecting(false) })
+                        .disabled(mergeTask != nil)
                 }
             }
         }
@@ -526,6 +533,13 @@ struct WatchLayersView: View {
             isSelecting = selecting
             if !selecting { selectedLayerIDs = [] }
         }
+    }
+
+    private func renameSelectedLayer(_ input: String) {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let layer = controller.selectedLayer
+        guard !name.isEmpty, name != layer.displayName else { return }
+        controller.updateLayer(layer.id) { $0.name = name }
     }
 
     private func toggleSelection(_ id: UUID) {

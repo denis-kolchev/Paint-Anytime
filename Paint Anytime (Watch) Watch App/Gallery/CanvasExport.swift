@@ -5,4 +5,6 @@ nonisolated struct CanvasExport: Identifiable {
     var id: URL { url }
     let url: URL
     var isFavorite: Bool = false
+    /// The user's name for the drawing; the filename stays its identity.
+    var title: String? = nil
 }

@@ -195,7 +195,7 @@ struct SavedDrawingsView: View {
                    let selectedDrawing {
                     GalleryMorphActions(state: morphState,
                                         canvasOrigin: geometry.frame(in: .global).origin,
-                                        drawing: selectedDrawing, size: geometry.size,
+                                        drawing: current(selectedDrawing), size: geometry.size,
                                         isFavorite: drawings.first(where: { $0.id == selectedDrawing.id })?.isFavorite ?? false,
                                         favoriteProgress: favoriteProgress,
                                         onEdit: { editDrawing(selectedDrawing) },
@@ -353,6 +353,11 @@ struct SavedDrawingsView: View {
                     allowsBack: tutorial.allowsGalleryBack, isSelecting: isSelecting,
                     isLoading: isLoading, isTransitioning: isTransitioning,
                     isCleanViewing: isCleanViewing, reduceMotion: reduceMotion,
+                    photoTitle: selectedDrawing.flatMap { current($0).title },
+                    onRename: { name in
+                        if let selectedDrawing { controller.rename(selectedDrawing, to: name, in: galleryFolder) }
+                        crownFocused = tutorial.allowsGalleryZoom
+                    },
                     onToggleSelecting: { setSelecting(!isSelecting) }, onBack: goBack)
             }
         }
@@ -993,6 +998,11 @@ struct SavedDrawingsView: View {
         returnToGrid()
         WKInterfaceDevice.current().play(.click)
         tutorial.record(.deleted)
+    }
+
+    /// The listed drawing: a selected copy keeps the name it had when it was selected.
+    private func current(_ drawing: CanvasExport) -> CanvasExport {
+        drawings.first { $0.id == drawing.id } ?? drawing
     }
 
     private func editDrawing(_ drawing: CanvasExport) {

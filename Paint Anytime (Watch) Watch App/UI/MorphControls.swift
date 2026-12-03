@@ -72,7 +72,7 @@ struct MorphPanelGeometry {
     }
 }
 
-/// Shared by the gallery's expanding action panel.
+/// Shared by the expanding action panels of the gallery and the layer list.
 @Observable
 final class GalleryMorphState {
     var isExpanded = false
@@ -173,8 +173,8 @@ struct GalleryMorphActions: View {
                 }
                 .accessibilityLabel(L10n.text(isFavorite ? "Remove from favorites" : "Add to favorites"))
 
-                ShareLink(item: DrawingShareItem(url: drawing.url),
-                          preview: SharePreview(Text(verbatim: drawing.url.lastPathComponent),
+                ShareLink(item: DrawingShareItem(url: drawing.url, title: drawing.title),
+                          preview: SharePreview(Text(verbatim: drawing.title ?? drawing.url.lastPathComponent),
                                                 image: DrawingShareItem(url: drawing.url))) {
                     galleryActionIcon("square.and.arrow.up", itemWidth: nil)
                 }
@@ -236,8 +236,9 @@ struct GallerySelectionActions: View {
             .disabled(!tutorial.permits([.favoriteSelection]))
             .accessibilityLabel(L10n.text(allFavorite ? "Remove from favorites" : "Add to favorites"))
 
-            ShareLink(items: drawings.map { DrawingShareItem(url: $0.url) }) { item in
-                SharePreview(Text(verbatim: item.url.lastPathComponent), image: item)
+            ShareLink(items: drawings.map { DrawingShareItem(url: $0.url, title: $0.title) }) { item in
+                SharePreview(Text(verbatim: item.title ?? item.url.lastPathComponent),
+                             image: DrawingShareItem(url: item.url))
             } label: {
                 icon("square.and.arrow.up")
             }

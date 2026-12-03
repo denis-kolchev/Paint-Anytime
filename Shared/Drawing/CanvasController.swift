@@ -141,7 +141,9 @@ final class CanvasController: ObservableObject {
     }
 
     func addLayer() {
-        let usedNumbers = document.layers.compactMap { Int($0.name.replacingOccurrences(of: "Layer ", with: "")) }
+        // Names are typed by the user too: count only default ones, and never overflow.
+        let usedNumbers = document.layers.compactMap { $0.name.hasPrefix("Layer ") ? Int($0.name.dropFirst(6)) : nil }
+            .filter { $0 < Int.max }
         let layer = CanvasLayer(name: "Layer \((usedNumbers.max() ?? 0) + 1)")
         let index = selectedLayerIndex + 1
         let old = document

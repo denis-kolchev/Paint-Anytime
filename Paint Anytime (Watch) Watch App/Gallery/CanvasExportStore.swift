@@ -42,7 +42,43 @@ enum CanvasExportStore {
     /// shared debug fixtures used by the iPhone gallery.
     nonisolated static func exports(for images: [URL], in folder: URL) throws -> [CanvasExport] {
         let favorites = try favoriteNames(in: folder)
-        return images.map { CanvasExport(url: $0, isFavorite: favorites.contains($0.lastPathComponent)) }
+        // Unreadable titles must not hide the gallery.
+        let savedTitles = (try? titles(in: folder)) ?? [:]
+        return images.map {
+            CanvasExport(url: $0, isFavorite: favorites.contains($0.lastPathComponent),
+                         title: savedTitles[$0.lastPathComponent])
+        }
+    }
+
+    /// Names the drawing without renaming its files: sorting, favorites, deletions and the
+    /// iPhone's copy all rely on the filename. Kept beside `favorites.json`, so a rename
+    /// never parses the document and a save of the open canvas cannot revert it.
+    static func setTitle(_ title: String, for drawing: CanvasExport, in destination: URL? = nil) throws {
+        let folder = try (destination ?? directory()).resolvingSymlinksInPath().standardizedFileURL
+        let file = drawing.url.resolvingSymlinksInPath().standardizedFileURL
+        guard file.deletingLastPathComponent() == folder,
+              file.pathExtension.lowercased() == "png", FileManager.default.fileExists(atPath: file.path)
+        else { throw CocoaError(.fileNoSuchFile) }
+        try updateTitles(in: folder) { $0[file.lastPathComponent] = title }
+    }
+
+    /// Saves write titles in the background while the gallery renames on the main thread.
+    private nonisolated static let titlesLock = NSLock()
+
+    private nonisolated static func titles(in folder: URL) throws -> [String: String] {
+        let url = folder.appendingPathComponent("titles.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        return try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+    }
+
+    private nonisolated static func updateTitles(in folder: URL, _ edit: (inout [String: String]) -> Void) throws {
+        titlesLock.lock()
+        defer { titlesLock.unlock() }
+        let current = try titles(in: folder)
+        var updated = current
+        edit(&updated)
+        guard updated != current else { return }
+        try JSONEncoder().encode(updated).write(to: folder.appendingPathComponent("titles.json"), options: .atomic)
     }
 
     /// Persistent metadata API for a future favorite toggle. Existing drawings default to false.
@@ -145,14 +181,19 @@ enum CanvasExportStore {
         if lacksID {
             try JSONEncoder().encode(document).write(to: url, options: .atomic)
         }
-        // Drawings saved before metadata existed: estimate the start from the file name,
-        // in memory only. The next save stores it.
-        guard document.metadata == nil else { return document }
-        var estimated = document
-        var metadata = ProjectMetadata()
-        metadata.createdAt = ProjectMetadata.fileDate(ofStem: imageURL.deletingPathExtension().lastPathComponent)
-        estimated.metadata = metadata
-        return estimated
+        var loaded = document
+        if loaded.metadata == nil {
+            // Drawings saved before metadata existed: estimate the start from the file name,
+            // in memory only. The next save stores it.
+            var metadata = ProjectMetadata()
+            metadata.createdAt = ProjectMetadata.fileDate(ofStem: imageURL.deletingPathExtension().lastPathComponent)
+            loaded.metadata = metadata
+        }
+        // A name given in the gallery is newer than the one in the document.
+        if let title = (try? titles(in: imageURL.deletingLastPathComponent()))?[imageURL.lastPathComponent] {
+            loaded.metadata?.title = title
+        }
+        return loaded
     }
 
     static func delete(_ drawing: CanvasExport, in destination: URL? = nil) throws {
@@ -167,6 +208,7 @@ enum CanvasExportStore {
         var favorites = try favoriteNames(in: folder)
         favorites.remove(file.lastPathComponent)
         try writeFavorites(favorites, in: folder)
+        try? updateTitles(in: folder) { $0[file.lastPathComponent] = nil }
         if destination == nil { refreshWidgets() }
 
     }
@@ -195,6 +237,12 @@ enum CanvasExportStore {
                 try? FileManager.default.removeItem(at: documentURL)
             }
             throw error
+        }
+        // An edited or imported drawing keeps its name; a later rename in the gallery wins.
+        if let title = document.metadata?.title {
+            try? updateTitles(in: url.deletingLastPathComponent()) {
+                if $0[url.lastPathComponent] == nil { $0[url.lastPathComponent] = title }
+            }
         }
     }
 }
