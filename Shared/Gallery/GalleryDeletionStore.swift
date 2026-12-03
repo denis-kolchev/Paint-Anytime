@@ -25,7 +25,9 @@ enum GalleryDeletionStore {
         let image = folder.appendingPathComponent(name)
         for url in [image, image.deletingPathExtension().appendingPathExtension(PaintProject.fileExtension),
                     image.deletingPathExtension().appendingPathExtension("json")] {
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            // The watch may remove a sent project in the background after the check above.
+            do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
         }
     }
 }
