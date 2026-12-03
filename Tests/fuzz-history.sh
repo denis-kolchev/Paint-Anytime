@@ -41,7 +41,6 @@ sources=(
   Shared/Drawing/BrushGeometry.swift Shared/Drawing/FountainPenGeometry.swift Shared/Drawing/PencilTool.swift
   Shared/Drawing/ShapeRecognizer.swift Shared/Drawing/CanvasController.swift
   Shared/Tools/ToolSettings.swift Shared/Tools/ToolPreferencesStore.swift Shared/Document/PaintProject.swift
-  "$watch/Rendering/AuthoredNibBrush.swift"
   "$watch/Rendering/WatchStrokeDrawing.swift"
   "$watch/Rendering/WatchDryGrainField.swift"
   "$watch/Rendering/WatchDryPixelFill.swift"

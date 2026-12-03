@@ -256,7 +256,7 @@ struct WatchCanvasView: View {
                            revision: controller.documentRevision, over: rasters)
     }
 
-    private var zoom: Double { abs(crownZoom - 1) <= 0.075 ? 1 : crownZoom }
+    private var zoom: Double { CanvasZoomStops.shown(crownZoom) }
 
     /// Up to 51200%, stopping once one canvas point fills `maximumPointZoom` screen points
     /// (one saved pixel 64 points on a 2× display): a screen-sized canvas reaches 12800%

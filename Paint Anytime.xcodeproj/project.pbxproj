@@ -23,7 +23,6 @@
 		AF1040000000000000000001 /* Shared/Gallery/GalleryPreviewStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1040000000000000000002 /* Shared/Gallery/GalleryPreviewStore.swift */; };
 		AF1040000000000000000003 /* Shared/Gallery/GalleryImageMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1040000000000000000004 /* Shared/Gallery/GalleryImageMetadata.swift */; };
 		AF1040000000000000000005 /* Shared/Gallery/GalleryLowResCrossfade.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1040000000000000000006 /* Shared/Gallery/GalleryLowResCrossfade.swift */; };
-		AF1060000000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060000000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift */; };
 		AF1060010000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060010000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift */; };
 		AF1060020000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060020000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift */; };
 		AF1060030000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060030000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift */; };
@@ -125,7 +124,6 @@
 		AF1040000000000000000002 /* Shared/Gallery/GalleryPreviewStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryPreviewStore.swift; sourceTree = SOURCE_ROOT; };
 		AF1040000000000000000004 /* Shared/Gallery/GalleryImageMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryImageMetadata.swift; sourceTree = SOURCE_ROOT; };
 		AF1040000000000000000006 /* Shared/Gallery/GalleryLowResCrossfade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryLowResCrossfade.swift; sourceTree = SOURCE_ROOT; };
-		AF1060000000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift"; sourceTree = SOURCE_ROOT; };
 		AF1060010000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift"; sourceTree = SOURCE_ROOT; };
 		AF1060020000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift"; sourceTree = SOURCE_ROOT; };
 		AF1060030000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift"; sourceTree = SOURCE_ROOT; };
@@ -211,7 +209,6 @@
 				AF1030100000000000000002 /* Shared/App/PaintDeepLink.swift */,
 				AF1030200000000000000002 /* Shared/Connectivity/SketchAssistProtocol.swift */,
 				AF1030300000000000000002 /* Shared/Connectivity/PhotoImportProtocol.swift */,
-				AF1060000000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift */,
 				AF1060010000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift */,
 				AF1060020000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift */,
 				AF1060030000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift */,
@@ -465,7 +462,6 @@
 				AF1030100000000000000001 /* Shared/App/PaintDeepLink.swift in Sources */,
 				AF1030200000000000000001 /* Shared/Connectivity/SketchAssistProtocol.swift in Sources */,
 				AF1030300000000000000001 /* Shared/Connectivity/PhotoImportProtocol.swift in Sources */,
-				AF1060000000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift in Sources */,
 				AF1060010000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift in Sources */,
 				AF1060020000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift in Sources */,
 				AF1060030000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift in Sources */,
@@ -539,7 +535,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "Paint-Anytime";
 				CODE_SIGN_ENTITLEMENTS = PhoneApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				EXECUTABLE_NAME = PaintAnytime;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -550,7 +546,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -573,8 +569,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "Paint-Anytime";
 				CODE_SIGN_ENTITLEMENTS = PhoneApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
+				EXCLUDED_SOURCE_FILE_NAMES = DebugGallerySamples;
 				EXECUTABLE_NAME = PaintAnytime;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "PhoneApp-Info.plist";
@@ -584,7 +581,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -610,7 +607,7 @@
 				CODE_SIGN_ENTITLEMENTS = WatchApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				ENABLE_PREVIEWS = YES;
 				EXECUTABLE_NAME = PaintAnytimeWatch;
@@ -625,7 +622,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -649,9 +646,13 @@
 				CODE_SIGN_ENTITLEMENTS = WatchApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = (
+					DebugGallerySamples,
+					SimulatorGallerySample.paintanytime,
+				);
 				EXECUTABLE_NAME = PaintAnytimeWatch;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "WatchApp-Info.plist";
@@ -664,7 +665,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -815,7 +816,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Complications.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Complications-Info.plist";
@@ -826,7 +827,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp.complications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -844,7 +845,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Complications.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Complications-Info.plist";
@@ -855,7 +856,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp.complications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -873,7 +874,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Widgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Widgets-Info.plist";
@@ -885,7 +886,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -902,7 +903,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Widgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Widgets-Info.plist";
@@ -914,7 +915,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

@@ -38,7 +38,6 @@ if [[ "$mode" == "import" ]]; then
     Shared/Drawing/BrushGeometry.swift Shared/Drawing/FountainPenGeometry.swift Shared/Drawing/PencilTool.swift
     Shared/Drawing/ShapeRecognizer.swift Shared/Document/PaintProject.swift
     Shared/Connectivity/PhotoImportProtocol.swift Shared/Connectivity/SketchAssistProtocol.swift
-    "Paint Anytime (Watch) Watch App/Rendering/AuthoredNibBrush.swift"
     "Paint Anytime (Watch) Watch App/Rendering/WatchStrokeDrawing.swift"
     "Paint Anytime (Watch) Watch App/Rendering/WatchDryGrainField.swift"
     "Paint Anytime (Watch) Watch App/Rendering/WatchDryPixelFill.swift"
