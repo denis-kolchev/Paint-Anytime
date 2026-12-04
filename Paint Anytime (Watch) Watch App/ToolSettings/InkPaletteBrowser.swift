@@ -19,6 +19,7 @@ struct InkPaletteBrowser: View {
     @State private var editing = false
     @State private var paletteBeforeEditing: SavedInkPalette?
     @State private var showsColorEditor = false
+    @State private var showsInformation = false
     @State private var sampledColor: SIMD4<Float>?
     @State private var addedColors: [(paletteID: String, colorID: String)] = []
     @State private var pendingDeletionID: String?
@@ -141,6 +142,13 @@ struct InkPaletteBrowser: View {
             set: { if !tutorial.isActive { showsColorEditor = $0 } }
         )) {
             colorEditor
+        }
+        .navigationDestination(isPresented: $showsInformation) {
+            if let entry = library.palettes.first(where: { $0.id == currentID }) {
+                PaletteInformationView(entry: entry, isCurrent: library.activeID == entry.id) { name in
+                    rename(entry.id, to: name)
+                }
+            }
         }
         .toolbar {
             if tutorial.isActive && !showsColorEditor {
@@ -415,16 +423,16 @@ struct InkPaletteBrowser: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .background {
-                        Capsule().fill(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.08)],
-                                                      startPoint: .top, endPoint: .bottom))
-                    }
-                    .overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
+                    .background { carouselButtonBackground }
                     .contentShape(Capsule())
                     .opacity(tutorial.isActive || currentID == addID || movingID != nil ? 0 : 1)
                     .allowsHitTesting(!tutorial.isActive && currentID != addID && movingID == nil)
                     .accessibilityHidden(tutorial.isActive || currentID == addID || movingID != nil)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: currentID == addID)
+                    .frame(width: width)
+                    .overlay(alignment: .trailing) {
+                        informationButton(diameter: min(32, buttonHeight), width: width)
+                    }
                 }
                 .padding(.bottom, bottomPadding)
                 .padding(.top, tutorial.isActive ? tutorialTop : 0)
@@ -434,6 +442,34 @@ struct InkPaletteBrowser: View {
             // Tutorial palette browsing also uses the space above the carousel;
             // the shared lesson card remains an independent overlay below.
             .ignoresSafeArea(.container, edges: tutorial.isActive ? .vertical : .bottom)
+    }
+
+    private var carouselButtonBackground: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.08)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
+    }
+
+    /// Bottom-trailing corner, next to the centered Edit button.
+    private func informationButton(diameter: CGFloat, width: CGFloat) -> some View {
+        let isShown = !tutorial.isActive && currentID != addID && movingID == nil && pendingDeletionID == nil
+        return Button { showsInformation = true } label: {
+            Image(systemName: "info")
+                .font(.body.weight(.medium))
+                .frame(width: diameter, height: diameter)
+                // The circle is small, so the tap area reaches a little past it.
+                .contentShape(Circle().inset(by: -6))
+        }
+        .buttonStyle(.plain)
+        .background { carouselButtonBackground }
+        // Stay close to Edit: the display's rounded corner would cut a button at the very edge.
+        .padding(.trailing, max(0, width * 0.27 - 6 - diameter))
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(isShown)
+        .accessibilityHidden(!isShown)
+        .accessibilityLabel(L10n.text("Information"))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isShown)
     }
 
     private func titleOpacity(for id: String, stride: CGFloat) -> Double {
@@ -723,9 +759,20 @@ struct InkPaletteBrowser: View {
         tutorial.record(.createdPalette)
     }
 
+    /// Dropping the generated name makes it available to other palettes again.
+    private func rename(_ id: String, to input: String) {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = library.palettes.firstIndex(where: { $0.id == id }),
+              !name.isEmpty, name != library.palettes[index].palette.displayTitle else { return }
+        library.palettes[index].palette.customName = name
+        library.palettes[index].palette.generatedNameID = nil
+    }
+
     private func updateGeneratedName() {
         guard let index = library.palettes.firstIndex(where: { $0.id == currentID }) else { return }
         let palette = library.palettes[index].palette
+        // A name the user chose stays, whatever happens to the colors.
+        guard palette.customName == nil else { return }
         guard palette.generatedNameID != nil || palette.title == "New palette" else { return }
         guard !palette.allColors.isEmpty else {
             library.palettes[index].palette.generatedNameID = nil

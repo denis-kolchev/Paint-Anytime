@@ -4,8 +4,11 @@ struct InkPalette: Codable {
     var baseColors: [InkPreset]?
     var title: String?
     var generatedNameID: PaletteNameID?
+    /// The user's own name. It replaces the generated one, which other palettes can then use.
+    var customName: String?
 
     var displayTitle: String {
+        if let customName { return customName }
         if allColors.isEmpty { return L10n.text("New palette") }
         if let generatedNameID {
             return PaletteNameGenerator().displayName(generatedNameID)
