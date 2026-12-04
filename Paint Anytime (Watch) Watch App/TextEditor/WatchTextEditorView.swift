@@ -132,17 +132,16 @@ struct WatchTextEditorView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if !content.text.isEmpty {
-                textInput {
-                    Image(systemName: "character.cursor.ibeam")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(.black.opacity(0.55), in: Circle())
-                        .padding(5)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("Enter text"))
+                textInput { inputIcon("character.cursor.ibeam") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.text("Enter text"))
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if !content.text.isEmpty {
+                newLineInput
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.text("New line"))
             }
         }
         .clipShape(ToolStrokePreview.viewportShape)
@@ -156,6 +155,26 @@ struct WatchTextEditorView: View {
             content.text = text
             crownFocused = true
         }
+    }
+
+    /// Opens the system text input for a line added below the current text.
+    private var newLineInput: some View {
+        TextFieldLink(prompt: Text(verbatim: L10n.text("New line"))) {
+            inputIcon("return")
+        } onSubmit: { line in
+            if !line.isEmpty { content.text += "\n" + line }
+            crownFocused = true
+        }
+    }
+
+    private func inputIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(.black.opacity(0.55), in: Circle())
+            .padding(5)
+            .contentShape(Rectangle())
     }
 
     @ViewBuilder private var control: some View {
