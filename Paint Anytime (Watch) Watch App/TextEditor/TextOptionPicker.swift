@@ -13,7 +13,7 @@ struct TextOptionPicker<Option: View>: View {
     private let rowHeight: CGFloat = 36
     private let rowStep: CGFloat = 40
 
-    /// Only the rows near the choice are built: the font list is long.
+    /// Only the rows near the choice are built.
     private func visibleIndices(height: CGFloat) -> [Int] {
         let reach = Int((height / 2 / rowStep).rounded(.up)) + 2
         return (0..<count).filter { abs($0 - selection) <= reach }

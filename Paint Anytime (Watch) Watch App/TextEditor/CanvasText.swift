@@ -36,7 +36,7 @@ struct CanvasText: Codable, Equatable {
     static let outlineRange = 0.0...20.0
 
     var text = ""
-    /// A `TextFont` identifier.
+    /// One of `TextFont.all`.
     var font = TextFont.systemID
     var color = SIMD4<Float>(0, 0, 0, 1)
     var alignment = Alignment.center

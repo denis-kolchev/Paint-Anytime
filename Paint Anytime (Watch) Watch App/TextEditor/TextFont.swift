@@ -2,51 +2,45 @@ import CoreText
 import Foundation
 import UIKit
 
-/// A font installed on the watch.
-nonisolated struct TextFont: Identifiable, Sendable {
-    /// The family name, saved with the text.
-    let id: String
-    private let characters: CharacterSet
-
+/// The fonts of the text editor, the same for every language. Letters a font lacks are drawn
+/// by the system font.
+enum TextFont {
     static let systemID = "SF Compact"
 
-    /// The system's own designs are hidden from the list of families.
-    private static let systemDesigns = [systemID, "SF Compact Rounded", "New York", "SF Mono"]
+    /// The names shown in the editor, which are also saved with the text: everyday fonts first,
+    /// then handwriting, then artistic ones.
+    static let all = [
+        systemID, "SF Compact Rounded", "Montserrat", "Oswald",
+        "New York", "Times New Roman", "Playfair Display", "Courier New",
+        "Comic Relief", "Marck Script", "Pacifico", "Great Vibes", "Amatic SC",
+        "Dela Gothic One", "Handjet", "Rubik Glitch"
+    ]
 
-    private static func systemDesign(_ id: String) -> UIFontDescriptor.SystemDesign? {
-        switch id {
-        case systemID: .default
-        case "SF Compact Rounded": .rounded
-        case "New York": .serif
-        case "SF Mono": .monospaced
-        default: nil
-        }
-    }
-
-    private static let all: [TextFont] = {
-        let families = (CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? [])
-            .filter { !$0.hasPrefix(".") && !systemDesigns.contains($0) }
-        return (systemDesigns + families).map { id in
-            TextFont(id: id, characters: CTFontCopyCharacterSet(font(id, size: 16)) as CharacterSet)
-        }
-    }()
-
-    /// Fonts that have at least one letter of `text`. Any other font would look the same as
-    /// the system font, which draws the letters a font lacks.
-    static func available(for text: String) -> [TextFont] {
-        let letters = text.unicodeScalars.filter(\.properties.isAlphabetic)
-        guard !letters.isEmpty else { return all }
-        return all.filter { font in
-            font.id == systemID || letters.contains { font.characters.contains($0) }
-        }
+    /// The fonts in the `Fonts` folder, whose files are named as the fonts without spaces.
+    private static let bundled: [String: CTFontDescriptor] = all.reduce(into: [:]) { result, id in
+        guard let url = Bundle.main.url(forResource: id.replacingOccurrences(of: " ", with: ""), withExtension: "ttf"),
+              let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else { return }
+        // A variable font lists its thinnest face first.
+        result[id] = faces.first {
+            CTFontDescriptorCopyAttribute($0, kCTFontStyleNameAttribute) as? String == "Regular"
+        } ?? faces.first
     }
 
     static func font(_ id: String, size: CGFloat) -> CTFont {
-        if let design = systemDesign(id) {
-            let descriptor = UIFont.systemFont(ofSize: size).fontDescriptor
-            return UIFont(descriptor: descriptor.withDesign(design) ?? descriptor, size: size) as CTFont
+        if let descriptor = bundled[id] { return CTFontCreateWithFontDescriptor(descriptor, size, nil) }
+        return switch id {
+        case "Times New Roman": CTFontCreateWithName("TimesNewRomanPSMT" as CFString, size, nil)
+        case "Courier New": CTFontCreateWithName("CourierNewPSMT" as CFString, size, nil)
+        case "New York": system(.serif, size: size)
+        // Heavy, as its regular weight looks almost like SF Compact.
+        case "SF Compact Rounded": system(.rounded, weight: .heavy, size: size)
+        default: system(.default, size: size)
         }
-        let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: id] as CFDictionary)
-        return CTFontCreateWithFontDescriptor(descriptor, size, nil)
+    }
+
+    private static func system(_ design: UIFontDescriptor.SystemDesign, weight: UIFont.Weight = .regular,
+                               size: CGFloat) -> CTFont {
+        let descriptor = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+        return UIFont(descriptor: descriptor.withDesign(design) ?? descriptor, size: size) as CTFont
     }
 }

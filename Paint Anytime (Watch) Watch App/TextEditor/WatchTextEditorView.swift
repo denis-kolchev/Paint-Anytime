@@ -16,7 +16,6 @@ struct WatchTextEditorView: View {
     @State private var pageIndex = 0
     @State private var previewWidth: CGFloat = 0
     @State private var showsHiddenLayerAlert = false
-    @State private var fonts: [TextFont] = []
     @State private var colors = InkPreset.all
 
     private enum Page: String {
@@ -101,13 +100,7 @@ struct WatchTextEditorView: View {
         }
         .onChange(of: pageIndex) { _, _ in crownFocused = true }
         .onDisappear { content.save() }
-        .task(id: content.text) {
-            crownFocused = true
-            // Reading every font's letters takes a moment the first time.
-            let text = content.text
-            let available = await Task.detached { TextFont.available(for: text) }.value
-            if !Task.isCancelled { fonts = available }
-        }
+        .task(id: content.text) { crownFocused = true }
     }
 
     private var preview: some View {
@@ -180,9 +173,9 @@ struct WatchTextEditorView: View {
     @ViewBuilder private var control: some View {
         switch page {
         case .font:
-            TextOptionPicker(count: fonts.count, selection: fontIndex, title: { fonts[$0].id },
+            TextOptionPicker(count: fonts.count, selection: fontIndex, title: { fonts[$0] },
                              onSelect: select) { index in
-                Text(verbatim: "Aa").font(Font(TextFont.font(fonts[index].id, size: 18)))
+                Text(verbatim: "Aa").font(Font(TextFont.font(fonts[index], size: 18)))
             }
         case .alignment:
             TextOptionPicker(count: alignments.count, selection: alignmentIndex, title: { alignments[$0].title },
@@ -198,9 +191,10 @@ struct WatchTextEditorView: View {
         }
     }
 
+    private let fonts = TextFont.all
     private let alignments = CanvasText.Alignment.allCases
     private var alignmentIndex: Int { alignments.firstIndex(of: content.alignment) ?? 0 }
-    private var fontIndex: Int { fonts.firstIndex { $0.id == content.font } ?? 0 }
+    private var fontIndex: Int { fonts.firstIndex(of: content.font) ?? 0 }
     private var colorIndex: Int {
         let color = page == .outlineColor ? content.outlineColor : content.color
         return colors.firstIndex { $0.rgba == color } ?? 0
@@ -208,7 +202,7 @@ struct WatchTextEditorView: View {
 
     private var valueTitle: String {
         switch page {
-        case .font: fonts.indices.contains(fontIndex) ? fonts[fontIndex].id : ""
+        case .font: fonts[fontIndex]
         case .alignment: content.alignment.title
         case .color, .outlineColor: colors.indices.contains(colorIndex) ? colors[colorIndex].name : ""
         case .outline: L10n.format("%d pt", Int(content.outline))
@@ -219,7 +213,7 @@ struct WatchTextEditorView: View {
     private var crownRange: ClosedRange<Double> {
         // The Crown needs a range that is never empty; `select` ignores missing choices.
         switch page {
-        case .font: 0...Double(max(1, fonts.count - 1))
+        case .font: 0...Double(fonts.count - 1)
         case .alignment: 0...Double(alignments.count - 1)
         case .color, .outlineColor: 0...Double(max(1, colors.count - 1))
         case .outline: CanvasText.outlineRange
@@ -256,7 +250,7 @@ struct WatchTextEditorView: View {
 
     private func select(_ index: Int) {
         switch page {
-        case .font: if fonts.indices.contains(index) { content.font = fonts[index].id }
+        case .font: if fonts.indices.contains(index) { content.font = fonts[index] }
         case .alignment: if alignments.indices.contains(index) { content.alignment = alignments[index] }
         case .color: if colors.indices.contains(index) { content.color = colors[index].rgba }
         case .outlineColor: if colors.indices.contains(index) { content.outlineColor = colors[index].rgba }
