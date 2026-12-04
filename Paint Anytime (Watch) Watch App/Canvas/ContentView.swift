@@ -56,6 +56,9 @@ struct ContentView: View {
     @State private var showsAppSettings = false
     /// An action chosen in the More menu, run once the menu has closed.
     @State private var pendingMenuAction: CanvasQuickAction?
+    /// Text confirmed in the menu's text editor, and the width of its preview; placed on the
+    /// canvas once the menu has closed.
+    @State private var pendingText: (text: CanvasText, previewWidth: CGFloat)?
     /// The canvas Tutorial button presents the menu sheet on the chapter choice.
     @State private var opensTutorialChapters = false
     /// The menu's tutorial is on screen. Set behind the closed iris once the tutorial
@@ -192,6 +195,7 @@ struct ContentView: View {
             galleryTransition.hidesMenuContent = false
             // Closed without choosing Gallery: drop the prewarmed one once the menu is gone.
             if !showsAppSettings && !showsGallery { unmountPrewarmedGallery() }
+            insertPendingText()
             // Another sheet cannot present while the menu is still dismissing.
             guard let action = pendingMenuAction else { return }
             pendingMenuAction = nil
@@ -204,6 +208,9 @@ struct ContentView: View {
                 showsAppSettings = false
             }, opensTutorialChapters: opensTutorialChapters, transition: galleryTransition, onCanvasAction: { action in
                 pendingMenuAction = action
+                showsAppSettings = false
+            }, onInsertText: { text, previewWidth in
+                pendingText = (text, previewWidth)
                 showsAppSettings = false
             })
         }
@@ -889,6 +896,20 @@ struct ContentView: View {
         showsMorphToolbar = false
         showsSelectionActions = false
         lasso.activate(lockedTo: lockedMode)
+    }
+
+    /// Places the text in the middle of the visible canvas, selected for adjusting.
+    private func insertPendingText() {
+        guard let pending = pendingText else { return }
+        pendingText = nil
+        guard isActive, !showsGallery, let mapping = lassoToolbarInput.mapping else { return }
+        let paper = CGRect(origin: .zero, size: mapping.paperSize)
+        let visible = mapping.visibleRect.intersection(paper)
+        guard let object = pending.text.object(previewWidth: pending.previewWidth,
+                                               in: visible.isEmpty ? paper : visible,
+                                               zoomScale: mapping.zoomScale, displayScale: displayScale) else { return }
+        startLasso()
+        lasso.insert(object, controller: controller)
     }
 
     private func setShowsSelectionActions(_ shows: Bool) {

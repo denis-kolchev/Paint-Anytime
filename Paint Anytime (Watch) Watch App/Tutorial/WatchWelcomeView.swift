@@ -563,6 +563,7 @@ struct TutorialMenuPresentation: View {
     /// the sheet. The system background stays, so the blurred canvas behind it does not change.
     var transition: MenuGalleryTransitionState? = nil
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
+    var onInsertText: ((CanvasText, CGFloat) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The system sheet sits above the app's iris, so it closes its own circle in step
     /// with it; the host then removes the sheet behind black. 1 leaves the menu open.
@@ -575,7 +576,7 @@ struct TutorialMenuPresentation: View {
                              completedTutorialChapters: onboarding.completedChapters,
                              inProgressTutorialChapters: onboarding.inProgressChapters,
                              opensTutorialChapters: opensTutorialChapters, onClose: onFinish,
-                             onCanvasAction: onCanvasAction)
+                             onCanvasAction: onCanvasAction, onInsertText: onInsertText)
         .opacity(transition?.hidesMenuContent == true ? 0 : 1)
         // Debug builds: the sheet covers the app, so the timeline is drawn here too.
         .overlay(alignment: .bottom) { MenuGalleryTransitionHUD() }

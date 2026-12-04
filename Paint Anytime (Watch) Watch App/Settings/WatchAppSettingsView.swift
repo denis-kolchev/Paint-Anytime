@@ -20,6 +20,9 @@ struct WatchAppSettingsView: View {
     /// Runs a canvas action chosen in the menu; the caller closes the menu first.
     /// Without it the menu offers no canvas actions.
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
+    /// Places text from the text editor on the canvas, given the width of its preview;
+    /// the caller closes the menu first. Without it the menu offers no text editor.
+    var onInsertText: ((CanvasText, CGFloat) -> Void)? = nil
     @ObservedObject var tutorial = TutorialSession.inactive
     /// The tutorial passes its own practice guides; the editor uses the saved ones.
     var guides = PerspectiveGuides.shared
@@ -128,6 +131,13 @@ struct WatchAppSettingsView: View {
                 DrawingSettingsView(controller: controller, viewportSize: viewportSize)
             } label: {
                 Label(L10n.text("Drawing"), systemImage: "paintbrush")
+            }
+            if let onInsertText {
+                NavigationLink {
+                    WatchTextEditorView(controller: controller, onInsert: onInsertText)
+                } label: {
+                    Label(L10n.text("Text"), systemImage: "textformat")
+                }
             }
             canvasLink
             NavigationLink {
