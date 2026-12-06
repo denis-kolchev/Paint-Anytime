@@ -13,6 +13,7 @@ struct PhoneDrawingView: View {
     @State private var exportingProject = false
     @State private var exportingPhotoshop = false
     @State private var exportingJPEG = false
+    @State private var sharing: PhoneShareRequest?
     @State private var transferMessage: String?
     /// Toggled by a tap while zoomed in; zooming back out shows the bars.
     @State private var barsHidden = false
@@ -35,6 +36,7 @@ struct PhoneDrawingView: View {
             })
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.container)
+        .activityShare($sharing)
         .overlay(alignment: .bottom) {
             if inbox.isSaving {
                 ProgressView("Saving…")
@@ -61,6 +63,7 @@ struct PhoneDrawingView: View {
                     hasProject: hasProject,
                     hasPhotoOriginal: PhotoOriginalStore().hasOriginal(for: url),
                     isSaving: inbox.isSaving,
+                    share: { sharing = $0 },
                     saveToPhotos: { inbox.saveToPhotos(url) },
                     exportImage: { exporting = true },
                     exportJPEG: { exportingJPEG = true },
