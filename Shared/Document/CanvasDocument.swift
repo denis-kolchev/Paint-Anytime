@@ -326,6 +326,11 @@ nonisolated struct Stroke: Codable, Equatable, Identifiable {
     /// Lasso attaches a copy of an eraser to every stroke it touched; the copies
     /// differ only in transform, so documents store each eraser once.
     fileprivate var storedErasures: [StoredErasure] = []
+    /// An eraser inside this stroke (at any depth) carries references, which decoding resolves
+    /// only on layer strokes.
+    fileprivate var hasNestedReferences: Bool {
+        erasures.contains { !$0.storedErasures.isEmpty || $0.hasNestedReferences }
+    }
 
     private enum CodingKeys: String, CodingKey { case id, points, style, locksTransparency, fillRects, transform, raster, excludedAreas, erasures, erasureRefs }
 
@@ -413,6 +418,14 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         // Rebuild each stroke's local eraser copies from the shared table. Copies made
         // from one table entry share its point storage in memory.
         let table = try values.decodeIfPresent([Stroke].self, forKey: .erasers) ?? []
+        // Only layer strokes carry references, as the encoder writes them. Elsewhere (a table
+        // entry, an inline eraser) they would be silently dropped, so the file is damaged,
+        // as with a missing shared eraser.
+        if table.contains(where: { !$0.storedErasures.isEmpty || $0.hasNestedReferences })
+            || layers.contains(where: { $0.strokes.contains(where: \.hasNestedReferences) }) {
+            throw DecodingError.dataCorruptedError(forKey: .erasers, in: values,
+                debugDescription: "Eraser references outside layer strokes")
+        }
         let erasers = Dictionary(table.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for layer in layers.indices {
             for index in layers[layer].strokes.indices where !layers[layer].strokes[index].storedErasures.isEmpty {
