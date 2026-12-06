@@ -7,6 +7,7 @@ struct PhoneDrawingActions: ToolbarContent {
     /// The drawing started from a photo whose original this iPhone keeps.
     let hasPhotoOriginal: Bool
     let isSaving: Bool
+    let share: (PhoneShareRequest) -> Void
     let saveToPhotos: () -> Void
     let exportImage: () -> Void
     let exportJPEG: () -> Void
@@ -19,26 +20,32 @@ struct PhoneDrawingActions: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
             Menu {
-                if hasPhotoOriginal {
+                // Buttons rather than ShareLink: on iPad a ShareLink in a menu opens an
+                // empty popover (see PhoneShareRequest).
+                Button {
                     // Composed at full resolution only once the share sheet asks for it.
-                    ShareLink(item: DrawingImageExport(url: url), preview: SharePreview("Drawing")) {
-                        Label("Image (.png)", systemImage: "photo")
-                    }
-                } else {
-                    ShareLink(item: url) {
-                        Label("Image (.png)", systemImage: "photo")
-                    }
+                    share(hasPhotoOriginal
+                          ? .exported(DrawingImageExport(url: url), title: L10n.text("Drawing"))
+                          : .file(url))
+                } label: {
+                    Label("Image (.png)", systemImage: "photo")
                 }
-                // Flattened and encoded only once the share sheet asks for the file.
-                ShareLink(item: DrawingJPEGExport(url: url), preview: SharePreview("Drawing")) {
+                Button {
+                    // Flattened and encoded only once the share sheet asks for the file.
+                    share(.exported(DrawingJPEGExport(url: url), title: L10n.text("Drawing")))
+                } label: {
                     Label("Image (.jpg)", systemImage: "photo")
                 }
-                ShareLink(item: projectURL) {
+                Button {
+                    share(.file(projectURL))
+                } label: {
                     Label("Project (.paintanytime)", systemImage: "doc")
                 }
                 .disabled(!hasProject)
-                // Layers exist only in the project; built when the share sheet asks for the file.
-                ShareLink(item: DrawingPhotoshopExport(projectURL: projectURL), preview: SharePreview("Drawing")) {
+                Button {
+                    // Layers exist only in the project; built when the share sheet asks for the file.
+                    share(.exported(DrawingPhotoshopExport(projectURL: projectURL), title: L10n.text("Drawing")))
+                } label: {
                     Label("Photoshop (.psd)", systemImage: "square.3.layers.3d")
                 }
                 .disabled(!hasProject)
