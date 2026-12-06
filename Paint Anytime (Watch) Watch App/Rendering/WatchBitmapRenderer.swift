@@ -270,8 +270,10 @@ nonisolated enum WatchBitmapRenderer {
                 context.translateBy(x: -origin.x, y: -origin.y - imageHeight)
             }
             if let raster = stroke.raster {
+                // A damaged PNG draws nothing; failing here made the whole drawing unable to
+                // render, export or save (found by Tests/fuzz-project.sh).
                 guard let source = CGImageSourceCreateWithData(raster.png as CFData, nil),
-                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
                 context.saveGState()
                 exclude(WatchStrokeDrawing.exclusionPaths(for: stroke), from: context)
                 context.concatenate(stroke.transform.affine)
