@@ -64,14 +64,23 @@ final class PencilTool {
     func recognizeShape(adjustmentTolerance: Float = 2) -> Bool {
         guard recognizedShape == nil, var stroke = activeStroke,
               stroke.style.instrument != .eraser, stroke.style.instrument != .blur, let last = stroke.points.last,
-              let result = ShapeRecognizer.recognize(stroke.points) else { return false }
+              // Grain hides facets, and every extra point makes it slower to build.
+              let result = ShapeRecognizer.recognize(
+                stroke.points, chordTolerance: [.pencil, .crayon].contains(stroke.style.instrument) ? 0.1 : 0.02
+              ) else { return false }
         holdPosition = last.position
         self.adjustmentTolerance = adjustmentTolerance
         let first = stroke.points[0]
         let duration = max(0.001, last.timestamp - first.timestamp)
-        shapeSamples = result.points.enumerated().map { index, point in
+        // Time follows distance: the pen's width depends on speed, and points are uneven.
+        var traveled: [Float] = [0]
+        for (a, b) in zip(result.points, result.points.dropFirst()) {
+            traveled.append(traveled[traveled.count - 1] + simd_distance(a, b))
+        }
+        let length = max(0.001, traveled[traveled.count - 1])
+        shapeSamples = zip(result.points, traveled).map { point, distance in
             PointerSample(position: point, pressure: first.pressure,
-                          timestamp: first.timestamp + duration * Double(index) / Double(max(1, result.points.count - 1)))
+                          timestamp: first.timestamp + duration * Double(distance / length))
         }
         // Editing the points invalidates the append-only render stream while
         // retaining the gesture's ID, color, width, opacity and undo transaction.
