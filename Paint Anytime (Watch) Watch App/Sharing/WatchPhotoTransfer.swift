@@ -109,6 +109,28 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
         }
     }
 
+    /// Removes the projects no transfer still needs, including those earlier versions left
+    /// behind. A project only carries a drawing to the iPhone: the gallery keeps the drawing
+    /// as JSON and PNG, and `prepareTransfer` writes the project anew each time. Runs on the
+    /// same queue, so never between writing a project and queuing its transfer.
+    private nonisolated static func removeSentProjects() {
+        CanvasExportStore.backgroundQueue.async {
+            let pending = Set(WCSession.default.outstandingFileTransfers
+                .compactMap { $0.file.metadata?["drawingName"] as? String })
+            do {
+                let files = try FileManager.default.contentsOfDirectory(at: CanvasExportStore.directory(),
+                                                                        includingPropertiesForKeys: nil)
+                for project in files where project.pathExtension == PaintProject.fileExtension
+                    && !pending.contains(project.lastPathComponent) {
+                    // Without its JSON, the project is the only editable copy.
+                    let document = project.deletingPathExtension().appendingPathExtension("json")
+                    guard FileManager.default.fileExists(atPath: document.path) else { continue }
+                    try? FileManager.default.removeItem(at: project)
+                }
+            } catch { NSLog("Sent project cleanup failed: %@", error.localizedDescription) }
+        }
+    }
+
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         if activationState == .activated { synchronize(session.receivedApplicationContext) }
         if activationState == .activated && !session.isCompanionAppInstalled {
@@ -200,6 +222,10 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
         if fileTransfer.file.metadata?[PhotoImportProtocol.kindKey] as? String == PhotoImportProtocol.overlayKind {
             // A lost overlay only means the phone uses this save's watch image.
             try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
+            return
+        }
+        if fileTransfer.file.metadata?["drawingName"] != nil {
+            if error == nil { Self.removeSentProjects() }
             return
         }
         guard fileTransfer.file.metadata?[SketchAssistProtocol.kindKey] as? String == SketchAssistProtocol.requestKind
