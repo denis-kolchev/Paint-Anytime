@@ -8,6 +8,10 @@ struct PhoneHomeView: View {
     @ObservedObject var photoInbox: WatchPhotoInbox
 
     @AppStorage("phoneGalleryColumnCount") private var storedColumnCount = 5
+    #if DEBUG
+    /// The app root follows this default; the watch overwrites it when it shares its language.
+    @AppStorage(AppLanguage.storageKey) private var debugLanguageCode = AppLanguage.defaultCode
+    #endif
     @State private var previewCache = PhoneGalleryPreviewCache()
     @State private var zoom = PhoneGalleryZoomController()
     @State private var imageLayout = GalleryImageLayout()
@@ -396,6 +400,9 @@ struct PhoneHomeView: View {
         }
         // Shows the review request now, without the days-of-use condition.
         menu.requestReview = { requestReview() }
+        menu.language = Binding(
+            get: { AppLanguage.resolvedSavedCode(debugLanguageCode, preferences: Locale.preferredLanguages) },
+            set: { debugLanguageCode = $0 })
         #endif
         return menu
     }

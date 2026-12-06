@@ -161,6 +161,8 @@ struct PhoneGalleryMoreMenu: View {
     var showsZoomItems = false
     /// Debug builds only: shows the App Store review request at once. Nil hides it.
     var requestReview: (() -> Void)?
+    /// Debug builds only: the in-app language, normally taken from the watch. Nil hides it.
+    var language: Binding<String>?
 
     /// Room the header keeps free beside the title for the bar button.
     static let reservedWidth: CGFloat = 56
@@ -195,6 +197,20 @@ struct PhoneGalleryMoreMenu: View {
                 Divider()
                 Button(action: requestReview) {
                     Label("Request Review", systemImage: "star.bubble")
+                }
+            }
+            if let language {
+                Menu {
+                    Picker(selection: language) {
+                        ForEach(AppLanguage.displayOrder) { option in
+                            Text(verbatim: option.nativeName).tag(option.id)
+                        }
+                    } label: {
+                        Text("Language")
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Language", systemImage: "globe")
                 }
             }
         } label: {
