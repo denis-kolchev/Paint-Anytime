@@ -8,6 +8,9 @@ struct PhoneGalleryHeader: View {
     /// Window-space center of the navigation bar's More button. When set, the
     /// header ignores the top safe area and centers the title on that line.
     var titleMidY: CGFloat?
+    /// Room kept free before the title for what the system covers on that
+    /// corner, like iPhone Duo's time and Wi-Fi beside a right-to-left title.
+    var leadingReserve: CGFloat = 0
     @State private var titleHeight: CGFloat = 0
 
     var body: some View {
@@ -21,6 +24,7 @@ struct PhoneGalleryHeader: View {
         // Otherwise the menu is a navigation bar item placed over this header,
         // so iPhone Duo can move it into the vertical bar. Leave its width free.
         .padding(.trailing, menu == nil ? PhoneGalleryMoreMenu.reservedWidth : 0)
+        .padding(.leading, leadingReserve)
         .padding(.horizontal, 16)
         .padding(.top, titleMidY.map { max(0, $0 - titleHeight / 2) } ?? 8)
         .padding(.bottom, 12)

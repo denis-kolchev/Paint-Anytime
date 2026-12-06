@@ -45,6 +45,10 @@ struct PhoneHomeView: View {
     /// True when iPhone Duo puts its vertical bar on the leading edge, as when
     /// folded in landscape. The More button then stays beside the title.
     @State private var verticalBarIsLeading = false
+    /// What the system covers at the top corners, like iPhone Duo's time and
+    /// Wi-Fi at the top right, which add no side safe-area inset.
+    @State private var topOcclusion = PhoneTopOcclusion()
+    @Environment(\.layoutDirection) private var layoutDirection
     private var columnOptions: [Int] { PhoneGalleryZoomController.columnOptions }
     private var columnCount: Int { columnOptions.contains(storedColumnCount) ? storedColumnCount : 5 }
 
@@ -123,7 +127,9 @@ struct PhoneHomeView: View {
                 let titleMidY = verticalBarIsLeading ? nil : barButtonMidY
                 let startsAtWindowTop = titleMidY != nil
                 PhoneGalleryHeader(menu: verticalBarIsLeading ? galleryMoreMenu : nil,
-                                   titleMidY: titleMidY)
+                                   titleMidY: titleMidY,
+                                   leadingReserve: layoutDirection == .rightToLeft
+                                       ? topOcclusion.right : topOcclusion.left)
                     // The header's bottom edge in window space; the gallery
                     // viewport starts at the window top. Ignoring the top safe
                     // area draws the header from the window top, but its reported
@@ -207,7 +213,8 @@ struct PhoneHomeView: View {
             .clipped()
             .background {
                 if #available(iOS 27.1, *) {
-                    PhoneVerticalBarEdgeReader(isLeading: $verticalBarIsLeading)
+                    PhoneVerticalBarEdgeReader(isLeading: $verticalBarIsLeading,
+                                               topOcclusion: $topOcclusion)
                 }
             }
             .onChange(of: showsBook) { _, expanded in
