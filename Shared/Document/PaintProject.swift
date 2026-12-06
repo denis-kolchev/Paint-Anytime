@@ -35,15 +35,33 @@ nonisolated struct PaintProject: Codable {
         guard data.count <= maximumBytes else { throw ProjectError.tooLarge }
         let project = try JSONDecoder().decode(Self.self, from: data)
         guard project.format == "Paint Anytime Project", Self.supportedVersions.contains(project.version) else { throw ProjectError.unsupported }
-        // The pool frees the parsed tree here: a large drawing's tree is tens of MB, and
-        // several parses held at once crashed the watch on memory.
-        let hasLayers = try autoreleasepool {
-            let object = try JSONSerialization.jsonObject(with: project.document) as? [String: Any]
-            return object?["layers"] is [[String: Any]]
+        guard project.preview.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw ProjectError.invalid }
+        let restored = Self(document: project.document, preview: project.preview)
+        // The document must open as the apps open it: a file accepted here but refused by the
+        // document decoder sat in the iPhone inbox and failed on the watch (found by
+        // Tests/fuzz-project.sh). One decode replaces the earlier `layers` check's parse; the
+        // pool frees it here: a large drawing is tens of MB, and several parses held at once
+        // crashed the watch on memory.
+        do {
+            _ = try autoreleasepool { try JSONDecoder().decode(LayeredDocument.self, from: restored.document) }
+        } catch {
+            throw ProjectError.invalid
         }
-        guard hasLayers,
-              project.preview.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw ProjectError.invalid }
-        return Self(document: project.document, preview: project.preview)
+        return restored
+    }
+
+    /// A document with a `layers` list, as every project stores; the decoder alone also
+    /// accepts the older `strokes`-only form, which no project used.
+    nonisolated private struct LayeredDocument: Decodable {
+        private enum Key: String, CodingKey { case layers }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Key.self)
+            guard values.contains(.layers), try !values.decodeNil(forKey: .layers) else {
+                throw DecodingError.keyNotFound(Key.layers, .init(codingPath: [], debugDescription: "No layers"))
+            }
+            _ = try CanvasDocument(from: decoder)
+        }
     }
 
     /// - Parameter validating: false for a project built from a document this app just
@@ -64,7 +82,9 @@ nonisolated struct PaintProject: Codable {
 
     private static func restoringCanvasSizeInPool(in document: Data, preview: Data) -> Data {
         guard var object = try? JSONSerialization.jsonObject(with: document) as? [String: Any],
-              object["canvasSize"] == nil || object["canvasSize"] is NSNull,
+              // A damaged size, which the decoder drops, counts as missing: otherwise the first open
+              // used the screen size and the reopened copy (saved without it) the preview's size.
+              !isValidCanvasSize(object["canvasSize"]),
               let source = CGImageSourceCreateWithData(preview as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any],
@@ -76,7 +96,17 @@ nonisolated struct PaintProject: Codable {
               width.isFinite, height.isFinite,
               width > 0, height > 0, width <= 2048, height <= 2048 else { return document }
         object["canvasSize"] = [width, height]
+        // JSONSerialization reads numbers beyond Double (1e309) as infinity, and writing
+        // one back raises an Objective-C exception that ends the app. Such a document
+        // cannot decode anyway; leave it to the decoder to refuse.
+        guard JSONSerialization.isValidJSONObject(object) else { return document }
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? document
+    }
+
+    /// The sizes `CanvasDocument` keeps when decoding; it drops any other number pair.
+    private static func isValidCanvasSize(_ value: Any?) -> Bool {
+        guard let size = value as? [Double], size.count == 2 else { return false }
+        return size.allSatisfy { $0.isFinite && $0 > 0 && $0 <= 2048 }
     }
 
     enum ProjectError: LocalizedError {

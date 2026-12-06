@@ -112,7 +112,7 @@ nonisolated struct PaletteNameGenerator {
     }
 
     /// Names are complete locale-specific phrases, not assembled at runtime.
-    /// Language is the current user-selected AppLanguage; all 28 are bundled.
+    /// Language is the current user-selected AppLanguage; all 29 are bundled.
     @MainActor
     func displayName(_ id: PaletteNameID, language: String? = nil) -> String {
         let language = language ?? AppLanguage.currentCode

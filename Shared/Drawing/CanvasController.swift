@@ -13,11 +13,13 @@ protocol CanvasHistoryCompanion: AnyObject {
 }
 
 private enum HistoryEntry {
-    case document(CanvasDocument)
+    /// `selectedLayerID`: the layer selected when the entry was made, selected again when
+    /// the current one does not survive the step (Undo of adding or duplicating a layer).
+    case document(CanvasDocument, selectedLayerID: UUID?)
     case companion(AnyHashable)
 
     var document: CanvasDocument? {
-        if case let .document(document) = self { return document }
+        if case let .document(document, _) = self { return document }
         return nil
     }
 }
@@ -354,13 +356,31 @@ final class CanvasController: ObservableObject {
 
     func cancelStroke() {
         objectWillChange.send()
+        abandonStroke()
+        onNeedsDisplay?()
+    }
+
+    /// Drops a stroke in progress without committing it. An object eraser has already
+    /// removed strokes, so the document returns to before it: Undo, Redo and Clear would
+    /// otherwise keep the half-erased drawing as a history step.
+    private func abandonStroke() {
         pencil.cancel()
         activeStrokeRevision &+= 1
         if let original = documentBeforeErasing { document = original }
         documentBeforeErasing = nil
         documentAtStrokeStart = nil
         strokeBeforeRecognition = nil
-        onNeedsDisplay?()
+    }
+
+    /// Keeps the selected layer when it survives a history step; otherwise selects the layer
+    /// that was selected when the step was recorded, or the top layer.
+    private func keepSelectedLayer(preferring recorded: UUID?) {
+        guard !document.layers.contains(where: { $0.id == selectedLayerID }) else { return }
+        if let recorded, document.layers.contains(where: { $0.id == recorded }) {
+            selectedLayerID = recorded
+        } else {
+            selectedLayerID = document.layers.last?.id
+        }
     }
 
     func load(_ savedDocument: CanvasDocument) {
@@ -440,11 +460,7 @@ final class CanvasController: ObservableObject {
     func clear() {
         guard canClear else { return }
         objectWillChange.send()
-        pencil.cancel()
-        activeStrokeRevision &+= 1
-        documentBeforeErasing = nil
-        documentAtStrokeStart = nil
-        strokeBeforeRecognition = nil
+        abandonStroke()
         recordUndo(document)
         let firstLayer = CanvasLayer(id: document.layers[0].id)
         document.layers = [firstLayer]
@@ -462,11 +478,7 @@ final class CanvasController: ObservableObject {
         objectWillChange.send()
         let previous = undoStack.removeLast()
         if let cost = undoCosts.popLast() { undoBytes -= cost }
-        pencil.cancel()
-        activeStrokeRevision &+= 1
-        documentBeforeErasing = nil
-        documentAtStrokeStart = nil
-        strokeBeforeRecognition = nil
+        abandonStroke()
         redoStack.append(apply(previous))
         onNeedsDisplay?()
     }
@@ -475,11 +487,7 @@ final class CanvasController: ObservableObject {
         guard !redoStack.isEmpty else { return }
         objectWillChange.send()
         let next = redoStack.removeLast()
-        pencil.cancel()
-        activeStrokeRevision &+= 1
-        documentBeforeErasing = nil
-        documentAtStrokeStart = nil
-        strokeBeforeRecognition = nil
+        abandonStroke()
         pushUndo(apply(next))
         onNeedsDisplay?()
     }
@@ -487,10 +495,11 @@ final class CanvasController: ObservableObject {
     /// Restores an entry and returns the entry that restores the current state.
     private func apply(_ entry: HistoryEntry) -> HistoryEntry {
         switch entry {
-        case let .document(previous):
-            let current = document
+        case let .document(previous, recordedSelection):
+            let current = HistoryEntry.document(document, selectedLayerID: selectedLayerID)
             document = previous
-            return .document(current)
+            keepSelectedLayer(preferring: recordedSelection)
+            return current
         case let .companion(state):
             guard let historyCompanion else { return entry }
             let current = historyCompanion.historyState
@@ -508,7 +517,7 @@ final class CanvasController: ObservableObject {
     }
 
     private func recordUndo(_ previous: CanvasDocument) {
-        recordUndo(.document(previous))
+        recordUndo(.document(previous, selectedLayerID: selectedLayerID))
     }
 
     private func recordUndo(_ previous: HistoryEntry) {

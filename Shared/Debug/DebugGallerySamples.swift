@@ -23,11 +23,15 @@ enum DebugGallerySamples {
     /// `GalleryDebug` lists every fixture. Without it, `includingTutorial` lists only the
     /// `TutorialSample_` images and the `ExampleSample_` projects
     /// (Watch: Render debug → Tutorial images in gallery).
+    /// `DuoSample_` projects are listed on iPhone Duo only, and there in either mode.
     static func images(includingTutorial: Bool = false) throws -> [URL] {
         let includesProjects = GalleryDebug.isEnabled
         guard includesProjects || includingTutorial else { return [] }
         #if DEBUG
-        func isListed(_ url: URL) -> Bool { includesProjects || isTutorialName(url) || isExampleName(url) }
+        func isListed(_ url: URL) -> Bool {
+            if isDuoName(url) { return runsOnIPhoneDuo }
+            return includesProjects || isTutorialName(url) || isExampleName(url)
+        }
         guard let resources = Bundle.main.resourceURL?.appendingPathComponent("DebugGallerySamples"),
               FileManager.default.fileExists(atPath: resources.path) else { return [] }
         let folder = try directory()
@@ -61,13 +65,14 @@ enum DebugGallerySamples {
     }
 
     /// Tutorial fixtures come first, then the example projects, then everything else,
-    /// regardless of their dates. Examples keep their numbered `ExampleSample_<n>_` order;
+    /// regardless of their dates. The `DuoSample_` project sorts just before the examples.
+    /// Examples keep their numbered `ExampleSample_<n>_` order;
     /// the other groups keep the ordinary descending filename order.
     nonisolated static func orderedBefore(_ lhs: URL, _ rhs: URL) -> Bool {
         func group(_ url: URL) -> Int {
             guard url.deletingLastPathComponent().lastPathComponent.hasPrefix("DebugGallerySamples") else { return 2 }
             if isTutorialName(url) { return 0 }
-            if isExampleName(url) { return 1 }
+            if isExampleName(url) || isDuoName(url) { return 1 }
             return 2
         }
         let leftGroup = group(lhs)
@@ -86,6 +91,20 @@ enum DebugGallerySamples {
     nonisolated static func isExampleName(_ url: URL) -> Bool {
         url.lastPathComponent.hasPrefix("ExampleSample_")
     }
+
+    nonisolated static func isDuoName(_ url: URL) -> Bool {
+        url.lastPathComponent.hasPrefix("DuoSample_")
+    }
+
+    /// "iPhone19,4" is the model the iPhone Duo simulator reports; a renamed simulator
+    /// still matches. Watch never matches.
+    nonisolated static let runsOnIPhoneDuo: Bool = {
+        #if os(iOS)
+        ProjectMetadata.Device.current.model == "iPhone19,4"
+        #else
+        false
+        #endif
+    }()
 
     static func remove(_ image: URL) throws {
         guard contains(image) else { throw CocoaError(.fileWriteNoPermission) }

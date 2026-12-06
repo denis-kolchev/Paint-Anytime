@@ -122,79 +122,69 @@
   <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/IMG_5912.PNG"
-        width="157"
-        alt="Paint Anytime iPhone app"
+        src="images/app%20previews/release%201.2/iPhone/1%20iPhone%20english.png"
+        width="240"
+        alt="Paint Anytime iPhone app, screenshot 1"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/IMG_6753.PNG"
-        width="157"
+        src="images/app%20previews/release%201.2/iPhone/2%20iPhone%20english.png"
+        width="240"
         alt="Paint Anytime iPhone app, screenshot 2"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/IMG_6754.PNG"
-        width="157"
+        src="images/app%20previews/release%201.2/iPhone/3%20iPhone%20english.png"
+        width="240"
         alt="Paint Anytime iPhone app, screenshot 3"
       >
     </td>
+  </tr>
+  <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/IMG_6756.PNG"
-        width="157"
+        src="images/app%20previews/release%201.2/iPhone/4%20iPhone%20english.png"
+        width="240"
         alt="Paint Anytime iPhone app, screenshot 4"
       >
     </td>
-  </tr>
-</table>
-
-### iPhone Duo
-<table>
-  <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/Duo/duo-inner.png"
-        width="483"
-        alt="Paint Anytime on iPhone Duo, inner screen"
+        src="images/app%20previews/release%201.2/iPhone/5%20iPhone%20english.png"
+        width="240"
+        alt="Paint Anytime iPhone app, screenshot 5"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/Duo/duo-outer.png"
-        width="234"
-        alt="Paint Anytime on iPhone Duo, outer screen"
+        src="images/app%20previews/release%201.2/iPhone/6%20iPhone%20english.png"
+        width="240"
+        alt="Paint Anytime iPhone app, screenshot 6"
       >
     </td>
   </tr>
   <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/Duo/duo-inner%202.png"
-        width="483"
-        alt="Paint Anytime on iPhone Duo, inner screen 2"
+        src="images/app%20previews/release%201.2/iPhone/7%20iPhone%20english.png"
+        width="240"
+        alt="Paint Anytime iPhone app, screenshot 7"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/Duo/duo-outer%202.png"
-        width="234"
-        alt="Paint Anytime on iPhone Duo, outer screen 2"
+        src="images/app%20previews/release%201.2/iPhone/8%20iPhone%20english.png"
+        width="240"
+        alt="Paint Anytime iPhone app, screenshot 8"
       >
     </td>
-  </tr>
-</table>
-
-### iPad
-<table>
-  <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPad/Screenshot%202026-11-28%20at%2014.05.51.png"
-        width="720"
-        alt="Paint Anytime on iPad"
+        src="images/app%20previews/release%201.2/iPhone/9%20iPhone%20english.png"
+        width="240"
+        alt="Paint Anytime iPhone app, screenshot 9"
       >
     </td>
   </tr>

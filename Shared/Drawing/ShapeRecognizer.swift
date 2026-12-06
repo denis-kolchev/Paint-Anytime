@@ -18,7 +18,9 @@ nonisolated enum ShapeRecognizer {
         let anchor: SIMD2<Float>
     }
 
-    static func recognize(_ samples: [PointerSample]) -> Result? {
+    /// `chordTolerance`: how far the straight segments of a curved outline may stray from
+    /// the curve, in points. Fewer points are cheaper, but show as facets on clean ink.
+    static func recognize(_ samples: [PointerSample], chordTolerance: Float = 0.02) -> Result? {
         guard samples.count >= 3, samples.allSatisfy({ $0.position.x.isFinite && $0.position.y.isFinite }) else { return nil }
         var raw: [SIMD2<Float>] = []
         for sample in samples where raw.last.map({ simd_distance($0, sample.position) > 0.2 }) ?? true {
@@ -57,9 +59,11 @@ nonisolated enum ShapeRecognizer {
             if let polygonFit { closed.append(polygonFit) }
             // Five or more sharp corners make a polygon even when a circle fits within tolerance.
             if polygonFit.map({ $0.points.count < 6 }) ?? true,
-               let ellipse = ellipse(resample(loop.points, count: 80), diagonal: diagonal) { closed.append(ellipse) }
-            closed += templateCandidates(outline, diagonal: diagonal)
-            if let cloud = cloud(resample(outline, count: 128), diagonal: diagonal) { closed.append(cloud) }
+               let ellipse = ellipse(resample(loop.points, count: 80), diagonal: diagonal,
+                                     chordTolerance: chordTolerance) { closed.append(ellipse) }
+            closed += templateCandidates(outline, diagonal: diagonal, chordTolerance: chordTolerance)
+            if let cloud = cloud(resample(outline, count: 128), diagonal: diagonal,
+                                 chordTolerance: chordTolerance) { closed.append(cloud) }
             let penalty = max(0, loop.gap / diagonal - 0.08) * 0.05
             candidates += closed.map { Candidate(kind: $0.kind, error: $0.error + penalty, points: $0.points, anchor: $0.anchor) }
         }
@@ -117,7 +121,7 @@ nonisolated enum ShapeRecognizer {
         }.count
     }
 
-    private static func ellipse(_ p: [SIMD2<Float>], diagonal: Float) -> Candidate? {
+    private static func ellipse(_ p: [SIMD2<Float>], diagonal: Float, chordTolerance: Float) -> Candidate? {
         let mean = p.reduce(SIMD2<Float>.zero, +) / Float(p.count)
         var xx: Float = 0, yy: Float = 0, xy: Float = 0
         for point in p { let d = point - mean; xx += d.x * d.x; yy += d.y * d.y; xy += d.x * d.y }
@@ -150,7 +154,6 @@ nonisolated enum ShapeRecognizer {
         // looks the same but is expensive for pencil and pastel: their grain field is rebuilt
         // for the whole snapped shape, and short overlapping segments multiply that cost
         // (watch HUD 2026-11-08: 241 points → 458 ms of 556 ms in the snap frame).
-        let chordTolerance: Float = 0.1
         let steps = 2 * Float.pi * (max(radius.x, radius.y) / (8 * chordTolerance)).squareRoot()
         let count = min(240, max(24, Int(steps.rounded(.up))))
         var ideal = (0..<count).map { index -> SIMD2<Float> in
@@ -280,7 +283,7 @@ nonisolated enum ShapeRecognizer {
 
     /// Scalloped outlines: four to ten outward bumps meeting at inward cusps.
     /// Hand-drawn bumps are deep and uneven, which a wavy template cannot follow.
-    private static func cloud(_ ring: [SIMD2<Float>], diagonal: Float) -> Candidate? {
+    private static func cloud(_ ring: [SIMD2<Float>], diagonal: Float, chordTolerance: Float) -> Candidate? {
         let p = Array(ring.dropLast()), n = p.count
         guard n >= 48 else { return nil }
         var area: Float = 0
@@ -295,7 +298,7 @@ nonisolated enum ShapeRecognizer {
             turns[i] < -0.5 && (1...3).allSatisfy { turns[(i + n - $0) % n] > turns[i] && turns[(i + $0) % n] >= turns[i] }
         }
         guard (4...10).contains(cusps.count) else { return nil }
-        var ideal: [SIMD2<Float>] = []
+        var ideal: [SIMD2<Float>] = [], bumps: [CircularArc] = []
         for (k, first) in cusps.enumerated() {
             let count = (cusps[(k + 1) % cusps.count] - first + n) % n
             let lobe = (0...count).map { p[(first + $0) % n] }
@@ -307,36 +310,76 @@ nonisolated enum ShapeRecognizer {
                   distance(lobe[peak], a, c) > simd_length(chord) * 0.2,
                   orientation * (chord.x * (lobe[peak].y - a.y) - chord.y * (lobe[peak].x - a.x)) < 0,
                   inner.allSatisfy({ turns[(first + $0) % n] < 1.6 }),
-                  let bump = arc(from: a, through: lobe[peak], to: c, count: 16) else { return nil }
-            ideal += bump.dropLast()
+                  let bump = CircularArc(from: a, through: lobe[peak], to: c) else { return nil }
+            ideal += bump.points(count: 16).dropLast()
+            bumps.append(bump)
         }
         ideal.append(ideal[0])
         let error = fitError(ring, polyline: ideal)
         guard error.rms < diagonal * 0.04, error.maximum < diagonal * 0.1 else { return nil }
         let center = p.reduce(SIMD2<Float>.zero, +) / Float(n)
-        return Candidate(kind: .cloud, error: error.rms / diagonal, points: ideal, anchor: center)
+        // Bumps rounder than a semicircle run into their neighbours before reaching a deep
+        // cusp. Cut both where they first cross, or the overlap shows as a tail inside the cloud.
+        var from = [Float](repeating: 0, count: bumps.count), to = [Float](repeating: 1, count: bumps.count)
+        for k in bumps.indices {
+            let next = (k + 1) % bumps.count, a = bumps[k], b = bumps[next]
+            let axis = b.center - a.center, d = p[cusps[next]] - a.center
+            guard simd_length_squared(axis) > 0.000001 else { continue }
+            // Two circles meet at the cusp and at its mirror image across their centers.
+            let crossing = a.center + axis * (2 * simd_dot(d, axis) / simd_length_squared(axis)) - d
+            // Each end may lose less than half a bump, so something always remains.
+            guard let end = a.fraction(at: crossing), end > 0.5,
+                  let start = b.fraction(at: crossing), start < 0.5 else { continue }
+            to[k] = end
+            from[next] = start
+        }
+        var outline: [SIMD2<Float>] = []
+        for k in bumps.indices { outline += bumps[k].points(from: from[k], to: to[k], count: 64).dropLast() }
+        outline.append(outline[0])
+        return Candidate(kind: .cloud, error: error.rms / diagonal,
+                         points: simplify(outline, tolerance: chordTolerance), anchor: center)
     }
 
-    /// The circular arc from `a` through `b` to `c`; nil when they are nearly collinear.
-    private static func arc(from a: SIMD2<Float>, through b: SIMD2<Float>, to c: SIMD2<Float>, count: Int) -> [SIMD2<Float>]? {
-        let u = b - a, v = c - a
-        let determinant = 2 * (u.x * v.y - u.y * v.x)
-        guard abs(determinant) > 0.001 * simd_length_squared(v) else { return nil }
-        let uu = simd_length_squared(u), vv = simd_length_squared(v)
-        let center = a + SIMD2((v.y * uu - u.y * vv) / determinant,
-                              (u.x * vv - v.x * uu) / determinant)
-        let radius = simd_distance(a, center)
-        func angle(_ p: SIMD2<Float>) -> Float { atan2(p.y - center.y, p.x - center.x) }
-        func counterClockwise(_ from: Float, _ to: Float) -> Float {
+    private nonisolated struct CircularArc {
+        let center: SIMD2<Float>
+        let radius: Float, start: Float, sweep: Float
+
+        /// The arc from `a` through `b` to `c`; nil when they are nearly collinear.
+        init?(from a: SIMD2<Float>, through b: SIMD2<Float>, to c: SIMD2<Float>) {
+            let u = b - a, v = c - a
+            let determinant = 2 * (u.x * v.y - u.y * v.x)
+            guard abs(determinant) > 0.001 * simd_length_squared(v) else { return nil }
+            let uu = simd_length_squared(u), vv = simd_length_squared(v)
+            let center = a + SIMD2((v.y * uu - u.y * vv) / determinant,
+                                  (u.x * vv - v.x * uu) / determinant)
+            func angle(_ p: SIMD2<Float>) -> Float { atan2(p.y - center.y, p.x - center.x) }
+            let start = angle(a)
+            let toB = Self.counterClockwise(start, angle(b)), toC = Self.counterClockwise(start, angle(c))
+            self.center = center
+            self.radius = simd_distance(a, center)
+            self.start = start
+            // Go the way that passes through `b`.
+            self.sweep = toB < toC ? toC : toC - 2 * .pi
+        }
+
+        /// Points between two fractions of the arc, both included.
+        func points(from: Float = 0, to: Float = 1, count: Int) -> [SIMD2<Float>] {
+            (0...count).map { i -> SIMD2<Float> in
+                let t = start + sweep * (from + (to - from) * Float(i) / Float(count))
+                return center + SIMD2(cos(t), sin(t)) * radius
+            }
+        }
+
+        /// How far along the arc a point of its circle lies (0...1); nil when the arc misses it.
+        func fraction(at p: SIMD2<Float>) -> Float? {
+            let angle = atan2(p.y - center.y, p.x - center.x)
+            let turn = sweep >= 0 ? Self.counterClockwise(start, angle) : Self.counterClockwise(angle, start)
+            return turn <= abs(sweep) ? turn / abs(sweep) : nil
+        }
+
+        private static func counterClockwise(_ from: Float, _ to: Float) -> Float {
             let d = (to - from).truncatingRemainder(dividingBy: 2 * .pi)
             return d < 0 ? d + 2 * .pi : d
-        }
-        let start = angle(a), toB = counterClockwise(start, angle(b)), toC = counterClockwise(start, angle(c))
-        // Go the way that passes through `b`.
-        let sweep = toB < toC ? toC : toC - 2 * .pi
-        return (0...count).map { i -> SIMD2<Float> in
-            let t = start + sweep * Float(i) / Float(count)
-            return center + SIMD2(cos(t), sin(t)) * radius
         }
     }
 
@@ -442,7 +485,8 @@ nonisolated enum ShapeRecognizer {
     /// Closed outlines are matched in stroke order, in both directions and at
     /// every seam. Each template deforms only as its `TemplateFit` allows, so
     /// symmetric shapes stay symmetric.
-    private static func templateCandidates(_ ring: [SIMD2<Float>], diagonal: Float) -> [Candidate] {
+    private static func templateCandidates(_ ring: [SIMD2<Float>], diagonal: Float,
+                                           chordTolerance: Float) -> [Candidate] {
         let count = 64
         let input = Array(resample(ring, count: count + 1).dropLast())
         let center = input.reduce(.zero, +) / Float(count)
@@ -465,7 +509,7 @@ nonisolated enum ShapeRecognizer {
                 }
             }
         }
-        for (kind, outline) in outlines {
+        for (kind, outline, shown) in outlines {
             if [.pentagon, .hexagon, .regularPolygon].contains(kind), vertices.count != outline.count - 1 { continue }
             let template = Array(resample(outline, count: count + 1).dropLast())
             let mean = template.reduce(SIMD2<Float>.zero, +) / Float(count)
@@ -479,7 +523,7 @@ nonisolated enum ShapeRecognizer {
             let inverse = simd_float2x2(SIMD2(byy, -bxy) / determinant, SIMD2(-bxy, bxx) / determinant)
             let fitKind = templateFit(kind)
             var bestResidual = Float.infinity
-            var bestFit: (ordered: [SIMD2<Float>], transform: simd_float2x2)?
+            var bestFit: (ordered: [SIMD2<Float>], transform: simd_float2x2, direction: Int)?
             for direction in [-1, 1] {
                 for offset in 0..<count {
                     let ordered = (0..<count).map { base[(offset + direction * $0 + count) % count] }
@@ -493,7 +537,7 @@ nonisolated enum ShapeRecognizer {
                         + simd_dot(p, p) * bxx + 2 * simd_dot(p, q) * bxy + simd_dot(q, q) * byy
                     guard residual < bestResidual, isMildStretch(transform) else { continue }
                     bestResidual = residual
-                    bestFit = (ordered, transform)
+                    bestFit = (ordered, transform, direction)
                 }
             }
             guard let fit = bestFit else { continue }
@@ -506,14 +550,33 @@ nonisolated enum ShapeRecognizer {
             let backward = fitError(ideal, polyline: input + [input[0]])
             let error = max(forward.rms, backward.rms) / diagonal
             guard error < 0.04, max(forward.maximum, backward.maximum) < diagonal * 0.1 else { continue }
-            results.append(Candidate(kind: kind, error: error, points: ideal + [ideal[0]], anchor: center))
+            // `ideal` is evenly spaced, so it steps over corners and cuts them off: it only
+            // scores the match. The stroke gets the outline's own vertices.
+            var exact = shown.dropLast().map { point -> SIMD2<Float> in center + fit.transform * (point - mean) }
+            if fit.direction < 0 { exact.reverse() }
+            // Start near the drawn start but inside a side: pencils have flat ends, which
+            // would leave a notch in a corner.
+            let n = exact.count
+            let middles = (0..<n).map { i -> SIMD2<Float> in (exact[i] + exact[(i + 1) % n]) / 2 }
+            let seam = middles.indices.min {
+                simd_distance(middles[$0], ideal[0]) < simd_distance(middles[$1], ideal[0])
+            } ?? 0
+            var closed = [middles[seam]]
+            for i in 1...n { closed.append(exact[(seam + i) % n]) }
+            closed.append(middles[seam])
+            results.append(Candidate(kind: kind, error: error,
+                                     points: simplify(closed, tolerance: chordTolerance), anchor: center))
         }
         return results
     }
 
-    private static let outlines: [(Kind, [SIMD2<Float>])] = {
-        var result: [(Kind, [SIMD2<Float>])] = []
-        func closed(_ kind: Kind, _ p: [SIMD2<Float>]) { result.append((kind, p + [p[0]])) }
+    /// Closed outlines: `match` is compared with the drawing, `shown` replaces it.
+    private static let outlines: [(kind: Kind, match: [SIMD2<Float>], shown: [SIMD2<Float>])] = {
+        var result: [(kind: Kind, match: [SIMD2<Float>], shown: [SIMD2<Float>])] = []
+        func closed(_ kind: Kind, _ p: [SIMD2<Float>], shown: [SIMD2<Float>]? = nil) {
+            let shown = shown ?? p
+            result.append((kind, p + [p[0]], shown + [shown[0]]))
+        }
         // Beyond twelve sides small watch strokes are indistinguishable from circles.
         for n in 5...12 {
             let p = (0..<n).map { i -> SIMD2<Float> in
@@ -528,8 +591,8 @@ nonisolated enum ShapeRecognizer {
                 return SIMD2(cos(t), sin(t)) * (i.isMultiple(of: 2) ? 1 : inner)
             })
         }
-        closed(.heart, (0..<128).map { i in
-            let t = Float(i) * 2 * .pi / 128
+        closed(.heart, (0..<256).map { i in
+            let t = Float(i) * 2 * .pi / 256
             let x = 16 * pow(sin(t), 3)
             let y = -(13 * cos(t) - 5 * cos(2*t) - 2 * cos(3*t) - cos(4*t))
             return SIMD2(x / 16, y / 16)
@@ -545,12 +608,18 @@ nonisolated enum ShapeRecognizer {
                              SIMD2(1,0), SIMD2(0.2,0.7), SIMD2(0.2,0.3), SIMD2(-1,0.3)])
         closed(.speechBubble, [SIMD2(-1,-0.7), SIMD2(1,-0.7), SIMD2(1,0.5),
                                SIMD2(0.2,0.5), SIMD2(-0.5,1), SIMD2(-0.4,0.5), SIMD2(-1,0.5)])
-        var bubble = (0...100).map { i -> SIMD2<Float> in
-            let t = Float(i) * (2 * .pi - 0.4) / 100 + 1.1
-            return SIMD2(cos(t) * 1.4, sin(t))
+        // An oval with a tail between the two angles.
+        func bubble(from: Float, to: Float) -> [SIMD2<Float>] {
+            let sweep = 2 * Float.pi - (to - from)
+            var outline = (0...200).map { i -> SIMD2<Float> in
+                let t = to + sweep * Float(i) / 200
+                return SIMD2(cos(t) * 1.4, sin(t))
+            }
+            outline.append(SIMD2(0.1, 1.65))
+            return outline
         }
-        bubble.append(SIMD2(0.1,1.65))
-        closed(.speechBubble, bubble)
+        // Hand-drawn tails are often slivers; a wider one stays open under a thick line.
+        closed(.speechBubble, bubble(from: 0.7, to: 1.1), shown: bubble(from: 0.65, to: 1.45))
         return result
     }()
 

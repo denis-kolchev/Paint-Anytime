@@ -223,6 +223,14 @@ nonisolated enum WatchStrokeDrawing {
         }
         var deposited = Set<SIMD2<Int>>()
         var visibleGrains: [DryGeometry.Grain] = []
+        // Grains beyond this area (canvas points: the 2048 pt canvas limit and 512 pt around it, far
+        // more than blur margins) never reach a raster. A damaged file's huge coordinate otherwise
+        // made the loop below run for hours. The local limit keeps the cell indices below far inside
+        // Int (a near-zero scale maps the area to astronomic local coordinates); a stroke shrunk 256×
+        // still fits.
+        let reachable = CGRect(x: -512, y: -512, width: 3_072, height: 3_072)
+            .applying(stroke.transform.affine.inverted())
+            .intersection(CGRect(x: -1_048_576, y: -1_048_576, width: 2_097_152, height: 2_097_152))
         let candidates = region.map { footprints.candidates(in: $0.insetBy(dx: -2, dy: -2)) }
             ?? Array(geometry.polygons.indices)
         // Segments always own grains before corner fans, as in full replay.
@@ -233,8 +241,8 @@ nonisolated enum WatchStrokeDrawing {
         for polygonIndex in ordered {
             guard !Task.isCancelled else { return }
             let polygon = geometry.polygons[polygonIndex]
-            let searchBounds = region.map { footprints.bounds[polygonIndex].intersection($0.insetBy(dx: -2, dy: -2)) }
-                ?? footprints.bounds[polygonIndex]
+            let searchBounds = (region.map { footprints.bounds[polygonIndex].intersection($0.insetBy(dx: -2, dy: -2)) }
+                ?? footprints.bounds[polygonIndex]).intersection(reachable)
             guard !searchBounds.isNull, !searchBounds.isEmpty else { continue }
             let delta = polygon.count == 4 ? polygon[3] - polygon[0]
                 : (polygon.last ?? .zero) - (polygon.dropFirst().first ?? .zero)
@@ -249,7 +257,13 @@ nonisolated enum WatchStrokeDrawing {
             let maxY = Int(floor(bounds.maxY / cellSize))
             for y in minY...maxY {
                 guard !Task.isCancelled else { return }
-                for x in minX...maxX {
+                // Only the cells this row of the polygon reaches: a thin diagonal segment's
+                // bounds are mostly empty. Cells outside fail `contains` below either way.
+                guard let span = Self.span(of: polygon, rows: Double(y) * cellSize, Double(y + 1) * cellSize) else { continue }
+                let rowMinX = max(minX, Int(max(Double(minX), ((span.lowerBound - cellSize) / cellSize).rounded(.down))))
+                let rowMaxX = min(maxX, Int(min(Double(maxX), ((span.upperBound + cellSize) / cellSize).rounded(.down))))
+                guard rowMinX <= rowMaxX else { continue }
+                for x in rowMinX...rowMaxX {
                     let cell = SIMD2<Int>(x, y)
                     guard !deposited.contains(cell) else { continue }
                     let seed = (x &* 73856093) ^ (y &* 19349663) ^ strokeSeed
@@ -601,6 +615,29 @@ nonisolated enum WatchStrokeDrawing {
         private var tiles: [SIMD2<Int>: [Int]] = [:]
         private let tileSize: CGFloat = 8
         private var tileRevisions: [SIMD2<Int>: Int] = [:]
+        /// Polygons whose bounds span more tiles than `maximumTiles` (far beyond any canvas,
+        /// as from a damaged file's huge coordinate) or are not finite. Filing one in every
+        /// tile it covers never finished; every query checks these instead.
+        private var oversized: [Int] = []
+        private var oversizedRevision = 0
+        /// A 2048 pt canvas spans 65 536 tiles; four times that leaves room for margins and transforms.
+        private static let maximumTiles = 1 << 18
+        /// Tile coordinates are clamped here so `Int` conversion never traps; the clamp is
+        /// monotonic, so a polygon and a query that overlap still share a tile.
+        private static let tileLimit: CGFloat = 1e15
+
+        /// The tiles `rect` covers, or nil when its bounds are not finite.
+        private func tileRange(_ rect: CGRect) -> (x: ClosedRange<Int>, y: ClosedRange<Int>)? {
+            guard rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite else { return nil }
+            func tile(_ value: CGFloat) -> Int {
+                Int(min(Self.tileLimit, max(-Self.tileLimit, (value / tileSize).rounded(.down))))
+            }
+            return (tile(rect.minX)...tile(rect.maxX), tile(rect.minY)...tile(rect.maxY))
+        }
+
+        private static func tileCount(_ range: (x: ClosedRange<Int>, y: ClosedRange<Int>)) -> Double {
+            Double(range.x.count) * Double(range.y.count)
+        }
 
         init(polygons: [[SIMD2<Float>]]) {
             for polygon in polygons { append(polygon) }
@@ -623,8 +660,13 @@ nonisolated enum WatchStrokeDrawing {
             }
             rectangles.append(rectangle)
             guard !rect.isNull, !rect.isEmpty else { return }
-            for y in Int(floor(rect.minY / tileSize))...Int(floor(rect.maxY / tileSize)) {
-                for x in Int(floor(rect.minX / tileSize))...Int(floor(rect.maxX / tileSize)) {
+            guard let range = tileRange(rect), Self.tileCount(range) <= Double(Self.maximumTiles) else {
+                oversized.append(index)
+                oversizedRevision = paths.count
+                return
+            }
+            for y in range.y {
+                for x in range.x {
                     tiles[SIMD2(x, y), default: []].append(index)
                     tileRevisions[SIMD2(x, y)] = paths.count
                 }
@@ -633,9 +675,11 @@ nonisolated enum WatchStrokeDrawing {
 
         func revision(in rect: CGRect) -> Int {
             guard !rect.isNull else { return 0 }
-            var result = 0
-            for y in Int(floor(rect.minY / tileSize))...Int(floor(rect.maxY / tileSize)) {
-                for x in Int(floor(rect.minX / tileSize))...Int(floor(rect.maxX / tileSize)) {
+            // A query too large to walk may have changed anywhere.
+            guard let range = tileRange(rect), Self.tileCount(range) <= Double(Self.maximumTiles) else { return paths.count }
+            var result = oversizedRevision
+            for y in range.y {
+                for x in range.x {
                     result = max(result, tileRevisions[SIMD2(x, y)] ?? 0)
                 }
             }
@@ -644,9 +688,12 @@ nonisolated enum WatchStrokeDrawing {
 
         func candidates(in rect: CGRect) -> [Int] {
             guard !rect.isNull, !rect.isEmpty else { return [] }
-            var result = Set<Int>()
-            for y in Int(floor(rect.minY / tileSize))...Int(floor(rect.maxY / tileSize)) {
-                for x in Int(floor(rect.minX / tileSize))...Int(floor(rect.maxX / tileSize)) {
+            guard let range = tileRange(rect), Self.tileCount(range) <= Double(Self.maximumTiles) else {
+                return Array(paths.indices)
+            }
+            var result = Set(oversized)
+            for y in range.y {
+                for x in range.x {
                     for index in tiles[SIMD2(x, y)] ?? [] { result.insert(index) }
                 }
             }
@@ -666,8 +713,8 @@ nonisolated enum WatchStrokeDrawing {
         }
 
         func contains(_ point: CGPoint) -> Bool {
-            let tile = SIMD2(Int(floor(point.x / tileSize)), Int(floor(point.y / tileSize)))
-            guard let candidates = tiles[tile] else { return false }
+            guard let range = tileRange(CGRect(origin: point, size: .zero)) else { return false }
+            let candidates = (tiles[SIMD2(range.x.lowerBound, range.y.lowerBound)] ?? []) + oversized
             for index in candidates {
                 let rect = bounds[index]
                 guard point.x >= rect.minX, point.x <= rect.maxX,
@@ -697,7 +744,28 @@ nonisolated enum WatchStrokeDrawing {
     }
 
     static func watercolorRadius(width: Float, band: Int, index: Int) -> Double {
-        Double(width) / 2 * (1 - Double(band) * 0.105) * (0.92 + noise(index * 13) * 0.08)
+        Double(width) / 2 * (1 - Double(band) * 0.105) * (0.92 + noise(index &* 13) * 0.08)
+    }
+
+    /// The x extent of `polygon` within the rows `top...bottom`, or nil when it misses them.
+    /// A closed outline that reaches the band crosses it with some edge, so the clipped
+    /// edges bound every interior point of the band (concave outlines included).
+    static func span(of polygon: [SIMD2<Float>], rows top: Double, _ bottom: Double) -> ClosedRange<Double>? {
+        var low = Double.infinity, high = -Double.infinity
+        for index in polygon.indices {
+            let a = polygon[index], b = polygon[(index + 1) % polygon.count]
+            let ax = Double(a.x), ay = Double(a.y), bx = Double(b.x), by = Double(b.y)
+            guard max(ay, by) >= top, min(ay, by) <= bottom else { continue }
+            if ay == by {
+                low = min(low, ax, bx); high = max(high, ax, bx)
+                continue
+            }
+            let t0 = (max(top, min(ay, by)) - ay) / (by - ay)
+            let t1 = (min(bottom, max(ay, by)) - ay) / (by - ay)
+            let x0 = ax + (bx - ax) * t0, x1 = ax + (bx - ax) * t1
+            low = min(low, x0, x1); high = max(high, x0, x1)
+        }
+        return low <= high ? low...high : nil
     }
 
     static func noise(_ seed: Int) -> Double {
