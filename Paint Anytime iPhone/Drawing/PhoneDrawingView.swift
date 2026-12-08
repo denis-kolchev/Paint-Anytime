@@ -65,6 +65,7 @@ struct PhoneDrawingView: View {
                     isSaving: inbox.isSaving,
                     share: { sharing = $0 },
                     saveToPhotos: { inbox.saveToPhotos(url) },
+                    saveTimelapse: { inbox.saveTimelapseToPhotos(projectURL) },
                     exportImage: { exporting = true },
                     exportJPEG: { exportingJPEG = true },
                     exportProject: { exportingProject = true },

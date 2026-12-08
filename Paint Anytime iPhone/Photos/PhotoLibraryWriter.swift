@@ -7,6 +7,15 @@ protocol PhotoLibraryWriting {
     var permissionRequiresSettings: Bool { get }
     func requestPermission() async
     func save(_ image: URL) async throws
+    func saveVideo(_ video: URL) async throws
+}
+
+extension PhotoLibraryWriting {
+    func saveVideo(_ video: URL) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: video)
+        }
+    }
 }
 
 @MainActor

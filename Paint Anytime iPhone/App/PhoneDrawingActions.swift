@@ -9,6 +9,7 @@ struct PhoneDrawingActions: ToolbarContent {
     let isSaving: Bool
     let share: (PhoneShareRequest) -> Void
     let saveToPhotos: () -> Void
+    let saveTimelapse: () -> Void
     let exportImage: () -> Void
     let exportJPEG: () -> Void
     let exportProject: () -> Void
@@ -49,6 +50,13 @@ struct PhoneDrawingActions: ToolbarContent {
                     Label("Photoshop (.psd)", systemImage: "square.3.layers.3d")
                 }
                 .disabled(!hasProject)
+                Button {
+                    // The strokes' order exists only in the project; encoded when the share sheet asks.
+                    share(.exported(DrawingTimelapseExport(projectURL: projectURL), title: L10n.text("Timelapse")))
+                } label: {
+                    Label("Timelapse (.mp4)", systemImage: "timelapse")
+                }
+                .disabled(!hasProject)
             } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
                     .frame(minWidth: 24, minHeight: 24)
@@ -64,6 +72,10 @@ struct PhoneDrawingActions: ToolbarContent {
                     Label("Photos", systemImage: "photo.badge.plus")
                 }
                 .disabled(isSaving)
+                Button(action: saveTimelapse) {
+                    Label("Timelapse to Photos", systemImage: "timelapse")
+                }
+                .disabled(isSaving || !hasProject)
                 Button(action: exportImage) {
                     Label("Image (.png)", systemImage: "folder")
                 }

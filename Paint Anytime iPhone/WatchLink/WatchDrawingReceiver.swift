@@ -119,6 +119,15 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
 
     nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
         // Capture the file synchronously: the system deletes it after this delegate call returns.
+        if file.metadata?[TimelapseProtocol.kindKey] as? String == TimelapseProtocol.requestKind {
+            do {
+                try PhoneTimelapseInbox.keep(file.fileURL, metadata: file.metadata ?? [:])
+                Task { @MainActor in PhoneTimelapseInbox.shared.processPending() }
+            } catch {
+                NSLog("Timelapse request was not kept: %@", error.localizedDescription)
+            }
+            return
+        }
         if file.metadata?[SketchAssistProtocol.kindKey] as? String == SketchAssistProtocol.requestKind {
             let requestID = file.metadata?[SketchAssistProtocol.requestIDKey] as? String ?? ""
             let maximumPixels = file.metadata?[SketchAssistProtocol.maximumPixelsKey] as? Int ?? 512

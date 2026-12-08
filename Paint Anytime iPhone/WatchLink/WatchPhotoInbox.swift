@@ -98,6 +98,24 @@ final class WatchPhotoInbox: ObservableObject {
     }
 
     func saveToPhotos(_ image: URL) {
+        let output = imageOutput
+        save(make: { try await Task.detached(priority: .userInitiated) { try output(image) }.value },
+             store: { [writer] in try await writer.save($0) })
+    }
+
+    /// Encodes the drawing's timelapse from its project, which takes a few seconds, then
+    /// saves the video. The temporary video is removed once Photos has its copy.
+    func saveTimelapseToPhotos(_ project: URL) {
+        save(make: { try await Task.detached(priority: .userInitiated) {
+                 try await TimelapseVideo.write(projectAt: project)
+             }.value },
+             store: { [writer] video in
+                 defer { try? FileManager.default.removeItem(at: video.deletingLastPathComponent()) }
+                 try await writer.saveVideo(video)
+             })
+    }
+
+    private func save(make: @escaping () async throws -> URL, store: @escaping (URL) async throws -> Void) {
         guard !isSaving else { return }
         isSaving = true
         Task {
@@ -109,9 +127,8 @@ final class WatchPhotoInbox: ObservableObject {
                 return
             }
             do {
-                let output = imageOutput
-                let file = try await Task.detached(priority: .userInitiated) { try output(image) }.value
-                try await writer.save(file)
+                let file = try await make()
+                try await store(file)
                 savedToPhotos = true
             } catch { errorMessage = error.localizedDescription }
         }

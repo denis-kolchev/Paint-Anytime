@@ -20,12 +20,17 @@ nonisolated struct TimelapseSequence {
     let steps: [Step]
     let document: CanvasDocument
 
-    /// Enough for a smooth playback of a few seconds; longer drawings show several
-    /// strokes per frame.
+    /// Enough for a smooth playback of a few seconds on the watch; longer drawings show
+    /// several strokes per frame.
     static let maximumFrames = 180
 
-    init(document: CanvasDocument) {
+    /// The most frames between the empty paper and the whole drawing.
+    let frameLimit: Int
+
+    /// `frameLimit`: the watch plays `maximumFrames`; the iPhone's video asks for more.
+    init(document: CanvasDocument, frameLimit: Int = TimelapseSequence.maximumFrames) {
         self.document = document
+        self.frameLimit = max(1, frameLimit)
         var timed: [(time: Double, layer: Int, stroke: Int)] = []
         for (layerIndex, layer) in document.layers.enumerated() where layer.isVisible {
             let times = layer.strokes.map { stroke -> Double? in
@@ -45,7 +50,7 @@ nonisolated struct TimelapseSequence {
     }
 
     /// Frame 0 is the empty paper; the last frame is the whole drawing.
-    var frameCount: Int { min(steps.count, Self.maximumFrames) }
+    var frameCount: Int { min(steps.count, frameLimit) }
 
     /// How many steps are shown in `frame`.
     func stepCount(atFrame frame: Int) -> Int {

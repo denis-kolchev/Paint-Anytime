@@ -228,6 +228,13 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
             if error == nil { Self.removeSentProjects() }
             return
         }
+        if fileTransfer.file.metadata?[TimelapseProtocol.kindKey] as? String == TimelapseProtocol.requestKind {
+            try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
+            let requestID = fileTransfer.file.metadata?[TimelapseProtocol.requestIDKey] as? String ?? ""
+            let failure = error?.localizedDescription
+            Task { @MainActor in WatchTimelapseSender.shared.transferFinished(requestID: requestID, failure: failure) }
+            return
+        }
         guard fileTransfer.file.metadata?[SketchAssistProtocol.kindKey] as? String == SketchAssistProtocol.requestKind
         else { return }
         try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)

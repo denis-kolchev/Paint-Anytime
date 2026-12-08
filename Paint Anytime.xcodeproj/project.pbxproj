@@ -42,6 +42,9 @@
 		AF1060170000000000000001 /* Shared/Drawing/FountainPenGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */; };
 		AF1060180000000000000001 /* Shared/App/AppReleaseFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */; };
 		AF1060190000000000000001 /* Shared/Localization/AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */; };
+		AF1070010000000000000001 /* Shared/Timelapse/TimelapseSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */; };
+		AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */; };
+		AF1070030000000000000001 /* Shared/Connectivity/TimelapseProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070030000000000000002 /* Shared/Connectivity/TimelapseProtocol.swift */; };
 		B20000010000000000000001 /* Preset Photos in Resources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000002 /* Preset Photos */; };
 		C30000000000000000000001 /* PaintAnytimeComplications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C30000000000000000000002 /* PaintAnytimeComplications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D40000000000000000000001 /* Shared/Gallery/GalleryWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000002 /* Shared/Gallery/GalleryWidgetStore.swift */; };
@@ -143,6 +146,9 @@
 		AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Drawing/FountainPenGeometry.swift; sourceTree = SOURCE_ROOT; };
 		AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/AppReleaseFeatures.swift; sourceTree = SOURCE_ROOT; };
 		AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Localization/AppLanguage.swift; sourceTree = SOURCE_ROOT; };
+		AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseSequence.swift; sourceTree = SOURCE_ROOT; };
+		AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseRenderer.swift; sourceTree = SOURCE_ROOT; };
+		AF1070030000000000000002 /* Shared/Connectivity/TimelapseProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Connectivity/TimelapseProtocol.swift; sourceTree = SOURCE_ROOT; };
 		B20000020000000000000002 /* Preset Photos */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Preset Photos"; sourceTree = "<group>"; };
 		C30000000000000000000002 /* PaintAnytimeComplications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PaintAnytimeComplications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D40000000000000000000002 /* Shared/Gallery/GalleryWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryWidgetStore.swift; sourceTree = SOURCE_ROOT; };
@@ -228,6 +234,9 @@
 				AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */,
 				AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */,
 				AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */,
+				AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */,
+				AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */,
+				AF1070030000000000000002 /* Shared/Connectivity/TimelapseProtocol.swift */,
 				AB1000000000000000000002 /* Shared/Document/PaintProject.swift */,
 				AC1000000000000000000002 /* Shared/Gallery/GalleryDeletionStore.swift */,
 				AE1030000000000000000002 /* Shared/Gallery/GalleryImageLayout.swift */,
@@ -481,6 +490,9 @@
 				AF1060170000000000000001 /* Shared/Drawing/FountainPenGeometry.swift in Sources */,
 				AF1060180000000000000001 /* Shared/App/AppReleaseFeatures.swift in Sources */,
 				AF1060190000000000000001 /* Shared/Localization/AppLanguage.swift in Sources */,
+				AF1070010000000000000001 /* Shared/Timelapse/TimelapseSequence.swift in Sources */,
+				AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */,
+				AF1070030000000000000001 /* Shared/Connectivity/TimelapseProtocol.swift in Sources */,
 				AB1000000000000000000001 /* Shared/Document/PaintProject.swift in Sources */,
 				AC1000000000000000000001 /* Shared/Gallery/GalleryDeletionStore.swift in Sources */,
 				AE1030000000000000000001 /* Shared/Gallery/GalleryImageLayout.swift in Sources */,
