@@ -583,6 +583,9 @@ struct TutorialPlayerView: View {
                              onOpenCanvasSettings: {
                                  withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSettings() }
                              },
+                             onOpenPerspective: {
+                                 withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openPerspective() }
+                             },
                              onOpenDrawingSettings: {
                                  withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openDrawingSettings() }
                              },
@@ -727,9 +730,8 @@ struct TutorialPlayerView: View {
         // Canvas setting pages stay inside the lesson, so its card and hints remain.
         if page == .canvasSettings {
             CanvasSettingsView(controller: controller, viewportSize: screen.size,
-                               tutorial: tutorial, guides: player.guides,
+                               tutorial: tutorial,
                                onOpenCanvasSize: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSize() } },
-                               onOpenPerspective: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openPerspective() } },
                                onOpenCanvasEditor: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasEditor() } })
             .background(Color.black.ignoresSafeArea())
             .transition(.opacity)

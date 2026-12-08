@@ -219,8 +219,9 @@ final class TutorialPlayerController: ObservableObject {
         page = .canvasSettings
         tutorial.record(.openedCanvasSettings)
     }
+    /// Perspective guides sit in the menu itself, as in More → Tools.
     func openPerspective() {
-        guard page == .canvasSettings, tutorial.permits([.openPerspective]) else { return }
+        guard page == .menu, tutorial.permits([.openPerspective]) else { return }
         page = .perspective
         tutorial.record(.openedPerspective)
     }

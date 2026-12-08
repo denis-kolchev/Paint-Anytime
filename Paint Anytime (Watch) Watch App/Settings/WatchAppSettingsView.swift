@@ -28,6 +28,8 @@ struct WatchAppSettingsView: View {
     var guides = PerspectiveGuides.shared
     /// The tutorial opens Canvas as its own page instead of pushing it.
     var onOpenCanvasSettings: (() -> Void)? = nil
+    /// The tutorial opens Perspective guides as its own page, as it does Canvas.
+    var onOpenPerspective: (() -> Void)? = nil
     /// The tutorial opens Drawing as its own page, as it does Canvas.
     var onOpenDrawingSettings: (() -> Void)? = nil
     /// The tutorial opens Autosave as its own page, with only the switch.
@@ -102,89 +104,130 @@ struct WatchAppSettingsView: View {
     @ViewBuilder
     private var menuRows: some View {
         // Each later lesson adds its row at the top, so the list seems to grow upward:
-        // autosave shows Autosave, Gallery, then after its Back Canvas, Autosave, Gallery;
-        // blending Drawing, Canvas, Autosave, Gallery; the canvas editor and adjust size Canvas,
-        // Drawing, Autosave, Gallery; gallery selection Gallery, Canvas, Drawing, Autosave.
+        // autosave shows Autosave, Gallery, then after its Back Perspective guides, Autosave,
+        // Gallery; blending Drawing, Perspective guides, Autosave, Gallery; the canvas editor and
+        // adjust size Canvas, Drawing, Perspective guides, Autosave, Gallery; gallery selection
+        // Gallery, Canvas, Drawing, Perspective guides, Autosave.
         if tutorialCanvasLeads {
             tutorialCanvasRow
         }
         if tutorialShowsDrawingRow {
             tutorialDrawingRow
         }
-        if tutorialShowsCanvasRow && !tutorialCanvasLeads {
-            tutorialCanvasRow
+        if tutorialShowsPerspectiveRow {
+            tutorialPerspectiveRow
         }
         if tutorialShowsAutosaveRow && !tutorial.teachesGallerySelection {
             tutorialAutosaveRow
         }
+        if tutorial.isActive {
+            galleryButton
+            if tutorial.teachesGallerySelection {
+                // Gallery leads here; the other rows follow it and do nothing in this lesson.
+                tutorialCanvasRow
+                tutorialDrawingRow
+                tutorialPerspectiveRow
+                if tutorialShowsAutosaveRow { tutorialAutosaveRow }
+            }
+        } else {
+            // Outside the tutorial only: there the menu is a single section under its "More" header.
+            Section {
+                galleryButton
+                if let onCanvasAction {
+                    ForEach(fileActionsMissingFromCanvas) { action in
+                        MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
+                    }
+                }
+            }
+            if showsToolsSection {
+                Section(L10n.text("Tools")) {
+                    toolRows
+                }
+            }
+            Section {
+                settingsRows
+            }
+        }
+    }
+
+    private var galleryButton: some View {
         Button(action: onOpenDrawings) {
             Label(L10n.text("Gallery"), systemImage: "photo.on.rectangle")
                 .tutorialHint(tutorial, steps: [.openGallery])
         }
-        if !tutorial.isActive {
-            if let onCanvasAction {
-                ForEach(actionsMissingFromCanvas) { action in
-                    MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
-                }
+    }
+
+    /// Drawing tools kept off the canvas, then the tools that live only in this menu.
+    @ViewBuilder
+    private var toolRows: some View {
+        if let onCanvasAction {
+            ForEach(toolActionsMissingFromCanvas) { action in
+                MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
             }
+        }
+        if let onInsertText {
             NavigationLink {
-                DrawingSettingsView(controller: controller, viewportSize: viewportSize)
+                WatchTextEditorView(controller: controller, onInsert: onInsertText)
             } label: {
-                Label(L10n.text("Drawing"), systemImage: "paintbrush")
+                Label(L10n.text("Text"), systemImage: "textformat")
             }
-            if let onInsertText {
-                NavigationLink {
-                    WatchTextEditorView(controller: controller, onInsert: onInsertText)
-                } label: {
-                    Label(L10n.text("Text"), systemImage: "textformat")
-                }
-            }
-            canvasLink
+        }
+        if showsPerspectiveRow {
             NavigationLink {
-                TutorialChaptersView(completed: completedTutorialChapters, inProgress: inProgressTutorialChapters,
-                                     onStart: onStartTutorial)
+                PerspectiveGuidesSettingsView(controller: controller, viewportSize: viewportSize, guides: guides)
             } label: {
-                Label(L10n.text("Tutorial"), systemImage: "graduationcap")
+                Label(L10n.text("Perspective guides"), systemImage: "perspective")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var settingsRows: some View {
+        NavigationLink {
+            DrawingSettingsView(controller: controller, viewportSize: viewportSize)
+        } label: {
+            Label(L10n.text("Drawing"), systemImage: "paintbrush")
+        }
+        canvasLink
+        NavigationLink {
+            TutorialChaptersView(completed: completedTutorialChapters, inProgress: inProgressTutorialChapters,
+                                 onStart: onStartTutorial)
+        } label: {
+            Label(L10n.text("Tutorial"), systemImage: "graduationcap")
+        }
+        NavigationLink {
+            AutosaveSettingsView()
+        } label: {
+            Label(L10n.text("Autosave"), systemImage: AutosaveSettings.symbolName)
+        }
+        NavigationLink {
+            AppLanguageSelectionView()
+        } label: {
+            Label(L10n.text("Language"), systemImage: "globe")
+        }
+        NavigationLink {
+            WatchLegalDocumentView(title: "Privacy Policy", paragraphs: WatchLegalText.privacy)
+        } label: {
+            Label(L10n.text("Privacy Policy"), systemImage: "hand.raised")
+        }
+        Button(action: reportBug) {
+            Label(L10n.text("Report a bug"), systemImage: "envelope")
+        }
+        #if DEBUG
+        // Debug builds only: replays the first-launch questions.
+        if restartWelcome != nil {
+            Button { confirmsStartOver = true } label: {
+                Label(L10n.text("Start over"), systemImage: "arrow.counterclockwise")
+            }
+        }
+        #endif
+        if RenderDebug.isEnabled {
+            // Debug builds only; not localized.
             NavigationLink {
-                AutosaveSettingsView()
+                RenderDebugSettingsView()
             } label: {
-                Label(L10n.text("Autosave"), systemImage: AutosaveSettings.symbolName)
+                Label { Text(verbatim: "Render debug") } icon: { Image(systemName: "speedometer") }
             }
-            NavigationLink {
-                AppLanguageSelectionView()
-            } label: {
-                Label(L10n.text("Language"), systemImage: "globe")
-            }
-            NavigationLink {
-                WatchLegalDocumentView(title: "Privacy Policy", paragraphs: WatchLegalText.privacy)
-            } label: {
-                Label(L10n.text("Privacy Policy"), systemImage: "hand.raised")
-            }
-            Button(action: reportBug) {
-                Label(L10n.text("Report a bug"), systemImage: "envelope")
-            }
-            #if DEBUG
-            // Debug builds only: replays the first-launch questions.
-            if restartWelcome != nil {
-                Button { confirmsStartOver = true } label: {
-                    Label(L10n.text("Start over"), systemImage: "arrow.counterclockwise")
-                }
-            }
-            #endif
-            if RenderDebug.isEnabled {
-                // Debug builds only; not localized.
-                NavigationLink {
-                    RenderDebugSettingsView()
-                } label: {
-                    Label { Text(verbatim: "Render debug") } icon: { Image(systemName: "speedometer") }
-                }
-            }
-        } else if tutorial.teachesGallerySelection {
-            // Gallery leads here; the other rows follow it and do nothing in this lesson.
-            tutorialCanvasRow
-            tutorialDrawingRow
-            if tutorialShowsAutosaveRow { tutorialAutosaveRow }
         }
     }
 
@@ -204,10 +247,22 @@ struct WatchAppSettingsView: View {
         tutorial.isActive && (tutorial.teachesAutosave || tutorial.showsAutosaveInMenu)
     }
 
-    /// The perspective lesson adds Canvas only after Back from Autosave.
-    private var tutorialShowsCanvasRow: Bool {
-        tutorial.isActive && ((tutorial.teachesPerspective && !tutorial.teachesAutosave) || tutorial.teachesAdjustSize
-                              || tutorial.teachesCanvasEditor || tutorial.teachesBlending)
+    /// The perspective lesson adds Perspective guides only after Back from Autosave;
+    /// later lessons keep the row. Gallery selection places it after Drawing itself.
+    private var tutorialShowsPerspectiveRow: Bool {
+        tutorial.isActive && !tutorial.teachesGallerySelection
+            && ((tutorial.teachesPerspective && !tutorial.teachesAutosave) || tutorial.teachesAdjustSize
+                || tutorial.teachesCanvasEditor || tutorial.teachesBlending)
+    }
+
+    @ViewBuilder
+    private var tutorialPerspectiveRow: some View {
+        if let onOpenPerspective {
+            Button(action: onOpenPerspective) {
+                Label(L10n.text("Perspective guides"), systemImage: "perspective")
+                    .tutorialHint(tutorial, steps: [.openPerspective])
+            }
+        }
     }
 
     @ViewBuilder
@@ -241,16 +296,36 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    /// Tool settings, Layers, Save, Lasso and Clear appear here only once the canvas
-    /// editor has removed them from the canvas, so they always stay reachable.
-    private var actionsMissingFromCanvas: [CanvasQuickAction] {
-        let onCanvas = CanvasControlLayout.current(from: controlLayoutData, enabled: customLayoutEnabled).actions
-        return [CanvasQuickAction.brush, .layers, .save, .lasso, .clear].filter { !onCanvas.contains($0) }
+    private var actionsOnCanvas: Set<CanvasQuickAction> {
+        CanvasControlLayout.current(from: controlLayoutData, enabled: customLayoutEnabled).actions
+    }
+
+    /// Save and Clear appear beside Gallery only once the canvas editor has removed
+    /// them from the canvas, so they always stay reachable.
+    private var fileActionsMissingFromCanvas: [CanvasQuickAction] {
+        let onCanvas = actionsOnCanvas
+        return [CanvasQuickAction.save, .clear].filter { !onCanvas.contains($0) }
+    }
+
+    /// Tool settings, Layers and Lasso join Tools by the same rule.
+    private var toolActionsMissingFromCanvas: [CanvasQuickAction] {
+        let onCanvas = actionsOnCanvas
+        return [CanvasQuickAction.brush, .layers, .lasso].filter { !onCanvas.contains($0) }
+    }
+
+    /// Perspective guides leave Tools while a canvas button opens them.
+    private var showsPerspectiveRow: Bool {
+        !actionsOnCanvas.contains(.perspectiveGuides)
+    }
+
+    private var showsToolsSection: Bool {
+        showsPerspectiveRow || onInsertText != nil
+            || (onCanvasAction != nil && !toolActionsMissingFromCanvas.isEmpty)
     }
 
     private var canvasLink: some View {
         NavigationLink {
-            CanvasSettingsView(controller: controller, viewportSize: viewportSize, guides: guides)
+            CanvasSettingsView(controller: controller, viewportSize: viewportSize)
         } label: {
             canvasLabel
         }
@@ -379,10 +454,8 @@ struct CanvasSettingsView: View {
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
     @ObservedObject var tutorial = TutorialSession.inactive
-    var guides = PerspectiveGuides.shared
     /// The tutorial shows these pages itself; without them the rows push their pages.
     var onOpenCanvasSize: (() -> Void)? = nil
-    var onOpenPerspective: (() -> Void)? = nil
     var onOpenCanvasEditor: (() -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var showsEditor = false
@@ -394,12 +467,11 @@ struct CanvasSettingsView: View {
                 // below it, so the list grows; the lesson guards those rows' actions.
                 canvasSizeRow
                 canvasEditorRow
-                perspectiveRow
             } else {
                 // By how often they are opened: aids for the current drawing first, then its
                 // paper, then app-wide choices set once (how zoom shows pixels, then the
                 // controls' layout). Deliberately differs from the tutorial's order.
-                perspectiveRow
+                // Perspective guides live in More → Tools, the tutorial's menu included.
                 // The tour has no lesson for it, so its canvas never shows a reference.
                 NavigationLink {
                     ReferenceSettingsView(controller: controller, viewportSize: viewportSize)
@@ -471,25 +543,6 @@ struct CanvasSettingsView: View {
                     Text(L10n.text("Canvas editor"))
                 } icon: {
                     CanvasLayoutIcon()
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var perspectiveRow: some View {
-        if !tutorial.isActive || tutorial.teachesPerspective || tutorial.teachesCanvasEditor
-            || tutorial.teachesAdjustSize {
-            if let onOpenPerspective {
-                Button(action: onOpenPerspective) {
-                    Label(L10n.text("Perspective guides"), systemImage: "perspective")
-                        .tutorialHint(tutorial, steps: [.openPerspective])
-                }
-            } else {
-                NavigationLink {
-                    PerspectiveGuidesSettingsView(controller: controller, viewportSize: viewportSize,
-                                                  guides: guides)
-                } label: {
-                    Label(L10n.text("Perspective guides"), systemImage: "perspective")
                 }
             }
         }

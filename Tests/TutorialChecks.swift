@@ -148,13 +148,12 @@ struct TutorialChecks {
         precondition(progress.record(.leftAutosave) == .advance)
         progress.advance()
         precondition(!progress.teachesAutosave && progress.showsAutosaveInMenu)
-        // Perspective: the menu, still open, leads to the guides, then a stroke starts on one.
-        for (step, event): (TutorialStep, TutorialProgress.Event) in [
-            (.openCanvasSettings, .openedCanvasSettings), (.openPerspective, .openedPerspective)
-        ] {
-            precondition(progress.step == step && progress.teachesPerspective && progress.record(event) == .advance)
-            progress.advance()
-        }
+        // Perspective: the menu, still open, leads straight to the guides, as More → Tools does,
+        // then a stroke starts on one.
+        precondition(progress.step == .openPerspective && progress.teachesPerspective
+                     && progress.record(.openedCanvasSettings) == .none)
+        precondition(progress.record(.openedPerspective) == .advance)
+        progress.advance()
         // The chosen guides lead straight to the ray count; Back follows once it settles and
         // leads to the menu and the canvas.
         precondition(progress.step == .choosePerspective && progress.record(.choseVanishingPoints) == .advance)
