@@ -5,8 +5,11 @@ import SwiftUI
 struct CanvasLayoutEditorView: View {
     /// The current tool, shown wherever Tool settings appears.
     let instrument: DrawingInstrument
+    /// The canvas's controls or the free camera's.
+    var kind: CanvasLayoutKind = .canvas
     @AppStorage(CanvasControlLayout.storageKey) private var storedLayout = Data()
     @AppStorage(CanvasControlLayout.enabledKey) private var customLayoutEnabled = false
+    @AppStorage(CanvasControlLayout.cameraStorageKey) private var storedCameraLayout = Data()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft = CanvasControlLayout.standard
@@ -53,6 +56,7 @@ struct CanvasLayoutEditorView: View {
         NavigationStack {
             Color.white
                 .ignoresSafeArea()
+                .overlay { cameraMark }
                 // Most taps on Reset and the checkmark reach this content under them instead of
                 // their Buttons (device readout: touches inside the checkmark's frame recorded
                 // here, its Button saw none, though the glass still flashed). Do what they do,
@@ -112,6 +116,7 @@ struct CanvasLayoutEditorView: View {
             if let slot = editingSlot {
                 NavigationStack {
                     CanvasSlotEditorView(assignment: $draft.slots[slot], instrument: instrument,
+                                         kind: kind,
                                          keptActions: lastCopies(in: slot),
                                          usedMorphIcons: morphIcons(excluding: slot),
                                          otherSlotNumbers: slotNumbers(excluding: slot))
@@ -123,9 +128,24 @@ struct CanvasLayoutEditorView: View {
         .modifier(ClockVisibilityHost())
         .onAppear {
             guard !loaded else { return }
-            // Show the canvas as it is now: the custom layout or the original menus.
-            draft = CanvasControlLayout.current(from: storedLayout, enabled: customLayoutEnabled)
+            // Show the screen as it is now: the custom layout or the built-in controls.
+            switch kind {
+            case .canvas: draft = CanvasControlLayout.current(from: storedLayout, enabled: customLayoutEnabled)
+            case .camera: draft = CanvasControlLayout.decode(storedCameraLayout, kind: .camera) ?? .cameraOriginal
+            }
             loaded = true
+        }
+    }
+
+    /// The free camera shows the drawing, not a blank page: a faint mark in the middle
+    /// tells its preview from the canvas's.
+    @ViewBuilder private var cameraMark: some View {
+        if kind == .camera {
+            Image(systemName: CanvasQuickAction.camera.symbol)
+                .font(.system(size: 40, weight: .regular))
+                .foregroundStyle(Color.black.opacity(0.12))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -203,7 +223,7 @@ struct CanvasLayoutEditorView: View {
             }
 
             if let slot = editingSlot {
-                CanvasSlotEditorView(assignment: $draft.slots[slot], instrument: instrument,
+                CanvasSlotEditorView(assignment: $draft.slots[slot], instrument: instrument, kind: kind,
                                      keptActions: [], usedMorphIcons: morphIcons(excluding: slot),
                                      otherSlotNumbers: slotNumbers(excluding: slot), tutorial: tutorial,
                                      onTutorialClose: {
@@ -331,7 +351,7 @@ struct CanvasLayoutEditorView: View {
     private var topActions: some View {
         CanvasLayoutTopActions(topControlMidY: topControlMidY,
                                resetMidX: slotFrames[2]?.midX, saveMidX: slotFrames[3]?.midX,
-                               canReset: draft != .original && !isSaving,
+                               canReset: draft != kind.original && !isSaving,
                                debug: touchDebug,
                                onReset: { perform(.reset, source: "action") },
                                onSave: { perform(.save, source: "action") },
@@ -357,7 +377,7 @@ struct CanvasLayoutEditorView: View {
         case .reset:
             touchDebug?.record("reset", source)
             // The Button is disabled then; a forwarded tap must not bypass that.
-            guard draft != .original, !isSaving else { return }
+            guard draft != kind.original, !isSaving else { return }
             reset()
         case .save:
             touchDebug?.record("save", source)
@@ -381,7 +401,7 @@ struct CanvasLayoutEditorView: View {
 
     /// Previews the original interface; like any edit it applies only with the checkmark.
     private func reset() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { draft = .original }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { draft = kind.original }
     }
 
     private func slotButton(_ index: Int) -> some View {
@@ -507,7 +527,7 @@ struct CanvasLayoutEditorView: View {
     /// Required actions this slot holds that no other slot does: every choice here must keep them.
     /// An action already missing from the canvas, as in a layout saved without Undo, binds no slot.
     private func lastCopies(in index: Int) -> [CanvasQuickAction] {
-        CanvasControlLayout.requiredActions.filter { action in
+        kind.requiredActions.filter { action in
             draft.slots[index].actions.contains(action)
                 && !draft.slots.indices.contains { $0 != index && draft.slots[$0].actions.contains(action) }
         }
@@ -516,16 +536,26 @@ struct CanvasLayoutEditorView: View {
     /// Returns false when the draft could not be stored and the editor stays open.
     private func save() -> Bool {
         // Restore the original interface itself, not a custom layout that merely copies it.
-        if draft == .original {
-            storedLayout = Data()
-            customLayoutEnabled = false
+        if draft == kind.original {
+            switch kind {
+            case .canvas:
+                storedLayout = Data()
+                customLayoutEnabled = false
+            case .camera:
+                storedCameraLayout = Data()
+            }
             dismiss()
             return true
         }
         guard let data = try? JSONEncoder().encode(draft),
-              CanvasControlLayout.decode(data) != nil else { return false }
-        storedLayout = data
-        customLayoutEnabled = true
+              CanvasControlLayout.decode(data, kind: kind) != nil else { return false }
+        switch kind {
+        case .canvas:
+            storedLayout = data
+            customLayoutEnabled = true
+        case .camera:
+            storedCameraLayout = data
+        }
         dismiss()
         return true
     }
@@ -619,6 +649,8 @@ private struct CanvasLayoutCircle<Icon: View>: View {
 private struct CanvasSlotEditorView: View {
     @Binding var assignment: CanvasControlAssignment
     let instrument: DrawingInstrument
+    /// The free camera also offers its ✓.
+    let kind: CanvasLayoutKind
     /// More, Undo or Redo this slot holds as the last copy on the canvas, so every
     /// choice here must keep them. Two or more fit only in a group.
     let keptActions: [CanvasQuickAction]
@@ -808,7 +840,7 @@ private struct CanvasSlotEditorView: View {
     /// The lesson lists its two actions first and the rest of the menu below them,
     /// dimmed, so the list still shows everything the editor offers and scrolls.
     private var listedActions: [CanvasQuickAction] {
-        let menu = CanvasQuickAction.menuOrder(inMorph: isGrouped)
+        let menu = CanvasQuickAction.menuOrder(inMorph: isGrouped, kind: kind)
         guard tutorial.isActive else { return menu }
         return Self.tutorialActions + menu.filter { !Self.tutorialActions.contains($0) }
     }
@@ -937,6 +969,7 @@ struct CanvasQuickActionLabel: View {
             case .brush, .eraserToggle: ToolIcon(instrument: instrument)
             case .canvasEditor: CanvasLayoutIcon()
             case .palettes: CurrentPaletteIcon()
+            case .finishCamera: Image(systemName: action.symbol).foregroundStyle(.green)
             case .currentColor, .currentWidth, .currentOpacity:
                 if let kind = action.brushSummaryKind { BrushSummaryIcon(kind: kind) }
             case .sketchAssist:

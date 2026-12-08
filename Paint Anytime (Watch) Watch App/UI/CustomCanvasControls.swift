@@ -7,6 +7,8 @@ struct CustomCanvasControls: View {
     @ObservedObject var controller: CanvasController
     let size: CGSize
     let canvasOrigin: CGPoint
+    /// Actions shown switched on, such as the free camera's eyedropper while it samples.
+    var selectedActions: Set<CanvasQuickAction> = []
     let onAction: (CanvasQuickAction) -> Void
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,7 +53,9 @@ struct CustomCanvasControls: View {
                         CanvasQuickActionIcon(action: assignment.actions[0],
                                               instrument: controller.pencilStyle.instrument,
                                               isMorph: assignment.isMorph,
-                                              morphIcon: assignment.icon)
+                                              morphIcon: assignment.icon,
+                                              isSelected: !assignment.isMorph
+                                                && selectedActions.contains(assignment.actions[0]))
                             .frame(width: diameter, height: diameter)
                             // A plain button hit-tests only the glyph; the interactive glass
                             // still animates, so a tap beside the icon looked accepted.
@@ -64,6 +68,7 @@ struct CustomCanvasControls: View {
                     .environment(\.isCanvasActionUnavailable,
                                  !assignment.isMorph && !assignment.actions[0].isAvailable(in: controller))
                     .accessibilityLabel(assignment.isMorph ? L10n.format("Morph: %@", assignment.actions.map { L10n.text($0.title) }.joined(separator: ", ")) : L10n.text(assignment.actions[0].title))
+                    .accessibilityAddTraits(!assignment.isMorph && selectedActions.contains(assignment.actions[0]) ? .isSelected : [])
                 }
                 .frame(width: diameter)
                 .modifier(CanvasMorphGlass(adaptsToCanvas: true, isInteractive: false))
@@ -88,7 +93,8 @@ struct CustomCanvasControls: View {
             }
             onAction(action)
         } label: {
-            CanvasQuickActionIcon(action: action, instrument: controller.pencilStyle.instrument)
+            CanvasQuickActionIcon(action: action, instrument: controller.pencilStyle.instrument,
+                                  isSelected: selectedActions.contains(action))
                 .frame(width: MorphPanelGeometry.buttonDiameter, height: height)
                 // The whole row belongs to its action: rows tile the glass with no gaps.
                 .contentShape(Rectangle())
@@ -96,6 +102,7 @@ struct CustomCanvasControls: View {
         .buttonStyle(CanvasMorphButtonStyle())
         .environment(\.isCanvasActionUnavailable, !action.isAvailable(in: controller))
         .accessibilityLabel(L10n.text(action.title))
+        .accessibilityAddTraits(selectedActions.contains(action) ? .isSelected : [])
     }
 
     private func position(_ index: Int, geometry: MorphPanelGeometry) -> CGPoint {
@@ -188,10 +195,16 @@ struct CanvasQuickActionIcon: View {
     let instrument: DrawingInstrument
     var isMorph = false
     var morphIcon: String? = nil
+    /// Green, like the free camera's eyedropper while it samples.
+    var isSelected = false
 
     var body: some View {
         Group {
             if isMorph { Image(systemName: CanvasMorphIcon.resolve(morphIcon)) }
+            // The free camera's ✓ stays green, as its built-in button is.
+            else if action == .finishCamera || isSelected {
+                Image(systemName: action.symbol).foregroundStyle(.green)
+            }
             else if action == .clear { BroomIcon() }
             // The eraser toggle shows the tool in hand: the eraser while erasing.
             else if action == .brush || action == .eraserToggle { ToolIcon(instrument: instrument) }

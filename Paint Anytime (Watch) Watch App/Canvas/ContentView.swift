@@ -25,6 +25,17 @@ struct ContentView: View {
     }
     /// The built-in controls are the morph menus; any other arrangement is a custom layout.
     private var usesMorphToolbar: Bool { customLayout == nil }
+    @AppStorage(CanvasControlLayout.cameraStorageKey) private var cameraLayoutData = Data()
+    @State private var cameraLayoutCache = CanvasControlLayoutCache(kind: .camera)
+    /// The free camera's custom layout, or nil for its built-in eyedropper and ✓.
+    private var cameraLayout: CanvasControlLayout? { cameraLayoutCache.layout(for: cameraLayoutData) }
+    /// The custom layout on screen: the free camera's while the canvas moves.
+    private var shownCustomLayout: CanvasControlLayout? { isMovingCanvas ? cameraLayout : customLayout }
+    /// The free camera shows its built-in eyedropper and ✓.
+    private var showsCameraControls: Bool { isMovingCanvas && cameraLayout == nil }
+    /// An action of the free camera's layout that leaves the camera; it runs once the
+    /// camera has closed, so closing does not undo it (leaving deactivates the lasso).
+    @State private var pendingCameraAction: CanvasQuickAction?
     private var showsMorphToolbar: Bool {
         get { morphState.showsMorphToolbar }
         nonmutating set { morphState.showsMorphToolbar = newValue }
@@ -314,6 +325,10 @@ struct ContentView: View {
                 lasso.deactivate()
                 isEyedropperActive = false
                 hasEyedropperSession = false
+                if let action = pendingCameraAction {
+                    pendingCameraAction = nil
+                    performQuickAction(action)
+                }
             }
         }
         .onChange(of: session.canvasSessionID) { _, _ in
@@ -484,8 +499,8 @@ struct ContentView: View {
                               session: session, lasso: lasso, size: geometry.size,
                               canvasOrigin: geometry.frame(in: .global).origin,
                               isVisible: isActive && !showsGallery && !showsToolSettings &&
-                                  (customLayout == nil || isMovingCanvas || lasso.isActive),
-                              usesMorphToolbar: usesMorphToolbar, isMovingCanvas: isMovingCanvas,
+                                  (shownCustomLayout == nil || showsCameraControls || lasso.isActive),
+                              usesMorphToolbar: usesMorphToolbar, isMovingCanvas: showsCameraControls,
                               isEyedropperActive: isEyedropperActive,
                               showsToolSettings: $showsToolSettings, showsAppSettings: $showsAppSettings,
                               showsLayers: $showsLayers,
@@ -495,12 +510,13 @@ struct ContentView: View {
                 .modifier(CanvasMenuControlVisibility(isHidden: showsAppSettings))
                 .zIndex(3)
 
-            if let customLayout, isActive, !showsGallery, !showsToolSettings,
-               !isMovingCanvas, !lasso.isActive, controller.activeStroke == nil {
-                CustomCanvasControls(layout: customLayout, state: morphState,
+            if let shownCustomLayout, isActive, !showsGallery, !showsToolSettings,
+               !showsCameraControls, !lasso.isActive, controller.activeStroke == nil {
+                CustomCanvasControls(layout: shownCustomLayout, state: morphState,
                                      regions: controlRegions, controller: controller,
                                      size: geometry.size,
                                      canvasOrigin: geometry.frame(in: .global).origin,
+                                     selectedActions: isMovingCanvas && isEyedropperActive ? [.eyedropper] : [],
                                      onAction: performQuickAction)
                     .modifier(CanvasMenuControlVisibility(isHidden: showsAppSettings || quickSettings != nil))
                     .zIndex(3)
@@ -611,8 +627,8 @@ struct ContentView: View {
     /// straight into hidden bars, so the drawn controls fell back to estimated corners.
     /// The anchors are invisible, so the bars show nothing for that one layout pass.
     private var hidesCanvasBars: Bool {
-        customLayout != nil && isActive && menuOnboarding.tutorialFolder == nil
-            && !showsGallery && !showsToolSettings && !isMovingCanvas && !lasso.isActive
+        shownCustomLayout != nil && isActive && menuOnboarding.tutorialFolder == nil
+            && !showsGallery && !showsToolSettings && !showsCameraControls && !lasso.isActive
             && controlRegions.hasCustomLayoutAnchors
     }
 
@@ -620,9 +636,10 @@ struct ContentView: View {
     private var canvasToolbar: CanvasToolbar {
         CanvasToolbar(
             controller: controller, lasso: lasso, lassoToolbarInput: lassoToolbarInput,
-            morphState: morphState, customLayout: customLayout,
+            // A custom free-camera layout replaces the camera's own toolbar controls.
+            morphState: morphState, customLayout: shownCustomLayout,
             isShown: isActive && menuOnboarding.tutorialFolder == nil && !showsGallery,
-            isMovingCanvas: isMovingCanvas,
+            isMovingCanvas: showsCameraControls,
             hasActiveStroke: controller.activeStroke != nil,
             instrument: controller.pencilStyle.instrument,
             lassoIsActive: lasso.isActive,
@@ -653,7 +670,7 @@ struct ContentView: View {
     /// (device log: the top-trailing control). Do what that collapsed control does.
     private func forwardCanvasTap(_ control: CanvasToolbarControl) {
         if control == .reference { return openReference() }
-        guard hidesCanvasBars, let customLayout else { return }
+        guard hidesCanvasBars, let customLayout = shownCustomLayout else { return }
         let index: Int
         if case .custom(let slot) = control { index = slot }
         else if let slot = CustomCanvasControls.anchors.firstIndex(of: control) { index = slot }
@@ -773,6 +790,7 @@ struct ContentView: View {
     }
 
     private func performQuickAction(_ action: CanvasQuickAction) {
+        if isMovingCanvas { return performCameraAction(action) }
         guard isActive, controller.activeStroke == nil, !showsAppSettings,
               quickSettings == nil, !showsGallery, !showsToolSettings,
               !isMovingCanvas, !lasso.isActive else { return }
@@ -863,7 +881,8 @@ struct ContentView: View {
             cameraSampledColor = nil
             showsSampledPalette = true
         case .more: showsAppSettings = true
-        case .nothing: break
+        // The free camera's ✓ has nothing to finish on the canvas.
+        case .finishCamera, .nothing: break
         }
     }
 
@@ -875,6 +894,40 @@ struct ContentView: View {
         controller.cancelStroke()
         foldMorphsWithoutAnimation()
         showsReferenceFullscreen = true
+    }
+
+    /// An action of the free camera's custom layout. ✓ and the eyedropper work as the built-in
+    /// camera controls do; Undo, Redo and the eraser toggle act without leaving the camera.
+    /// Any other action closes the camera, dropping an unconfirmed eyedropper pick, and then
+    /// runs as on the canvas.
+    private func performCameraAction(_ action: CanvasQuickAction) {
+        guard cameraLayout != nil, isActive, controller.activeStroke == nil, !showsAppSettings,
+              quickSettings == nil, !showsGallery, !showsToolSettings, !lasso.isActive else { return }
+        guard action.isAvailable(in: controller) else { return UnavailableActionFeedback.play() }
+        if !action.keepsMorphOpen {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
+                morphState.customExpandedSlot = nil
+            }
+        }
+        controller.cancelStroke()
+        switch action {
+        case .finishCamera, .camera: finishCameraTool()
+        case .eyedropper:
+            isEyedropperActive.toggle()
+            // Deselecting cancels the pick, so ✓ won't open the color editor.
+            hasEyedropperSession = isEyedropperActive
+            if !isEyedropperActive { cameraSampledColor = nil }
+        case .undo:
+            if controller.canUndo { controller.undo() }
+        case .redo:
+            if controller.canRedo { controller.redo() }
+        case .eraserToggle: controller.toggleEraser()
+        case .closeMorph, .nothing: break
+        default:
+            pendingCameraAction = action
+            cameraSampledColor = nil
+            isMovingCanvas = false
+        }
     }
 
     private func finishCameraTool() {
@@ -972,8 +1025,8 @@ struct ContentView: View {
             if control == .reference { return !lasso.isActive && !isMovingCanvas }
             if lasso.isWaitingForSketchAssistResult { return lasso.showsSketchAssistCancel && control == .more }
             if lasso.isActive { return (!showsSelectionActions && control == .tools) || control == .canvasToolsMorph || (showsSelectionActions && control == .morph) || (lasso.showsSketchAssistCancel && control == .more) }
-            if isMovingCanvas { return control == .tools || control == .more }
-            if let customLayout {
+            if showsCameraControls { return control == .tools || control == .more }
+            if let customLayout = shownCustomLayout {
                 if case .custom = control { return true }
                 // An empty slot keeps an invisible native anchor only so the clock stays put;
                 // protecting it left a dead zone in an empty corner of the canvas.

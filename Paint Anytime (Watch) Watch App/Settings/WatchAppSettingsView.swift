@@ -464,7 +464,7 @@ struct CanvasSettingsView: View {
         // Not a sheet: the sheet's clock band sits above its content and takes
         // the taps of the editor's top buttons drawn in the clock's place.
         .fullScreenCover(isPresented: $showsEditor) {
-            CanvasLayoutEditorView(instrument: controller.pencilStyle.instrument)
+            CanvasEditorBrowser(instrument: controller.pencilStyle.instrument)
         }
     }
 
@@ -498,7 +498,7 @@ struct CanvasSettingsView: View {
                 .tutorialHint(tutorial, steps: [.openCanvasEditor])
             }
         } else if !tutorial.isActive {
-            // Opens the editor itself: Reset and Save live on its canvas preview.
+            // Opens the canvas and free camera cards; Edit opens the editor with Reset and Save.
             Button {
                 showsEditor = true
             } label: {

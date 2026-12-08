@@ -22,10 +22,10 @@ struct QuickSettingsPresentation: ViewModifier {
             .sheet(item: settingsAction) { action in
                 CanvasQuickSettingsView(action: action, controller: controller, viewportSize: viewportSize)
             }
-            // The editor opens directly, full screen: a sheet's clock band would take
-            // the taps of its Reset and Save buttons.
+            // The canvas and free camera cards, full screen like the editor they open:
+            // a sheet's clock band would take the taps of its Reset and Save buttons.
             .fullScreenCover(isPresented: showsEditor) {
-                CanvasLayoutEditorView(instrument: controller.pencilStyle.instrument)
+                CanvasEditorBrowser(instrument: controller.pencilStyle.instrument)
             }
     }
 }

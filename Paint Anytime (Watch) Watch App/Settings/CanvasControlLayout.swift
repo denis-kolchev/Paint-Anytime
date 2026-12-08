@@ -4,15 +4,53 @@ import Foundation
 /// times per body evaluation; comparing the small stored Data is far cheaper than
 /// JSON decoding. Not observable: it memoizes a value SwiftUI already tracks.
 final class CanvasControlLayoutCache {
+    private let kind: CanvasLayoutKind
     private var data: Data?
     private var layout: CanvasControlLayout?
+
+    init(kind: CanvasLayoutKind = .canvas) {
+        self.kind = kind
+    }
 
     func layout(for data: Data) -> CanvasControlLayout? {
         if data != self.data {
             self.data = data
-            layout = CanvasControlLayout.decode(data)
+            layout = CanvasControlLayout.decode(data, kind: kind)
         }
         return layout
+    }
+}
+
+/// The screens whose controls the canvas editor arranges: the canvas itself and the
+/// free camera (Digital Crown zoom, eyedropper). Both use the same six slots.
+enum CanvasLayoutKind: String, CaseIterable, Identifiable {
+    case canvas, camera
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .canvas: "Canvas"
+        case .camera: "Free camera"
+        }
+    }
+
+    /// The built-in controls of this screen, spelled out as a layout.
+    var original: CanvasControlLayout {
+        switch self {
+        case .canvas: .original
+        case .camera: .cameraOriginal
+        }
+    }
+
+    /// Actions whose last copy the editor never lets leave the screen. The canvas keeps
+    /// More, Undo and Redo; the free camera keeps its ✓, the only way back to drawing
+    /// besides the tools that leave it.
+    var requiredActions: [CanvasQuickAction] {
+        switch self {
+        case .canvas: [.more, .undo, .redo]
+        case .camera: [.finishCamera]
+        }
     }
 }
 
@@ -21,6 +59,9 @@ final class CanvasControlLayoutCache {
 struct CanvasControlLayout: Codable, Equatable {
     static let storageKey = "watch.canvasControlLayout.v1"
     static let enabledKey = "watch.canvasControlLayout.enabled"
+    /// The free camera's layout. Empty means its built-in eyedropper and ✓; it needs no
+    /// enabled flag, since saving the built-in controls stores nothing.
+    static let cameraStorageKey = "watch.cameraControlLayout.v1"
     static let topLeadingSlot = 5
     var version = 2
     var slots: [CanvasControlAssignment]
@@ -38,13 +79,23 @@ struct CanvasControlLayout: Codable, Equatable {
         .group([.more, .save, .lasso, .layers, .clear], icon: "doc.badge.gearshape")
     ])
 
+    /// The free camera's built-in controls: the eyedropper top left, ✓ top right.
+    static let cameraOriginal = CanvasControlLayout(slots: [
+        .single(.finishCamera), .single(.nothing), .single(.nothing), .single(.nothing), .single(.nothing),
+        .single(.eyedropper)
+    ])
+
     /// More is the only way into settings, so at least one slot must offer it.
     var containsMore: Bool { slots.contains { $0.actions.contains(.more) } }
 
-    /// Actions the canvas editor never lets the last copy of leave the canvas:
-    /// More leads to settings, and Undo and Redo have no other way in.
-    /// Only More is enforced on decoding, so layouts saved without Undo still load.
-    static let requiredActions: [CanvasQuickAction] = [.more, .undo, .redo]
+    /// Whether a stored layout of this kind can be shown: the canvas needs More, the free
+    /// camera its ✓. Undo and Redo are not enforced, so canvas layouts saved without them load.
+    func isUsable(as kind: CanvasLayoutKind) -> Bool {
+        switch kind {
+        case .canvas: containsMore
+        case .camera: actions.contains(.finishCamera)
+        }
+    }
 
     /// The custom layout the canvas shows, or nil for the original menus.
     /// A stored layout that no longer decodes also falls back to the menus.
@@ -81,14 +132,15 @@ struct CanvasControlLayout: Codable, Equatable {
         defaults.removeObject(forKey: key)
     }
 
-    static func decode(_ data: Data) -> CanvasControlLayout? {
-        guard var layout = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
-        if layout.version == 1, layout.slots.count == 5 {
+    static func decode(_ data: Data, kind: CanvasLayoutKind = .canvas) -> CanvasControlLayout? {
+        guard !data.isEmpty, var layout = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        // Version 1 predates the free camera's layout, which is always stored as version 2.
+        if kind == .canvas, layout.version == 1, layout.slots.count == 5 {
             layout.version = 2
             layout.slots.append(.single(.more))
         }
         guard layout.version == 2, layout.slots.count == 6,
-              layout.slots.allSatisfy({ $0.isValid }), layout.containsMore else { return nil }
+              layout.slots.allSatisfy({ $0.isValid }), layout.isUsable(as: kind) else { return nil }
         return layout
     }
 }
@@ -144,6 +196,8 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
     case canvasSize, toolSynchronization, visiblePalettes, blending, reportBug
     case eyedropper, camera, palettes, perspectiveGuides, canvasEditor, autosave, sketchAssist
     case eraserToggle, share, reference, display, closeMorph, more, nothing
+    /// The free camera's ✓: back to drawing, opening the color editor after an eyedropper pick.
+    case finishCamera
     case currentColor, currentWidth, currentOpacity
 
     var id: String { rawValue }
@@ -182,6 +236,7 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
         case .closeMorph: "Close"
         case .more: "More"
         case .nothing: "Nothing"
+        case .finishCamera: "Leave free camera"
         }
     }
 
@@ -221,6 +276,7 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
         case .closeMorph: "xmark"
         case .more: "ellipsis"
         case .nothing: "circle.dashed"
+        case .finishCamera: "checkmark"
         }
     }
 
@@ -235,10 +291,12 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
     ]
 
     /// Actions the editor offers: Nothing first for a single circle, then by expected use.
-    /// Close only collapses a morph, so a single circle never offers it.
-    static func menuOrder(inMorph: Bool) -> [CanvasQuickAction] {
+    /// Close only collapses a morph, so a single circle never offers it. The free camera
+    /// offers the canvas's actions too, with its own ✓ first.
+    static func menuOrder(inMorph: Bool, kind: CanvasLayoutKind = .canvas) -> [CanvasQuickAction] {
         // Actions missing from the list still appear, at the end, so none gets lost.
-        let ordered = usageOrder + allCases.filter { !usageOrder.contains($0) && $0 != .nothing }
+        let ordered = (kind == .camera ? [.finishCamera] : []) + usageOrder
+            + allCases.filter { !usageOrder.contains($0) && $0 != .nothing && $0 != .finishCamera }
         let offered = ordered.filter { action in
             switch action {
             case .closeMorph: inMorph
