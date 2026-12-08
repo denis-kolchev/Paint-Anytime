@@ -7,6 +7,8 @@ struct PhoneDrawingActions: ToolbarContent {
     /// The drawing started from a photo whose original this iPhone keeps.
     let hasPhotoOriginal: Bool
     let isSaving: Bool
+    /// Shows the Timelapse in place of the picture.
+    let playTimelapse: () -> Void
     let share: (PhoneShareRequest) -> Void
     let saveToPhotos: () -> Void
     let saveTimelapse: () -> Void
@@ -19,6 +21,17 @@ struct PhoneDrawingActions: ToolbarContent {
     let delete: () -> Void
 
     var body: some ToolbarContent {
+        ToolbarItem(placement: .bottomBar) {
+            // Played from the project, which keeps the strokes in the order they were drawn.
+            Button(action: playTimelapse) {
+                Label("Timelapse", systemImage: "timelapse")
+                    .frame(minWidth: 24, minHeight: 24)
+            }
+            .disabled(!hasProject)
+        }
+        if #available(iOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .bottomBar)
+        }
         ToolbarItem(placement: .bottomBar) {
             Menu {
                 // Buttons rather than ShareLink: on iPad a ShareLink in a menu opens an

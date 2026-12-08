@@ -1,7 +1,13 @@
 import Combine
 import SwiftUI
 
-/// Plays a snapshot of the drawing back stroke by stroke; the Crown scrubs through it.
+/// Plays a snapshot of the drawing back stroke by stroke, straight from its document:
+/// nothing is stored for the timelapse. The watch scrubs with the Crown, the iPhone with
+/// a slider.
+///
+/// Main actor stated here: the iPhone target, unlike the watch's, has no default isolation,
+/// and the published frames drive the UI.
+@MainActor
 final class TimelapsePlayer: ObservableObject {
     /// The frame last shown; nil until the first one renders.
     @Published private(set) var image: CGImage?
@@ -23,8 +29,8 @@ final class TimelapsePlayer: ObservableObject {
     var isAtEnd: Bool { shownFrame >= frameCount }
     var progress: Double { frameCount == 0 ? 1 : Double(position) / Double(frameCount) }
 
-    /// `screenPixels`: the longer side of the screen in pixels. A large canvas is rendered
-    /// at screen resolution, not at its own size.
+    /// `screenPixels`: the longer side of the space the picture fills, in pixels. A large
+    /// canvas is rendered at that resolution, not at its own size.
     init(document: CanvasDocument, fallbackSize: CGSize, screenPixels: CGFloat, screenScale: CGFloat) {
         sequence = TimelapseSequence(document: document)
         canvasSize = document.size(fallback: fallbackSize)
@@ -59,8 +65,8 @@ final class TimelapsePlayer: ObservableObject {
         isPlaying = false
     }
 
-    /// Stops the playback and shows `frame`. Crown turns faster than frames render
-    /// collapse into the latest one.
+    /// Stops the playback and shows `frame`. Crown turns or slider drags faster than
+    /// frames render collapse into the latest one.
     func scrub(to frame: Int) {
         let target = min(max(frame, 0), frameCount)
         // The Crown's binding may write back the frame the playback just set.

@@ -7,8 +7,10 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// Turns a drawing into an MP4 of its timelapse, the same playback as the watch's
-/// More → Timelapse page: `TimelapseSequence` orders the strokes and the watch's renderer,
-/// compiled into this target, draws every frame. Video encoding is not available on watchOS.
+/// More → Timelapse page and the drawing's Timelapse view: `TimelapseSequence` orders the
+/// strokes and the watch's renderer, compiled into this target, draws every frame. The
+/// video is made only when it is shared or saved; nothing keeps it. Video encoding is not
+/// available on watchOS.
 ///
 /// The video plays at a constant 30 frames a second, which every player and social app
 /// accepts: half a second of empty paper, the drawing in 3 to 12 seconds depending on its
@@ -32,9 +34,9 @@ nonisolated enum TimelapseVideo {
     /// Writes the timelapse of a gallery drawing's project to a temporary file named after
     /// the drawing and returns it.
     static func write(projectAt projectURL: URL) async throws -> URL {
-        let (document, size) = try load(projectAt: projectURL)
+        let project = try load(projectAt: projectURL)
         let url = try temporaryURL(named: projectURL.deletingPathExtension().lastPathComponent)
-        try await write(document: document, canvasSize: size, to: url)
+        try await write(document: project.document, canvasSize: project.canvasSize, to: url)
         return url
     }
 
@@ -48,17 +50,25 @@ nonisolated enum TimelapseVideo {
         return folder.appendingPathComponent(name).appendingPathExtension(fileExtension)
     }
 
+    /// A gallery drawing's document with the size to play it at. It is only read once
+    /// loaded, so it may be handed from the loading task to the player.
+    struct Project: @unchecked Sendable {
+        let document: CanvasDocument
+        let canvasSize: CGSize
+    }
+
     /// The project's document and canvas size; an older document without a stored size
-    /// takes its preview's, as the Photoshop export does.
-    private static func load(projectAt url: URL) throws -> (CanvasDocument, CGSize) {
+    /// takes its preview's, as the Photoshop export does. Parses the whole document: call
+    /// it off the main actor.
+    static func load(projectAt url: URL) throws -> Project {
         do {
             let project = try PaintProject.read(url)
             let document = try autoreleasepool { try JSONDecoder().decode(CanvasDocument.self, from: project.document) }
-            if let size = document.canvasSize { return (document, size) }
+            if let size = document.canvasSize { return Project(document: document, canvasSize: size) }
             guard let source = CGImageSourceCreateWithData(project.preview as CFData, nil),
                   let preview = CGImageSourceCreateImageAtIndex(source, 0, nil),
                   preview.width > 0, preview.height > 0 else { throw ExportError.failed }
-            return (document, CGSize(width: preview.width, height: preview.height))
+            return Project(document: document, canvasSize: CGSize(width: preview.width, height: preview.height))
         } catch let error as PaintProject.ProjectError {
             throw error
         } catch let error as ExportError {

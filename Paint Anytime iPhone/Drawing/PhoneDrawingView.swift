@@ -17,6 +17,8 @@ struct PhoneDrawingView: View {
     @State private var transferMessage: String?
     /// Toggled by a tap while zoomed in; zooming back out shows the bars.
     @State private var barsHidden = false
+    /// The Timelapse is shown in place of the picture, played from the project.
+    @State private var playingTimelapse = false
     private var projectURL: URL { url.deletingPathExtension().appendingPathExtension(PaintProject.fileExtension) }
     private var hasProject: Bool { FileManager.default.fileExists(atPath: projectURL.path) }
     @State private var exportError: String?
@@ -47,22 +49,39 @@ struct PhoneDrawingView: View {
         }
     }
 
+    private var timelapseContent: some View {
+        PhoneTimelapseView(projectURL: projectURL, share: { sharing = $0 }, close: { playingTimelapse = false })
+            .activityShare($sharing)
+    }
+
     private var drawingNavigation: some View {
-        drawingContent
+        Group {
+            if playingTimelapse {
+                timelapseContent
+            } else {
+                drawingContent
+            }
+        }
         .toolbarBackground(.hidden, for: .bottomBar)
         .toolbar(barsHidden ? .hidden : .visible, for: .bottomBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationTitle("Drawing")
+        .navigationTitle(playingTimelapse ? LocalizedStringKey("Timelapse") : LocalizedStringKey("Drawing"))
         .toolbar(barsHidden ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(barsHidden)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // The Timelapse brings its own controls.
+            if !playingTimelapse {
                 PhoneDrawingActions(
                     url: url,
                     projectURL: projectURL,
                     hasProject: hasProject,
                     hasPhotoOriginal: PhotoOriginalStore().hasOriginal(for: url),
                     isSaving: inbox.isSaving,
+                    playTimelapse: {
+                        barsHidden = false
+                        playingTimelapse = true
+                    },
                     share: { sharing = $0 },
                     saveToPhotos: { inbox.saveToPhotos(url) },
                     saveTimelapse: { inbox.saveTimelapseToPhotos(projectURL) },
@@ -74,6 +93,7 @@ struct PhoneDrawingView: View {
                     sendToWatch: sendToWatch,
                     delete: { confirmingDeletion = true }
                 )
+            }
 
             if let closeDrawing {
                 ToolbarItem(placement: .topBarLeading) {
