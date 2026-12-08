@@ -135,9 +135,7 @@ struct WatchAppSettingsView: View {
                     MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
                 }
             }
-            if showsToolsRow {
-                toolsLink
-            }
+            toolsLink
             settingsRows
         }
     }
@@ -149,12 +147,11 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    /// Drawing tools kept off the canvas, Text and Perspective guides, on a page of their own.
+    /// Every drawing tool, Text and Perspective guides, on a page of their own.
     private var toolsLink: some View {
         NavigationLink {
-            WatchToolsMenuView(controller: controller, viewportSize: viewportSize,
-                               canvasActions: toolActionsMissingFromCanvas, onCanvasAction: onCanvasAction,
-                               onInsertText: onInsertText, showsPerspective: showsPerspectiveRow, guides: guides)
+            WatchToolsMenuView(controller: controller, viewportSize: viewportSize, onCanvasAction: onCanvasAction,
+                               onInsertText: onInsertText, guides: guides)
         } label: {
             toolsLabel
         }
@@ -287,23 +284,6 @@ struct WatchAppSettingsView: View {
     private var fileActionsMissingFromCanvas: [CanvasQuickAction] {
         let onCanvas = actionsOnCanvas
         return [CanvasQuickAction.save, .clear].filter { !onCanvas.contains($0) }
-    }
-
-    /// Tool settings, Layers and Lasso join the Tools page by the same rule.
-    private var toolActionsMissingFromCanvas: [CanvasQuickAction] {
-        let onCanvas = actionsOnCanvas
-        return [CanvasQuickAction.brush, .layers, .lasso].filter { !onCanvas.contains($0) }
-    }
-
-    /// Perspective guides leave the Tools page while a canvas button opens them.
-    private var showsPerspectiveRow: Bool {
-        !actionsOnCanvas.contains(.perspectiveGuides)
-    }
-
-    private var showsToolsRow: Bool {
-        WatchToolsMenuView.hasContent(canvasActions: toolActionsMissingFromCanvas,
-                                      offersCanvasActions: onCanvasAction != nil,
-                                      offersText: onInsertText != nil, showsPerspective: showsPerspectiveRow)
     }
 
     private var canvasLink: some View {
