@@ -28,8 +28,8 @@ struct WatchAppSettingsView: View {
     var guides = PerspectiveGuides.shared
     /// The tutorial opens Canvas as its own page instead of pushing it.
     var onOpenCanvasSettings: (() -> Void)? = nil
-    /// The tutorial opens Perspective guides as its own page, as it does Canvas.
-    var onOpenPerspective: (() -> Void)? = nil
+    /// The tutorial opens Tools as its own page, as it does Canvas.
+    var onOpenToolsMenu: (() -> Void)? = nil
     /// The tutorial opens Drawing as its own page, as it does Canvas.
     var onOpenDrawingSettings: (() -> Void)? = nil
     /// The tutorial opens Autosave as its own page, with only the switch.
@@ -104,18 +104,17 @@ struct WatchAppSettingsView: View {
     @ViewBuilder
     private var menuRows: some View {
         // Each later lesson adds its row at the top, so the list seems to grow upward:
-        // autosave shows Autosave, Gallery, then after its Back Perspective guides, Autosave,
-        // Gallery; blending Drawing, Perspective guides, Autosave, Gallery; the canvas editor and
-        // adjust size Canvas, Drawing, Perspective guides, Autosave, Gallery; gallery selection
-        // Gallery, Canvas, Drawing, Perspective guides, Autosave.
+        // autosave shows Autosave, Gallery, then after its Back Tools, Autosave, Gallery;
+        // blending Drawing, Tools, Autosave, Gallery; the canvas editor and adjust size Canvas,
+        // Drawing, Tools, Autosave, Gallery; gallery selection Gallery, Canvas, Drawing, Tools, Autosave.
         if tutorialCanvasLeads {
             tutorialCanvasRow
         }
         if tutorialShowsDrawingRow {
             tutorialDrawingRow
         }
-        if tutorialShowsPerspectiveRow {
-            tutorialPerspectiveRow
+        if tutorialShowsToolsRow {
+            tutorialToolsRow
         }
         if tutorialShowsAutosaveRow && !tutorial.teachesGallerySelection {
             tutorialAutosaveRow
@@ -126,27 +125,20 @@ struct WatchAppSettingsView: View {
                 // Gallery leads here; the other rows follow it and do nothing in this lesson.
                 tutorialCanvasRow
                 tutorialDrawingRow
-                tutorialPerspectiveRow
+                tutorialToolsRow
                 if tutorialShowsAutosaveRow { tutorialAutosaveRow }
             }
         } else {
-            // Outside the tutorial only: there the menu is a single section under its "More" header.
-            Section {
-                galleryButton
-                if let onCanvasAction {
-                    ForEach(fileActionsMissingFromCanvas) { action in
-                        MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
-                    }
+            galleryButton
+            if let onCanvasAction {
+                ForEach(fileActionsMissingFromCanvas) { action in
+                    MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
                 }
             }
-            if showsToolsSection {
-                Section(L10n.text("Tools")) {
-                    toolRows
-                }
+            if showsToolsRow {
+                toolsLink
             }
-            Section {
-                settingsRows
-            }
+            settingsRows
         }
     }
 
@@ -157,28 +149,19 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    /// Drawing tools kept off the canvas, then the tools that live only in this menu.
-    @ViewBuilder
-    private var toolRows: some View {
-        if let onCanvasAction {
-            ForEach(toolActionsMissingFromCanvas) { action in
-                MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
-            }
+    /// Drawing tools kept off the canvas, Text and Perspective guides, on a page of their own.
+    private var toolsLink: some View {
+        NavigationLink {
+            WatchToolsMenuView(controller: controller, viewportSize: viewportSize,
+                               canvasActions: toolActionsMissingFromCanvas, onCanvasAction: onCanvasAction,
+                               onInsertText: onInsertText, showsPerspective: showsPerspectiveRow, guides: guides)
+        } label: {
+            toolsLabel
         }
-        if let onInsertText {
-            NavigationLink {
-                WatchTextEditorView(controller: controller, onInsert: onInsertText)
-            } label: {
-                Label(L10n.text("Text"), systemImage: "textformat")
-            }
-        }
-        if showsPerspectiveRow {
-            NavigationLink {
-                PerspectiveGuidesSettingsView(controller: controller, viewportSize: viewportSize, guides: guides)
-            } label: {
-                Label(L10n.text("Perspective guides"), systemImage: "perspective")
-            }
-        }
+    }
+
+    private var toolsLabel: some View {
+        Label(L10n.text("Tools"), systemImage: WatchToolsMenuView.symbol)
     }
 
     @ViewBuilder
@@ -247,20 +230,19 @@ struct WatchAppSettingsView: View {
         tutorial.isActive && (tutorial.teachesAutosave || tutorial.showsAutosaveInMenu)
     }
 
-    /// The perspective lesson adds Perspective guides only after Back from Autosave;
-    /// later lessons keep the row. Gallery selection places it after Drawing itself.
-    private var tutorialShowsPerspectiveRow: Bool {
+    /// The perspective lesson adds Tools only after Back from Autosave; later lessons
+    /// keep the row. Gallery selection places it after Drawing itself.
+    private var tutorialShowsToolsRow: Bool {
         tutorial.isActive && !tutorial.teachesGallerySelection
             && ((tutorial.teachesPerspective && !tutorial.teachesAutosave) || tutorial.teachesAdjustSize
                 || tutorial.teachesCanvasEditor || tutorial.teachesBlending)
     }
 
     @ViewBuilder
-    private var tutorialPerspectiveRow: some View {
-        if let onOpenPerspective {
-            Button(action: onOpenPerspective) {
-                Label(L10n.text("Perspective guides"), systemImage: "perspective")
-                    .tutorialHint(tutorial, steps: [.openPerspective])
+    private var tutorialToolsRow: some View {
+        if let onOpenToolsMenu {
+            Button(action: onOpenToolsMenu) {
+                toolsLabel.tutorialHint(tutorial, steps: [.openToolsMenu])
             }
         }
     }
@@ -307,20 +289,21 @@ struct WatchAppSettingsView: View {
         return [CanvasQuickAction.save, .clear].filter { !onCanvas.contains($0) }
     }
 
-    /// Tool settings, Layers and Lasso join Tools by the same rule.
+    /// Tool settings, Layers and Lasso join the Tools page by the same rule.
     private var toolActionsMissingFromCanvas: [CanvasQuickAction] {
         let onCanvas = actionsOnCanvas
         return [CanvasQuickAction.brush, .layers, .lasso].filter { !onCanvas.contains($0) }
     }
 
-    /// Perspective guides leave Tools while a canvas button opens them.
+    /// Perspective guides leave the Tools page while a canvas button opens them.
     private var showsPerspectiveRow: Bool {
         !actionsOnCanvas.contains(.perspectiveGuides)
     }
 
-    private var showsToolsSection: Bool {
-        showsPerspectiveRow || onInsertText != nil
-            || (onCanvasAction != nil && !toolActionsMissingFromCanvas.isEmpty)
+    private var showsToolsRow: Bool {
+        WatchToolsMenuView.hasContent(canvasActions: toolActionsMissingFromCanvas,
+                                      offersCanvasActions: onCanvasAction != nil,
+                                      offersText: onInsertText != nil, showsPerspective: showsPerspectiveRow)
     }
 
     private var canvasLink: some View {
@@ -549,8 +532,9 @@ struct CanvasSettingsView: View {
     }
 }
 
-/// A canvas action in the More menu, with the same icon and title as in the canvas editor.
-private struct MenuCanvasActionButton: View {
+/// A canvas action in the More menu or its Tools page, with the same icon and title as in
+/// the canvas editor.
+struct MenuCanvasActionButton: View {
     let action: CanvasQuickAction
     @ObservedObject var controller: CanvasController
     let perform: (CanvasQuickAction) -> Void

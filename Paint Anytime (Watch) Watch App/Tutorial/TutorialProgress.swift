@@ -36,6 +36,9 @@ enum TutorialStep: Int, CaseIterable {
     case browseShapes
     // Results, not lessons: they wait for Next (or Done after the last chapter).
     case chapterComplete, finished
+    /// Added after the results so saved resume points keep their raw values:
+    /// More → Tools, on the way to Perspective guides.
+    case openToolsMenu
 
     var isResult: Bool { self == .chapterComplete || self == .finished }
 }
@@ -77,7 +80,7 @@ struct TutorialProgress {
         case changedRayCount, movedCanvasFrame, leftColorBlending, leftDrawingSettings, undidMarkerLine
         case leftIconPicker, closedActionList, sawFavoritesWidget
         case startedSelection, cancelledSelection, selectedDrawings, deselectedDrawings, favoritedSelection
-        case openedAutosave, enabledAutosave, leftAutosave
+        case openedAutosave, enabledAutosave, leftAutosave, openedToolsMenu
         case crossedMarkerLine, openedDrawingSettings, openedColorBlending, choseColorInversion
     }
     enum Effect: Equatable {
@@ -294,7 +297,8 @@ struct TutorialProgress {
              (.leaveDrawingSettings, .leftDrawingSettings), (.undoMarkerLine, .undidMarkerLine),
              (.openDrawingSettings, .openedDrawingSettings), (.openColorBlending, .openedColorBlending):
             return .advance
-        case (.openCanvasSettings, .openedCanvasSettings), (.openPerspective, .openedPerspective),
+        case (.openCanvasSettings, .openedCanvasSettings), (.openToolsMenu, .openedToolsMenu),
+             (.openPerspective, .openedPerspective),
              (.perspectiveStroke, .drewAlongGuide), (.openCanvasSize, .openedCanvasSize),
              (.startSelection, .startedSelection), (.selectDrawings, .selectedDrawings),
              (.favoriteSelection, .favoritedSelection), (.showFavoritesWidget, .sawFavoritesWidget): return .advance

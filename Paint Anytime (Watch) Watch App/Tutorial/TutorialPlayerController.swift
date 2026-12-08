@@ -9,6 +9,8 @@ final class TutorialPlayerController: ObservableObject {
     enum Page {
         case canvas, tools, menu, gallery, layers, layerSettings, canvasSettings, canvasSize, perspective
         case drawingSettings, colorBlending, canvasEditor, autosave
+        /// More → Tools; `tools` is the brush's own settings.
+        case toolsMenu
     }
 
     let tutorial = TutorialSession()
@@ -219,13 +221,18 @@ final class TutorialPlayerController: ObservableObject {
         page = .canvasSettings
         tutorial.record(.openedCanvasSettings)
     }
-    /// Perspective guides sit in the menu itself, as in More → Tools.
+    func openToolsMenu() {
+        guard page == .menu, tutorial.permits([.openToolsMenu]) else { return }
+        page = .toolsMenu
+        tutorial.record(.openedToolsMenu)
+    }
+    /// Perspective guides sit on the Tools page, as in More → Tools.
     func openPerspective() {
-        guard page == .menu, tutorial.permits([.openPerspective]) else { return }
+        guard page == .toolsMenu, tutorial.permits([.openPerspective]) else { return }
         page = .perspective
         tutorial.record(.openedPerspective)
     }
-    /// Back from the chosen guides leads to the menu, as the lesson card asks.
+    /// Back from the chosen guides leads to the menu, past Tools, as the lesson card asks.
     func leavePerspective() {
         guard page == .perspective, tutorial.permits([.leavePerspective]) else { return }
         page = .menu

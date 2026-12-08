@@ -63,6 +63,7 @@ enum TutorialLesson {
         case .returnToCanvas: return L10n.text("Tap Back to leave the gallery.")
         case .clearCanvas: return L10n.text("Tap the broom to clear the canvas.")
         case .openCanvasSettings: return L10n.text("Tap Canvas.")
+        case .openToolsMenu: return L10n.text("Tap Tools.")
         case .openPerspective: return L10n.text("Tap Perspective guides.")
         case .choosePerspective: return L10n.text("Tap 1 to show the guides.")
         case .perspectiveStroke: return L10n.text("Start a stroke on a guide. It follows the line.")

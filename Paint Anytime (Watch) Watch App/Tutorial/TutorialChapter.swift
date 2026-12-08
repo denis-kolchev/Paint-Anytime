@@ -66,12 +66,12 @@ enum TutorialChapter: Int, CaseIterable, Identifiable {
             Lesson(steps: [.holdCircle], sectionStarts: [.holdCircle]),
             // The shape list follows the circle; its ••• opens the menu, so it takes the place
             // of the lesson's own ••• step. Autosave comes first in the menu; Back from it leaves the menu open, now with
-            // Perspective guides, as in More → Tools. Guides then straighten a stroke, like the held
+            // Tools, which leads to Perspective guides. Guides then straighten a stroke, like the held
             // shape before them. Back leads from the guides to the menu, and from the menu to the canvas.
             Lesson(steps: [.browseShapes, .openAutosave, .enableAutosave, .leaveAutosave,
-                           .openPerspective, .choosePerspective,
+                           .openToolsMenu, .openPerspective, .choosePerspective,
                            .setRayCount, .leavePerspective, .leaveMenu, .perspectiveStroke],
-                   sectionStarts: [.browseShapes, .openPerspective]),
+                   sectionStarts: [.browseShapes, .openToolsMenu]),
             // The corner button opens the palette in use, as in the editor.
             Lesson(steps: [.openTools, .openCurrentPalette, .openPalettes, .findNewPalette,
                            .createPalette, .addPaletteColor, .adjustPaletteColor, .savePaletteColor,
