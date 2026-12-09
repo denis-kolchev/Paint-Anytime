@@ -54,7 +54,7 @@ struct WatchToolsMenuView: View {
         NavigationLink {
             WatchTimelapseView(document: controller.document, viewportSize: viewportSize)
         } label: {
-            Label(L10n.text("Timelapse"), systemImage: "timelapse")
+            Label(L10n.text("Timelapse"), systemImage: "film")
         }
         // Only strokes on visible layers can be played.
         .disabled(!controller.document.layers.contains { $0.isVisible && !$0.strokes.isEmpty })

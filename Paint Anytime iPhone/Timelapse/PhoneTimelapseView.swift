@@ -27,7 +27,7 @@ struct PhoneTimelapseView: View {
                         screenScale: displayScale, share: share)
                 } else if let failure {
                     ContentUnavailableView {
-                        Label("Timelapse", systemImage: "timelapse")
+                        Label("Timelapse", systemImage: "film")
                     } description: {
                         Text(failure)
                     }

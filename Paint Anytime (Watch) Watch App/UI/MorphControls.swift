@@ -167,7 +167,7 @@ struct GalleryMorphActions: View {
                     showsGalleryActions = false
                     onTimelapse()
                 } label: {
-                    galleryActionIcon("timelapse", itemWidth: nil)
+                    galleryActionIcon("film", itemWidth: nil)
                         .opacity(hasStrokes ? 1 : 0.35)
                 }
                 .accessibilityLabel(L10n.text("Timelapse"))

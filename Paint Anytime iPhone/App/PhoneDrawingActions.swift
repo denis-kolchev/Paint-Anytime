@@ -24,7 +24,7 @@ struct PhoneDrawingActions: ToolbarContent {
         ToolbarItem(placement: .bottomBar) {
             // Played from the project, which keeps the strokes in the order they were drawn.
             Button(action: playTimelapse) {
-                Label("Timelapse", systemImage: "timelapse")
+                Label("Timelapse", systemImage: "film")
                     .frame(minWidth: 24, minHeight: 24)
             }
             .disabled(!hasProject)
@@ -67,7 +67,7 @@ struct PhoneDrawingActions: ToolbarContent {
                     // The strokes' order exists only in the project; encoded when the share sheet asks.
                     share(.exported(DrawingTimelapseExport(projectURL: projectURL), title: L10n.text("Timelapse")))
                 } label: {
-                    Label("Timelapse (.mp4)", systemImage: "timelapse")
+                    Label("Timelapse (.mp4)", systemImage: "film")
                 }
                 .disabled(!hasProject)
             } label: {
@@ -86,7 +86,7 @@ struct PhoneDrawingActions: ToolbarContent {
                 }
                 .disabled(isSaving)
                 Button(action: saveTimelapse) {
-                    Label("Timelapse to Photos", systemImage: "timelapse")
+                    Label("Timelapse to Photos", systemImage: "film")
                 }
                 .disabled(isSaving || !hasProject)
                 Button(action: exportImage) {
