@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Gallery toolbar: the photo's morph button, Select / Cancel (Rename over a 1:1 photo) and Back.
+/// Gallery toolbar: the photo's morph button, Select / Cancel (the edit morph over a 1:1 photo) and Back.
 /// Every displayed value is passed in, so the items refresh with the gallery.
 struct SavedDrawingsToolbar: ToolbarContent {
     let tutorial: TutorialSession
     let morphState: GalleryMorphState
+    /// The 1:1 photo's top morph: Edit and Rename.
+    let editMorphState: GalleryMorphState
     /// The 1:1 photo is settled and outside the tutorial.
     let showsMorphButton: Bool
     let hostsSelectButton: Bool
@@ -15,16 +17,13 @@ struct SavedDrawingsToolbar: ToolbarContent {
     let isTransitioning: Bool
     let isCleanViewing: Bool
     let reduceMotion: Bool
-    /// The 1:1 photo's name, if the user gave it one.
-    let photoTitle: String?
-    let onRename: (String) -> Void
     let onToggleSelecting: () -> Void
     let onBack: () -> Void
 
     var body: some ToolbarContent {
         if showsMorphButton {
             ToolbarItemGroup(placement: .bottomBar) {
-                GalleryMorphToolbarButton(state: morphState)
+                GalleryMorphToolbarButton(state: morphState, collapsing: editMorphState)
                     .disabled(isCleanViewing || isLoading || isTransitioning)
                     .accessibilityHidden(isCleanViewing || isTransitioning)
                 Spacer(minLength: 0)
@@ -32,11 +31,11 @@ struct SavedDrawingsToolbar: ToolbarContent {
         }
         if hostsSelectButton {
             ToolbarItem(placement: .topBarTrailing) {
-                // Select has no use over a 1:1 photo, so Rename takes its slot there. The clock
+                // Select has no use over a 1:1 photo, so the edit morph (Edit, Rename) takes its slot there. The clock
                 // stands between the corners and leaves no room right beside Back.
                 ZStack {
                     selectButton
-                    renameButton
+                    editMorphButton
                 }
             }
         }
@@ -78,33 +77,15 @@ struct SavedDrawingsToolbar: ToolbarContent {
         .accessibilityLabel(L10n.text(isSelecting ? "Cancel" : "Select"))
     }
 
-    private var renameButton: some View {
+    /// The native slot of the photo's edit morph (`GalleryEditActions` draws its glass).
+    private var editMorphButton: some View {
         let isShown = showsMorphButton && !isCleanViewing
-        // Opens the system text input, which cannot be prefilled: the current name is its prompt.
-        return TextFieldLink(prompt: Text(verbatim: photoTitle ?? L10n.text("Rename"))) {
-            Image(systemName: "character.cursor.ibeam")
-                .opacity(0)
-        } onSubmit: { name in
-            onRename(name)
-        }
-        .disabled(isLoading || !isShown)
-        .watchToolbarButtonStyle(diameter: GalleryMorphState.toolbarDiameter, hidesNativeChrome: true)
-        .overlay {
-            Image(systemName: "character.cursor.ibeam")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: GalleryMorphState.buttonDiameter,
-                       height: GalleryMorphState.buttonDiameter)
-                .modifier(CanvasMorphGlass(adaptsToCanvas: true))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .opacity(isShown ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isShown)
-        .allowsHitTesting(isShown)
-        .accessibilityHidden(!isShown)
-        .accessibilityLabel(L10n.text("Rename"))
-        .accessibilityValue(photoTitle ?? "")
+        return GalleryMorphToolbarButton(state: editMorphState, collapsing: morphState, title: "Edit")
+            .disabled(isLoading || !isShown)
+            .opacity(isShown ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isShown)
+            .allowsHitTesting(isShown)
+            .accessibilityHidden(!isShown)
     }
 
     private var backButton: some View {

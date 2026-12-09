@@ -83,15 +83,20 @@ final class GalleryMorphState {
     static let toolbarDiameter: CGFloat = 32
 }
 
-/// Use the same native bottom-toolbar slot as the canvas actions button.
+/// Use the same native bottom-toolbar slot as the canvas actions button. The 1:1 photo's
+/// top edit morph uses one too, in the top bar.
 struct GalleryMorphToolbarButton: View {
     let state: GalleryMorphState
+    /// The photo's other morph: one panel open at a time.
+    var collapsing: GalleryMorphState? = nil
+    var title = "More"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
             withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
                 state.isExpanded.toggle()
+                if state.isExpanded { collapsing?.isExpanded = false }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -100,7 +105,7 @@ struct GalleryMorphToolbarButton: View {
         }
         .watchToolbarButtonStyle(diameter: GalleryMorphState.toolbarDiameter, hidesNativeChrome: true)
         // The native toolbar sits above the visible morph panel and must handle taps.
-        .accessibilityLabel(L10n.text(state.isExpanded ? "Close" : "More"))
+        .accessibilityLabel(L10n.text(state.isExpanded ? "Close" : title))
         .onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .global)
         } action: { frame in
@@ -116,7 +121,7 @@ struct GalleryMorphActions: View {
     let size: CGSize
     let isFavorite: Bool
     let favoriteProgress: Double
-    var onEdit: () -> Void
+    var onTimelapse: () -> Void
     var onFavorite: (Bool) -> Void
     var onDelete: () -> Void
     private var showsGalleryActions: Bool {
@@ -154,10 +159,19 @@ struct GalleryMorphActions: View {
                     galleryActionIcon("xmark", itemWidth: nil)
                 }
                 .accessibilityHidden(true)
-                Button { showsGalleryActions = false; onEdit() } label: {
-                    galleryActionIcon("pencil", itemWidth: nil)
+                // Edit and Rename live in the top morph; the saved drawing's timelapse takes this cell.
+                // A photo saved without its project has no strokes to play.
+                let hasStrokes = CanvasExportStore.hasDocument(at: drawing.url)
+                Button {
+                    guard hasStrokes else { UnavailableActionFeedback.play(); return }
+                    showsGalleryActions = false
+                    onTimelapse()
+                } label: {
+                    galleryActionIcon("timelapse", itemWidth: nil)
+                        .opacity(hasStrokes ? 1 : 0.35)
                 }
-                .accessibilityLabel(L10n.text("Edit drawing"))
+                .accessibilityLabel(L10n.text("Timelapse"))
+                .accessibilityValue(hasStrokes ? "" : L10n.text("Unavailable"))
 
                 Button {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {

@@ -158,6 +158,11 @@ enum CanvasExportStore {
         return String(name[name.index(after: separator)...])
     }
 
+    /// The drawing's project sits beside its image; a photo saved without one has no strokes.
+    nonisolated static func hasDocument(at imageURL: URL) -> Bool {
+        FileManager.default.fileExists(atPath: imageURL.deletingPathExtension().appendingPathExtension("json").path)
+    }
+
     static func loadDocument(for drawing: CanvasExport) throws -> CanvasDocument {
         try loadDocument(at: drawing.url)
     }

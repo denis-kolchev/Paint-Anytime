@@ -20,7 +20,10 @@ struct SavedDrawingsView: View {
     @State private var drawingToEdit: CanvasExport?
     @State private var pendingEdit: CanvasExport?
     @State private var confirmedEdit: CanvasExport?
-    private var isLoading: Bool { drawingToEdit != nil || isPreparingCanvas }
+    /// The saved drawing whose project loads for its timelapse, then the loaded timelapse.
+    @State private var drawingForTimelapse: CanvasExport?
+    @State private var timelapse: GalleryTimelapse?
+    private var isLoading: Bool { drawingToEdit != nil || drawingForTimelapse != nil || isPreparingCanvas }
     var onClose: () -> Void
     var onEditDrawing: (CanvasDocument) -> Void
     @StateObject private var controller = GalleryController()
@@ -53,6 +56,8 @@ struct SavedDrawingsView: View {
     @State private var isCleanViewing = false
     @State private var showsFullscreenActions = false
     @State private var morphState = GalleryMorphState()
+    /// The 1:1 photo's top morph: Edit and Rename.
+    @State private var editMorphState = GalleryMorphState()
     /// Crown zoom inside the settled 1:1 photo; the grid zoom never sees it.
     @State private var photoZoom = GalleryPhotoZoom()
     /// A Crown turn that began on the photo zoom stays there until the Crown rests,
@@ -198,7 +203,7 @@ struct SavedDrawingsView: View {
                                         drawing: current(selectedDrawing), size: geometry.size,
                                         isFavorite: drawings.first(where: { $0.id == selectedDrawing.id })?.isFavorite ?? false,
                                         favoriteProgress: favoriteProgress,
-                                        onEdit: { editDrawing(selectedDrawing) },
+                                        onTimelapse: { playTimelapse(of: selectedDrawing) },
                                         onFavorite: { favorite in
                                             controller.setFavorite(favorite, for: selectedDrawing, in: galleryFolder)
                                         }, onDelete: {
@@ -210,6 +215,24 @@ struct SavedDrawingsView: View {
                         .allowsHitTesting(!isCleanViewing && showsFullscreenActions && !isTransitioning)
                         .accessibilityHidden(isCleanViewing || !showsFullscreenActions || isTransitioning)
 
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if showsFullscreen && !isTransitioning && !tutorial.isActive,
+                   let selectedDrawing {
+                    GalleryEditActions(state: editMorphState,
+                                       canvasOrigin: geometry.frame(in: .global).origin,
+                                       size: geometry.size,
+                                       photoTitle: current(selectedDrawing).title,
+                                       onEdit: { editDrawing(selectedDrawing) },
+                                       onRename: { name in
+                                           controller.rename(selectedDrawing, to: name, in: galleryFolder)
+                                           crownFocused = tutorial.allowsGalleryZoom
+                                       })
+                        .opacity(isCleanViewing || !showsFullscreenActions ? 0 : 1)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
+                        .allowsHitTesting(!isCleanViewing && showsFullscreenActions && !isTransitioning)
+                        .accessibilityHidden(isCleanViewing || !showsFullscreenActions || isTransitioning)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -330,11 +353,18 @@ struct SavedDrawingsView: View {
             guard let document = await controller.loadDocument(for: drawing), !Task.isCancelled else { return }
             onEditDrawing(document)
         }
+        .task(id: drawingForTimelapse?.id) {
+            guard let drawing = drawingForTimelapse else { return }
+            defer { drawingForTimelapse = nil }
+            guard let document = await controller.loadDocument(for: drawing), !Task.isCancelled else { return }
+            timelapse = GalleryTimelapse(id: drawing.id, document: document)
+        }
         .onChange(of: preparationError) { _, error in
             if let error { controller.errorMessage = error }
         }
         .onChange(of: isLoading) { _, loading in
-            crownFocused = !loading && pendingDeletion == nil && tutorial.allowsGalleryZoom
+            // The timelapse page owns the Crown while it is open.
+            crownFocused = !loading && pendingDeletion == nil && timelapse == nil && tutorial.allowsGalleryZoom
         }
         .disabled(isLoading)
         .ignoresSafeArea(.container, edges: tutorial.isActive ? [] : .all)
@@ -347,17 +377,12 @@ struct SavedDrawingsView: View {
         .background {
             GalleryToolbarHost(state: transitionState) {
                 SavedDrawingsToolbar(
-                    tutorial: tutorial, morphState: morphState,
+                    tutorial: tutorial, morphState: morphState, editMorphState: editMorphState,
                     showsMorphButton: showsFullscreen && !isTransitioning && !tutorial.isActive,
                     hostsSelectButton: hostsSelectButton, showsSelectButton: showsSelectButton,
                     allowsBack: tutorial.allowsGalleryBack, isSelecting: isSelecting,
                     isLoading: isLoading, isTransitioning: isTransitioning,
                     isCleanViewing: isCleanViewing, reduceMotion: reduceMotion,
-                    photoTitle: selectedDrawing.flatMap { current($0).title },
-                    onRename: { name in
-                        if let selectedDrawing { controller.rename(selectedDrawing, to: name, in: galleryFolder) }
-                        crownFocused = tutorial.allowsGalleryZoom
-                    },
                     onToggleSelecting: { setSelecting(!isSelecting) }, onBack: goBack)
             }
         }
@@ -444,6 +469,13 @@ struct SavedDrawingsView: View {
             } onConfirm: {
                 confirmedEdit = drawing
                 pendingEdit = nil
+            }
+        }
+        .sheet(item: $timelapse, onDismiss: {
+            crownFocused = tutorial.allowsGalleryZoom
+        }) { timelapse in
+            NavigationStack {
+                WatchTimelapseView(document: timelapse.document, viewportSize: timelapseViewport)
             }
         }
         .fullScreenCover(item: $pendingDeletion, onDismiss: {
@@ -553,7 +585,7 @@ struct SavedDrawingsView: View {
             resetPhotoZoom()
         }
         .onChange(of: showsFullscreen) { _, fullscreen in
-            morphState.isExpanded = false
+            collapseMorphs()
             if !fullscreen { resetPhotoZoom() }
             if fullscreen { setSelecting(false) }
             if !fullscreen { pageVisibility = [:] }
@@ -563,7 +595,7 @@ struct SavedDrawingsView: View {
             if fullscreen && !isTransitioning { tutorial.record(.galleryFullscreen) }
         }
         .onChange(of: isTransitioning) { _, transitioning in
-            if transitioning { morphState.isExpanded = false }
+            if transitioning { collapseMorphs() }
             if !transitioning && showsFullscreen { tutorial.record(.galleryFullscreen) }
         }
     }
@@ -834,7 +866,7 @@ struct SavedDrawingsView: View {
             cached: cached, favorites: Set(drawings.filter(\.isFavorite).map(\.url)), crown: crownPosition)
         resetPhotoZoom()
         isCleanViewing = false
-        morphState.isExpanded = false
+        collapseMorphs()
     }
 
     private func setZoom(_ level: Int) {
@@ -983,7 +1015,7 @@ struct SavedDrawingsView: View {
     private func toggleCleanViewing() {
         guard showsFullscreen, zoomLevel == fullscreenLevel, !isTransitioning,
               !tutorial.isActive else { return }
-        morphState.isExpanded = false
+        collapseMorphs()
         isCleanViewing.toggle()
     }
 
@@ -1005,6 +1037,24 @@ struct SavedDrawingsView: View {
         drawings.first { $0.id == drawing.id } ?? drawing
     }
 
+    private func collapseMorphs() {
+        morphState.isExpanded = false
+        editMorphState.isExpanded = false
+    }
+
+    /// The saved drawing's own strokes, not the open canvas: its project loads off the main
+    /// thread behind the loading dim, then plays on a page of its own.
+    private func playTimelapse(of drawing: CanvasExport) {
+        guard !isLoading, timelapse == nil else { return }
+        crownFocused = false
+        drawingForTimelapse = drawing
+    }
+
+    /// The canvas size a project without one falls back to: the watch screen.
+    private var timelapseViewport: CGSize {
+        galleryViewport.width > 0 ? galleryViewport : WKInterfaceDevice.current().screenBounds.size
+    }
+
     private func editDrawing(_ drawing: CanvasExport) {
         guard !isLoading else { return }
         crownFocused = false
@@ -1016,6 +1066,12 @@ struct SavedDrawingsView: View {
         }
     }
 
+}
+
+/// A saved drawing's project, loaded for its timelapse page.
+struct GalleryTimelapse: Identifiable {
+    let id: URL
+    let document: CanvasDocument
 }
 
 /// The parent re-renders during the menu → gallery transition. Its closures are never
