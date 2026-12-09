@@ -25,6 +25,9 @@ struct IncomingDrawingStore: IncomingDrawingStoring {
         return folder
     }
 
+    /// The gallery folder; iCloud sync reads drawings from it to upload them.
+    nonisolated func folder() throws -> URL { try directory() }
+
     nonisolated func receive(_ temporaryFile: URL) throws {
         try receive(temporaryFile, name: UUID().uuidString + ".png")
     }

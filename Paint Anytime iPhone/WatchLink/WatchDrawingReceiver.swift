@@ -157,6 +157,10 @@ extension WatchPhotoInbox {
         return WatchPhotoInbox(store: store, writer: PhotoLibraryWriter(),
                                receiver: WatchDrawingReceiver(store: store),
                                imageOutput: { try PhotoOriginalStore().outputImage(for: $0) },
-                               onRefresh: { PhoneGalleryWidgets.refresh() })
+                               onRefresh: {
+                                   PhoneGalleryWidgets.refresh()
+                                   // Queues uploads and tombstones for whatever changed.
+                                   CloudGallerySync.shared.reconcile()
+                               })
     }()
 }

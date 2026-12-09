@@ -16,10 +16,17 @@ struct PaintAnytimeiPhoneApp: App {
                 .environment(\.locale, Locale(identifier: code))
                 .typesettingLanguage(.explicit(language))
                 .environment(\.layoutDirection, language.characterDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-                .task { photoInbox.start() }
+                .task {
+                    photoInbox.start()
+                    // iCloud mirrors the gallery for iPad; its changes reach the watch via synchronize().
+                    CloudGallerySync.shared.start { [photoInbox] in
+                        photoInbox.refresh(); photoInbox.synchronize()
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         photoInbox.refresh(); photoInbox.synchronize()
+                        CloudGallerySync.shared.fetchChanges()
                         PhoneSketchAssist.shared.publishAvailability()
                         PhoneSketchAssist.shared.reportProgressIfOnScreen()
                     }
