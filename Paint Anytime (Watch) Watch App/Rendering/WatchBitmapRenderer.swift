@@ -252,10 +252,12 @@ nonisolated enum WatchBitmapRenderer {
             #if DEBUG
             // `TimelapseDebug`: this stroke's time, while the timelapse renderer records.
             let strokeStarted = StrokeTimings.shared.isRecording ? DispatchTime.now().uptimeNanoseconds : 0
+            let strokeCPUStarted = strokeStarted != 0 ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             defer {
                 if strokeStarted != 0 {
                     let ms = Double(DispatchTime.now().uptimeNanoseconds - strokeStarted) / 1e6
-                    StrokeTimings.shared.record(ms) {
+                    let cpuMS = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - strokeCPUStarted) / 1e6
+                    StrokeTimings.shared.record(ms, cpu: cpuMS) {
                         let rasterPixels = max(1, Int(width) * Int(height))
                         let area = pixelArea(of: stroke, origin: origin, scale: scale,
                                              width: Int(width), height: Int(height))?.count ?? 0
@@ -813,6 +815,8 @@ nonisolated final class StrokeTimings: @unchecked Sendable {
         var strokes = 0
         var totalMS = 0.0
         var slowestMS = 0.0
+        /// CPU time of this thread on the slowest stroke: far below `slowestMS`, it waited.
+        var slowestCPUMS = 0.0
         var slowest = ""
     }
 
@@ -840,7 +844,7 @@ nonisolated final class StrokeTimings: @unchecked Sendable {
         return summary
     }
 
-    func record(_ ms: Double, _ describe: () -> String) {
+    func record(_ ms: Double, cpu cpuMS: Double, _ describe: () -> String) {
         lock.lock()
         defer { lock.unlock() }
         guard recording else { return }
@@ -848,6 +852,7 @@ nonisolated final class StrokeTimings: @unchecked Sendable {
         summary.totalMS += ms
         if ms > summary.slowestMS {
             summary.slowestMS = ms
+            summary.slowestCPUMS = cpuMS
             summary.slowest = describe()
         }
     }

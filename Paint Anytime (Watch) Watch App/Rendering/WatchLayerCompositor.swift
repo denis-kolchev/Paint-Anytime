@@ -7,6 +7,14 @@ import os
 nonisolated extension WatchBitmapRenderer {
     /// Layers are isolated so erasers never punch through neighbouring artwork.
     final class LayerCache {
+        /// Keep replaced inks for Undo and Redo (`previousInks`). A cache that only plays
+        /// forward, like the timelapse's, needs none of them.
+        let keepsPreviousInks: Bool
+
+        init(keepsPreviousInks: Bool = true) {
+            self.keepsPreviousInks = keepsPreviousInks
+        }
+
         var size: CGSize = .zero
         var scale: CGFloat = 0
         /// Canvas point at the top-left pixel; non-zero when this cache serves a viewport region.
@@ -47,6 +55,16 @@ nonisolated extension WatchBitmapRenderer {
         /// Compressed inks stay within a quarter of the live ink budget.
         static var compressedByteLimit: Int { inkByteLimit / 4 }
         private(set) var compressedInkHits = 0
+        #if DEBUG
+        /// `TimelapseDebug`: bytes held now, by kind.
+        var debugBytes: (inks: Int, compressed: Int, previous: Int, patches: Int, composite: Int) {
+            (inks.values.reduce(0) { $0 + Self.bytes($1.ink) },
+             compressedInks.values.reduce(0) { $0 + $1.data.count },
+             previousInks.reduce(0) { $0 + Self.bytes($1.ink) },
+             patchBytes,
+             composite.map { $0.image.bytesPerRow * $0.image.height } ?? 0)
+        }
+        #endif
         /// Snapshots replaced by later commits, newest first. Undo and Redo return to one
         /// of these exactly, so the first frame after them needs no replay of the layer.
         private var previousInks: [(layerID: UUID, revisions: [UUID], ink: InkSnapshot)] = []
@@ -173,8 +191,10 @@ nonisolated extension WatchBitmapRenderer {
             if isEdit, let previous = inks[layerID], previous.revisions != revisions {
                 pruneRedo(of: layerID, at: LayerState(previous.revisions), keeping: LayerState(revisions))
             }
+            // Patches are recorded either way; only the whole-ink fallback is optional.
             if let previous = inks[layerID], previous.revisions != revisions, !patched,
-               !recordPatches(layerID: layerID, from: previous, to: revisions, ink: ink, isEdit: isEdit) {
+               !recordPatches(layerID: layerID, from: previous, to: revisions, ink: ink, isEdit: isEdit),
+               keepsPreviousInks {
                 previousInks.removeAll { $0.layerID == layerID && $0.revisions == previous.revisions }
                 previousInks.insert((layerID, previous.revisions, previous.ink), at: 0)
             }
@@ -846,7 +866,11 @@ nonisolated extension WatchBitmapRenderer {
                        isRegion: Bool = false,
                        activeStroke: Stroke? = nil, selectedLayerID: UUID? = nil,
                        cache: LayerCache? = nil, selection: WatchSelectionPreview? = nil,
-                       paper: CGSize? = nil, checkerboard: Bool = false, drawsFrame: Bool = false) -> CGImage? {
+                       paper: CGSize? = nil, checkerboard: Bool = false, drawsFrame: Bool = false,
+                       focusLayerID: UUID? = nil) -> CGImage? {
+        // `focusLayerID`: with no live stroke, the layer that changes from render to render
+        // (the timelapse's newest strokes). The paper and layers below it are cached as one
+        // composite, as below a live stroke, so a frame needs only the inks from it up.
         // One-off whole-canvas renders (save, share, eyedropper, previews) of a large canvas
         // go through horizontal strips: each layer's float ink (16 B/px) then exists for
         // one strip at a time instead of for the whole paper.
@@ -870,7 +894,7 @@ nonisolated extension WatchBitmapRenderer {
         let visible = composited.map(\.layer)
         // Preserve the exact sequential blend order and 8-bit rounding. Cache the
         // paper and layers below the live layer, or the entire frame when idle.
-        let liveLayerID = selection?.layerID ?? (activeStroke == nil ? nil : selectedLayerID)
+        let liveLayerID = selection?.layerID ?? (activeStroke == nil ? focusLayerID : selectedLayerID)
         var prefixCount = visible.firstIndex { $0.id == liveLayerID } ?? visible.count
         // A clipping group is composited as a whole: the cached prefix ends below its base.
         while prefixCount < visible.count, composited[prefixCount].clipped { prefixCount -= 1 }

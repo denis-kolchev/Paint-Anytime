@@ -2,6 +2,9 @@ import Combine
 import SwiftUI
 #if DEBUG
 import os
+#if os(watchOS)
+import WatchKit
+#endif
 #endif
 
 /// Plays a snapshot of the drawing back stroke by stroke, straight from its document:
@@ -219,6 +222,7 @@ private struct PlaybackLog {
     private var firstCounts: TimelapseRenderer.Timing?
     private var lastCounts = TimelapseRenderer.Timing()
     private let frames: Int
+    private let layerCount: Int
     /// The last frame's numbers, for the on-screen readout.
     private var last = (frame: 0, strokes: 0, render: 0.0, layers: 0.0, cpu: 0.0, main: 0.0, interval: 0.0,
                         late: 0.0)
@@ -227,11 +231,21 @@ private struct PlaybackLog {
     private var previousFrame: Int
     /// The slowest frame so far and what it added.
     private var worst: (frame: Int, render: Double, mix: StrokeMix, timing: TimelapseRenderer.Timing)?
+    /// Whether the system may be throttling the app: frames shown while it was not active
+    /// (wrist down, dimmed screen), the app state at the worst frame, the hottest thermal
+    /// state seen and Low Power Mode. Footprint: the app's memory at the start and now.
+    private var inactiveFrames = 0
+    private var worstState = ""
+    private var thermalMax = 0
+    private var lowPowerSeen = false
+    private let startFootprintMiB = PlaybackLog.footprintMiB
+    private var footprintMiB = 0.0
 
     @MainActor init(_ player: TimelapsePlayer, from first: Int) {
         previousFrame = max(0, first - 1)
         firstFrame = first
         self.frames = player.frameCount
+        layerCount = player.sequence.document.layers.count
         speed = player.speed
         let sequence = player.sequence
         let interval = player.speed.drawingSeconds(steps: sequence.steps.count) / Double(max(1, player.frameCount))
@@ -281,7 +295,18 @@ private struct PlaybackLog {
         let strokes = mix.strokes
         let frames = player.frameCount
         last = (frame, strokes, render, timing.layersMS, timing.layersCPUMS, waited - render, planned, late)
-        if render > worst?.render ?? -1 { worst = (frame, render, mix, timing) }
+        let state = Self.appState
+        let thermal = ProcessInfo.processInfo.thermalState.rawValue
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let footprint = Self.footprintMiB
+        if state != "act" { inactiveFrames += 1 }
+        thermalMax = max(thermalMax, thermal)
+        lowPowerSeen = lowPowerSeen || lowPower
+        footprintMiB = footprint
+        if render > worst?.render ?? -1 {
+            worst = (frame, render, mix, timing)
+            worstState = state
+        }
         let mixText = mix.summary
         let kinds = mix.kinds
         let strokeTimes = timing.strokes
@@ -298,6 +323,8 @@ private struct PlaybackLog {
             (doc \(timing.documentMS, format: .fixed(precision: 1), privacy: .public) \
             layers \(timing.layersMS, format: .fixed(precision: 1), privacy: .public) \
             cpu \(timing.layersCPUMS, format: .fixed(precision: 1), privacy: .public) \
+            other \(timing.otherCPUMS, format: .fixed(precision: 1), privacy: .public) \
+            csw \(timing.switches, privacy: .public) \
             faults \(timing.faults, privacy: .public) pageins \(timing.pageins, privacy: .public) \
             headroom \(timing.headroomMiB, format: .fixed(precision: 0), privacy: .public)MiB \
             frame \(timing.frameMS, format: .fixed(precision: 1), privacy: .public)) \
@@ -305,8 +332,42 @@ private struct PlaybackLog {
             main=\(waited - render, format: .fixed(precision: 1), privacy: .public)ms \
             interval=\(planned, format: .fixed(precision: 1), privacy: .public)ms \
             total=\(total, format: .fixed(precision: 1), privacy: .public)ms \
-            late=\(late, format: .fixed(precision: 1), privacy: .public)ms
+            late=\(late, format: .fixed(precision: 1), privacy: .public)ms \
+            app=\(state, privacy: .public) thermal=\(thermal, privacy: .public) \
+            lowPower=\(lowPower, privacy: .public) \
+            footprint=\(footprint, format: .fixed(precision: 0), privacy: .public)MiB
             """)
+    }
+
+    /// The app's state: act (active), inact (inactive: dimmed or covered), bg.
+    @MainActor private static var appState: String {
+        #if os(watchOS)
+        switch WKApplication.shared().applicationState {
+        case .active: return "act"
+        case .inactive: return "inact"
+        case .background: return "bg"
+        @unknown default: return "?"
+        }
+        #else
+        switch UIApplication.shared.applicationState {
+        case .active: return "act"
+        case .inactive: return "inact"
+        case .background: return "bg"
+        @unknown default: return "?"
+        }
+        #endif
+    }
+
+    /// The app's memory as the system counts it against its limit, MiB.
+    private static var footprintMiB: Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
     func end(shownFrame: Int, completed: Bool) {
@@ -344,19 +405,25 @@ private struct PlaybackLog {
         func s(_ value: Double) -> String { String(format: "%.2f", value) }
         var lines = [
             "\(ended ?? "frame") \(last.frame)/\(frames) +\(last.strokes) st",
-            "render \(f(last.render)) cpu \(f(last.cpu))",
-            "main \(f(last.main)) late \(f(last.late))",
-            "time \(s(played))/\(s(plannedSeconds)) s ×\(s(ratio))",
-            "avg \(f(average)) max \(f(renderMax)) ms",
+            "render \(f(last.render)) cpu \(f(last.cpu)) late \(f(last.late))",
+            "time \(s(played))/\(s(plannedSeconds)) s ×\(s(ratio)) avg \(f(average))",
         ]
         if let worst {
             lines.append("worst f\(worst.frame) +\(worst.mix.strokes) st \(f(worst.render)) ms")
             lines.append(worst.mix.summary)
             let timing = worst.timing
-            lines.append("cpu \(f(timing.layersCPUMS)) flt \(timing.faults) pin \(timing.pageins) "
-                         + "free \(Int(timing.headroomMiB))M")
-            lines.append("strokes \(timing.strokes.strokes) in \(f(timing.strokes.totalMS)) ms")
-            lines.append("top \(f(timing.strokes.slowestMS)) \(timing.strokes.slowest)")
+            lines.append("cpu \(f(timing.layersCPUMS)) other \(f(timing.otherCPUMS)) csw \(timing.switches)")
+            lines.append("flt \(timing.faults) pin \(timing.pageins) free \(Int(timing.headroomMiB))M")
+            lines.append("\(worstState) inact \(inactiveFrames) th\(thermalMax) lp\(lowPowerSeen ? 1 : 0) "
+                         + "mem \(Int(startFootprintMiB))+\(Int(footprintMiB - startFootprintMiB))M")
+            // cb: composites built this playback; about one per frame means none was reused.
+            let cache = lastCounts.cacheMiB
+            let builds = lastCounts.compositeBuilds - (firstCounts ?? lastCounts).compositeBuilds
+            lines.append("ink \(Int(cache.inks)) lz \(Int(cache.compressed)) pt \(Int(cache.patches)) "
+                         + "cmp \(Int(cache.composite))M cb \(builds) L\(layerCount)")
+            lines.append("st \(timing.strokes.strokes) in \(f(timing.strokes.totalMS)) "
+                         + "top \(f(timing.strokes.slowestMS)) cpu \(f(timing.strokes.slowestCPUMS))")
+            lines.append(timing.strokes.slowest)
         }
         return lines.joined(separator: "\n")
     }
