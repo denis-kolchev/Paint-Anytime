@@ -10,9 +10,20 @@ nonisolated extension WatchBitmapRenderer {
         /// Keep replaced inks for Undo and Redo (`previousInks`). A cache that only plays
         /// forward, like the timelapse's, needs none of them.
         let keepsPreviousInks: Bool
+        /// Record Undo/Redo patches of each change (`recordPatches`). Off, a change costs
+        /// no crop and LZ4, and going back replays the layer (`TimelapseDebug.skipsPatches`).
+        let recordsPatches: Bool
+        /// Bytes of float inks kept before the least recently used are compressed; the
+        /// compressed ones keep a quarter of it. Every cache uses `inkByteLimit` but the
+        /// iPhone's timelapse: it composites every layer above the newest strokes each
+        /// frame, so a budget below those layers made each frame restore ~20 of them.
+        /// The timelapse renderer moves it with the memory left (`setInkBudget`).
+        private(set) var inkBudget: Int
 
-        init(keepsPreviousInks: Bool = true) {
+        init(keepsPreviousInks: Bool = true, recordsPatches: Bool = true, inkBudget: Int? = nil) {
             self.keepsPreviousInks = keepsPreviousInks
+            self.recordsPatches = recordsPatches
+            self.inkBudget = inkBudget ?? Self.inkByteLimit
         }
 
         var size: CGSize = .zero
@@ -53,7 +64,7 @@ nonisolated extension WatchBitmapRenderer {
             var access: UInt64
         }
         /// Compressed inks stay within a quarter of the live ink budget.
-        static var compressedByteLimit: Int { inkByteLimit / 4 }
+        private var compressedByteLimit: Int { inkBudget / 4 }
         private(set) var compressedInkHits = 0
         #if DEBUG
         /// `TimelapseDebug`: bytes held now, by kind.
@@ -62,7 +73,8 @@ nonisolated extension WatchBitmapRenderer {
              compressedInks.values.reduce(0) { $0 + $1.data.count },
              previousInks.reduce(0) { $0 + Self.bytes($1.ink) },
              patchBytes,
-             composite.map { $0.image.bytesPerRow * $0.image.height } ?? 0)
+             (composite.map { $0.image.bytesPerRow * $0.image.height } ?? 0)
+                + (upperComposite.map { $0.image.bytesPerRow * $0.image.height } ?? 0))
         }
         #endif
         /// Snapshots replaced by later commits, newest first. Undo and Redo return to one
@@ -112,9 +124,9 @@ nonisolated extension WatchBitmapRenderer {
         }
 
         /// Never evicts `layerID`, the ink just stored, so the cache never empties here.
-        private func evictInks(keeping layerID: UUID) {
+        private func evictInks(keeping layerID: UUID?) {
             var total = inks.values.reduce(0) { $0 + Self.bytes($1.ink) }
-            while total > Self.inkByteLimit,
+            while total > inkBudget,
                   let oldest = inks.keys.filter({ $0 != layerID })
                       .min(by: { inkAccess[$0, default: 0] < inkAccess[$1, default: 0] }),
                   let removed = inks.removeValue(forKey: oldest) {
@@ -147,7 +159,7 @@ nonisolated extension WatchBitmapRenderer {
                 bitsPerComponent: image.bitsPerComponent, bitsPerPixel: image.bitsPerPixel, bitmapInfo: image.bitmapInfo,
                 space: space, access: access)
             var total = compressedInks.values.reduce(0) { $0 + $1.data.count }
-            while total > Self.compressedByteLimit,
+            while total > compressedByteLimit,
                   let oldest = compressedInks.min(by: { $0.value.access < $1.value.access })?.key,
                   let removed = compressedInks.removeValue(forKey: oldest) {
                 total -= removed.data.count
@@ -191,9 +203,11 @@ nonisolated extension WatchBitmapRenderer {
             if isEdit, let previous = inks[layerID], previous.revisions != revisions {
                 pruneRedo(of: layerID, at: LayerState(previous.revisions), keeping: LayerState(revisions))
             }
-            // Patches are recorded either way; only the whole-ink fallback is optional.
+            // Patches are recorded either way (unless `recordsPatches` is off); only the
+            // whole-ink fallback is optional.
             if let previous = inks[layerID], previous.revisions != revisions, !patched,
-               !recordPatches(layerID: layerID, from: previous, to: revisions, ink: ink, isEdit: isEdit),
+               !(recordsPatches
+                 && recordPatches(layerID: layerID, from: previous, to: revisions, ink: ink, isEdit: isEdit)),
                keepsPreviousInks {
                 previousInks.removeAll { $0.layerID == layerID && $0.revisions == previous.revisions }
                 previousInks.insert((layerID, previous.revisions, previous.ink), at: 0)
@@ -247,6 +261,14 @@ nonisolated extension WatchBitmapRenderer {
         func releaseSpareCopies() {
             compressedInks.removeAll()
             previousInks.removeAll()
+        }
+
+        /// Sets the budget for float inks and, when it shrank, compresses the least recently
+        /// used inks down to it now rather than at the next store.
+        func setInkBudget(_ budget: Int) {
+            let shrinks = budget < inkBudget
+            inkBudget = max(1, budget)
+            if shrinks { evictInks(keeping: nil) }
         }
 
         fileprivate func retainLayers(_ ids: Set<UUID>) {
@@ -578,6 +600,10 @@ nonisolated extension WatchBitmapRenderer {
             let layers: [Layer]
         }
         fileprivate var composite: (key: CompositeKey, image: CGImage)?
+        /// The layers above the focus layer's clipping group, composited over transparency
+        /// (`render(focusLayerID:)`, the timelapse): a frame then needs the float ink of
+        /// the focus group only, instead of every layer above it as well.
+        fileprivate var upperComposite: (key: CompositeKey, image: CGImage)?
         /// Eraser regions survive layer rebuilds (Undo past retained snapshots, resizes).
         let masks = ErasureMaskCache()
         // The layered renderer must keep coverage between input events too.
@@ -848,6 +874,7 @@ nonisolated extension WatchBitmapRenderer {
         func clearCommittedImages() {
             inks.removeAll()
             composite = nil
+            upperComposite = nil
         }
 
         private(set) var replayedStrokeCount = 0
@@ -855,6 +882,8 @@ nonisolated extension WatchBitmapRenderer {
 
         fileprivate func didReplay(_ count: Int) { replayedStrokeCount += count }
         fileprivate func didBuildComposite() { compositeBuildCount += 1 }
+        private(set) var upperCompositeBuildCount = 0
+        fileprivate func didBuildUpperComposite() { upperCompositeBuildCount += 1 }
     }
 
     /// Layered frame: paper, the cached composite of lower layers, then each layer's
@@ -905,6 +934,26 @@ nonisolated extension WatchBitmapRenderer {
         let reusedComposite = RenderDiagnostics.measure(.composite) {
             reuseComposite(compositeKey, cache: cache, in: output, bounds: bounds)
         }
+        // The timelapse (`focusLayerID`, no live stroke or selection): the layers above the
+        // focus layer's clipping group are cached too, composited over transparency, so a
+        // frame draws one cached image instead of compositing each of them and needs no
+        // float ink of theirs. Layers blend source-over only (opacity, clipping groups
+        // composited whole), which is associative: the frame differs from the sequential
+        // one by 8-bit rounding where translucent layers overlap. The canvas never asks.
+        var upperStart = visible.count
+        if cache != nil, focusLayerID != nil, activeStroke == nil, selection == nil, prefixCount < visible.count {
+            upperStart = prefixCount + 1
+            while upperStart < visible.count, composited[upperStart].clipped { upperStart += 1 }
+        }
+        let upperKey = upperStart < visible.count
+            ? LayerCache.CompositeKey(background: .zero, layers: composited[upperStart...].map {
+                .init(id: $0.layer.id, revisions: $0.layer.strokes.map(\.geometryRevision),
+                      opacity: $0.layer.opacity, clipped: $0.clipped)
+            })
+            : nil
+        // Where layers are drawn: the frame, or from `upperStart` the upper composite being built.
+        var target = output
+        var upper: CGContext?
         // One-off renders of a save report their layers (`RenderProgress`); cached
         // canvas renders never run under one.
         // Only zoom tiles (regions with a cache) read blurs from the low-resolution source.
@@ -920,10 +969,10 @@ nonisolated extension WatchBitmapRenderer {
             guard let finished = group else { return }
             group = nil
             guard let image = finished.context.makeImage() else { return }
-            output.saveGState()
-            output.setAlpha(CGFloat(finished.opacity))
-            output.draw(image, in: bounds)
-            output.restoreGState()
+            target.saveGState()
+            target.setAlpha(CGFloat(finished.opacity))
+            target.draw(image, in: bounds)
+            target.restoreGState()
         }
         for (index, layer) in visible.enumerated() {
             defer { progress?.complete(RenderProgress.units(of: layer)) }
@@ -931,6 +980,16 @@ nonisolated extension WatchBitmapRenderer {
             if !isClipped { RenderDiagnostics.measure(.composite) { flushGroup() } }
             if index == prefixCount, !reusedComposite, let cache {
                 RenderDiagnostics.measure(.composite) { storeComposite(compositeKey, from: output, in: cache) }
+            }
+            if index == upperStart, let upperKey, let cache {
+                // `upperStart` starts a group, so nothing is pending in `group` here.
+                if let cached = cache.upperComposite, cached.key == upperKey {
+                    RenderDiagnostics.measure(.composite) { output.draw(cached.image, in: bounds) }
+                    break
+                }
+                guard let context = makeDisplayContext(width: output.width, height: output.height) else { return nil }
+                upper = context
+                target = context
             }
             if reusedComposite && index < prefixCount { continue }
             let revisions = layer.strokes.map(\.geometryRevision)
@@ -957,13 +1016,22 @@ nonisolated extension WatchBitmapRenderer {
                     context.draw(ink.image, in: bounds)
                     group = (context, layer.opacity)
                 } else {
-                    drawLayer(ink, opacity: layer.opacity, in: output, bounds: bounds)
+                    drawLayer(ink, opacity: layer.opacity, in: target, bounds: bounds)
                 }
                 return true
             }
             guard drawn else { return nil }
         }
         RenderDiagnostics.measure(.composite) { flushGroup() }
+        if let upper, let upperKey, let cache {
+            guard RenderDiagnostics.measure(.composite, { () -> Bool in
+                guard let image = upper.makeImage() else { return false }
+                cache.upperComposite = (upperKey, image)
+                cache.didBuildUpperComposite()
+                output.draw(image, in: bounds)
+                return true
+            }) else { return nil }
+        }
         if activeStroke == nil || !visible.contains(where: { $0.id == selectedLayerID }) || selection != nil {
             cache?.clearLive()
         }
@@ -1160,6 +1228,7 @@ nonisolated extension WatchBitmapRenderer {
         if cache.size != size || cache.scale != scale || cache.origin != origin || cache.isRegion != isRegion {
             cache.inks.removeAll()
             cache.composite = nil
+            cache.upperComposite = nil
             cache.clearLive()
         }
         cache.size = size

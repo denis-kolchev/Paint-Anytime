@@ -26,7 +26,7 @@ final class TimelapsePlayer: ObservableObject {
     let sequence: TimelapseSequence
     let canvasSize: CGSize
     private let scale: CGFloat
-    private let renderer = TimelapseRenderer()
+    private let renderer: TimelapseRenderer
     private var playback: Task<Void, Never>?
     private var scrubbing: Task<Void, Never>?
     private var requestedFrame: Int?
@@ -38,6 +38,9 @@ final class TimelapsePlayer: ObservableObject {
     /// `TimelapseDebug`: the readout drawn over the timelapse (`TimelapseDebugPanel`).
     /// Not published: the panel polls it, so it never adds an update to playback.
     private(set) var debugOverlay = ""
+    /// `TimelapseDebug` switches this player was made with (`½`, `noP`): the panel shows
+    /// these, not the current settings, which apply only to a new player.
+    private(set) var debugFlags = ""
     /// The rendered frame's size in pixels, for the log.
     var debugRasterPixels: (width: Int, height: Int) {
         (Int((canvasSize.width * scale).rounded(.up)), Int((canvasSize.height * scale).rounded(.up)))
@@ -56,7 +59,16 @@ final class TimelapsePlayer: ObservableObject {
         sequence = TimelapseSequence(document: document, frameLimit: frameLimit)
         self.speed = speed
         canvasSize = document.size(fallback: fallbackSize)
-        scale = min(screenScale, screenPixels / max(1, max(canvasSize.width, canvasSize.height)))
+        let fitted = min(screenScale, screenPixels / max(1, max(canvasSize.width, canvasSize.height)))
+        #if DEBUG
+        let half = TimelapseDebug.halfResolution, skipsPatches = TimelapseDebug.skipsPatches
+        scale = half ? fitted / 2 : fitted
+        renderer = TimelapseRenderer(recordsPatches: !skipsPatches)
+        debugFlags = (half ? " ½" : "") + (skipsPatches ? " noP" : "")
+        #else
+        scale = fitted
+        renderer = TimelapseRenderer()
+        #endif
     }
 
     /// Starts playing on first appearance; a drawing with nothing to play shows its paper.
@@ -221,8 +233,14 @@ private struct PlaybackLog {
     private var lateTotal = 0.0
     private var firstCounts: TimelapseRenderer.Timing?
     private var lastCounts = TimelapseRenderer.Timing()
+    /// Where the last frame's layer time went, and where the worst frame's went.
+    private var lastBreakdown = ""
+    private var worstBreakdown = ""
     private let frames: Int
     private let layerCount: Int
+    /// Device, raster, speed, frames, stride and interval, for the panel: one screenshot
+    /// compares the watch and the iPhone without the console.
+    private let setup: String
     /// The last frame's numbers, for the on-screen readout.
     private var last = (frame: 0, strokes: 0, render: 0.0, layers: 0.0, cpu: 0.0, main: 0.0, interval: 0.0,
                         late: 0.0)
@@ -256,6 +274,9 @@ private struct PlaybackLog {
         let canvas = player.canvasSize
         let frames = player.frameCount
         let speedName = player.speed.rawValue
+        setup = "\(Self.machine) \(pixels.width)x\(pixels.height)px \(speedName)x "
+            + "fr \(frames) s\(stride) \(String(format: "%.1f", interval * 1000 * Double(stride)))ms"
+            + player.debugFlags
         Self.logger.notice("""
             [Timelapse] start device=\(Self.machine, privacy: .public) \
             from=\(first, privacy: .public) frames=\(frames, privacy: .public) \
@@ -277,7 +298,9 @@ private struct PlaybackLog {
         if player.speed != speed { speedChanged = true }
         let timing = timing ?? TimelapseRenderer.Timing()
         if firstCounts == nil { firstCounts = timing }
+        let previousCounts = lastCounts
         lastCounts = timing
+        lastBreakdown = Self.breakdown(timing, since: previousCounts)
         let render = timing.documentMS + timing.layersMS + timing.frameMS
         let waited = Self.ms(returned - started)
         let total = Self.ms(woke - started)
@@ -306,6 +329,7 @@ private struct PlaybackLog {
         if render > worst?.render ?? -1 {
             worst = (frame, render, mix, timing)
             worstState = state
+            worstBreakdown = lastBreakdown
         }
         let mixText = mix.summary
         let kinds = mix.kinds
@@ -406,11 +430,14 @@ private struct PlaybackLog {
         var lines = [
             "\(ended ?? "frame") \(last.frame)/\(frames) +\(last.strokes) st",
             "render \(f(last.render)) cpu \(f(last.cpu)) late \(f(last.late))",
+            lastBreakdown,
             "time \(s(played))/\(s(plannedSeconds)) s ×\(s(ratio)) avg \(f(average))",
+            setup,
         ]
         if let worst {
             lines.append("worst f\(worst.frame) +\(worst.mix.strokes) st \(f(worst.render)) ms")
             lines.append(worst.mix.summary)
+            lines.append(worstBreakdown)
             let timing = worst.timing
             lines.append("cpu \(f(timing.layersCPUMS)) other \(f(timing.otherCPUMS)) csw \(timing.switches)")
             lines.append("flt \(timing.faults) pin \(timing.pageins) free \(Int(timing.headroomMiB))M")
@@ -419,13 +446,27 @@ private struct PlaybackLog {
             // cb: composites built this playback; about one per frame means none was reused.
             let cache = lastCounts.cacheMiB
             let builds = lastCounts.compositeBuilds - (firstCounts ?? lastCounts).compositeBuilds
-            lines.append("ink \(Int(cache.inks)) lz \(Int(cache.compressed)) pt \(Int(cache.patches)) "
-                         + "cmp \(Int(cache.composite))M cb \(builds) L\(layerCount)")
+            lines.append("ink \(Int(cache.inks))/\(Int(lastCounts.inkBudgetMiB)) lz \(Int(cache.compressed)) pt \(Int(cache.patches)) "
+                         + "cmp \(Int(cache.composite))M cb \(builds) "
+                         + "ub \(lastCounts.upperBuilds - (firstCounts ?? lastCounts).upperBuilds) L\(layerCount)")
             lines.append("st \(timing.strokes.strokes) in \(f(timing.strokes.totalMS)) "
                          + "top \(f(timing.strokes.slowestMS)) cpu \(f(timing.strokes.slowestCPUMS))")
             lines.append(timing.strokes.slowest)
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// `ink` producing the layers' inks without their new strokes (`st`), `comp`
+    /// compositing them, `etc` the rest of the render (frame document, paper, cache keys,
+    /// canvas frame), `rp` strokes replayed and `lzh` compressed inks restored this frame.
+    private static func breakdown(_ timing: TimelapseRenderer.Timing, since previous: TimelapseRenderer.Timing) -> String {
+        func f(_ value: Double) -> String { String(format: "%.1f", value) }
+        let replayed = max(0, timing.replayedStrokes - previous.replayedStrokes)
+        let restored = max(0, timing.compressedInkHits - previous.compressedInkHits)
+        return "ink \(f(max(0, timing.committedMS - timing.strokes.totalMS))) st \(f(timing.strokes.totalMS)) "
+            + "comp \(f(timing.compositeMS)) "
+            + "etc \(f(max(0, timing.layersMS - timing.committedMS - timing.compositeMS) + timing.documentMS + timing.frameMS)) "
+            + "rp \(replayed) lzh \(restored)"
     }
 
     private static func ms(_ duration: Duration) -> Double {

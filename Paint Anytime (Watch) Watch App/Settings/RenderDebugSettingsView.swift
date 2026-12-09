@@ -88,6 +88,8 @@ final class RenderDebugSettings: ObservableObject {
 /// Changes apply from the next rendered frame; draw on the canvas to compare.
 struct RenderDebugSettingsView: View {
     @ObservedObject private var settings = RenderDebugSettings.shared
+    @AppStorage(TimelapseDebug.halfResolutionKey) private var timelapseHalfResolution = false
+    @AppStorage(TimelapseDebug.skipsPatchesKey) private var timelapseSkipsPatches = false
 
     var body: some View {
         List {
@@ -99,6 +101,18 @@ struct RenderDebugSettingsView: View {
                 Text(verbatim: TimelapseDebug.isEnabled
                      ? "Timelapse measurement build: only the timelapse timing panel is drawn, over the playing timelapse. Off: hidden."
                      : "Off: no debug panel is drawn anywhere — speed HUD, gallery tap and transition timelines, layout editor touches.")
+            }
+            if TimelapseDebug.isEnabled {
+                Section {
+                    Toggle(isOn: $timelapseHalfResolution) {
+                        Text(verbatim: "Timelapse: half resolution")
+                    }
+                    Toggle(isOn: $timelapseSkipsPatches) {
+                        Text(verbatim: "Timelapse: no Undo patches")
+                    }
+                } footer: {
+                    Text(verbatim: "Measurement only; applies when a timelapse is opened next. The panel's setup line shows ½ and noP.")
+                }
             }
             Section {
                 Toggle(isOn: $settings.showsTutorialSamples) {

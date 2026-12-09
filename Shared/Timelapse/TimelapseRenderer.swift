@@ -1,19 +1,72 @@
 import CoreGraphics
 import Dispatch
 import Foundation
+import os
 #if DEBUG
 import Darwin
-import os
 #endif
 
 /// Renders timelapse frames off the main actor. Its own layer cache is kept from frame to
 /// frame, so playing forward appends only the strokes new to each frame; going back
 /// replays the layers that shrank.
 actor TimelapseRenderer {
-    /// Plays forward: no Undo copies of whole inks (`previousInks`). The ink budget stays
-    /// the canvas's: every frame composites all layers, so a budget below their inks made
-    /// each frame compress and restore layers in turn (~190 ms of CPU per frame on the watch).
-    private let layers = WatchBitmapRenderer.LayerCache(keepsPreviousInks: false)
+    /// Plays forward: no Undo copies of whole inks (`previousInks`). Frames reuse the
+    /// composites below and above the focus layer (`render(focusLayerID:)`); the ink
+    /// budget follows the memory left (`inkBudget(pressured:)`).
+    private let layers: WatchBitmapRenderer.LayerCache
+    /// The system's memory warnings for this renderer's cache (the canvas's renderers have
+    /// their own, `WatchArtworkRenderer.memoryPressure`).
+    private let memoryPressure: DispatchSourceMemoryPressure
+    /// After a memory warning the ink budget stays small for the rest of the playback.
+    private var pressured = false
+
+    /// `recordsPatches`: off only for the `TimelapseDebug.skipsPatches` measurement.
+    init(recordsPatches: Bool = true) {
+        layers = WatchBitmapRenderer.LayerCache(keepsPreviousInks: false, recordsPatches: recordsPatches,
+                                                inkBudget: Self.inkBudget(pressured: false))
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical],
+                                                             queue: .global(qos: .userInitiated))
+        memoryPressure = source
+        source.setEventHandler { [weak self, weak source] in
+            guard let event = source?.data else { return }
+            let critical = event.contains(.critical)
+            Task { await self?.relieveMemoryPressure(critical: critical) }
+        }
+        source.resume()
+    }
+
+    deinit {
+        memoryPressure.cancel()
+    }
+
+    /// Warning: drop the copies that only save work later and shrink the float inks to
+    /// the small budget now. Critical: drop the inks too; layers replay as frames need them.
+    private func relieveMemoryPressure(critical: Bool) {
+        pressured = true
+        layers.releaseSpareCopies()
+        layers.setInkBudget(Self.inkBudget(pressured: true))
+        if critical { layers.releaseInks() }
+    }
+
+    /// Float inks (16 B/px) the timelapse keeps uncompressed, read again before each frame
+    /// so it follows the memory left. A frame needs the float inks of the focus layer's
+    /// clipping group (the layers above it come from `upperComposite`); the others only
+    /// save a restore when the focus moves. Below the inks a frame needed, each frame
+    /// restored ~20 of 24 layers from LZ4 (iPhone 15 Pro Max: ~100 ms of a 110 ms frame,
+    /// 2026-12-09). The iPhone leaves the app gigabytes: a quarter of what is free now, up
+    /// to 512 MB, never below the canvas's budget. The watch keeps the canvas's budget.
+    /// After a memory warning: half the canvas's budget everywhere.
+    nonisolated static func inkBudget(pressured: Bool) -> Int {
+        let canvas = WatchBitmapRenderer.LayerCache.inkByteLimit
+        if pressured { return canvas / 2 }
+        #if os(iOS) && !targetEnvironment(simulator)
+        let ceiling = 512 * 1024 * 1024
+        let share = Int(Double(os_proc_available_memory()) * 0.25)
+        return max(canvas, min(ceiling, share))
+        #else
+        return canvas
+        #endif
+    }
 
     #if DEBUG
     /// `TimelapseDebug`: where the last `render` spent its time, and the layer cache's
@@ -22,8 +75,14 @@ actor TimelapseRenderer {
         var documentMS = 0.0
         var layersMS = 0.0
         var frameMS = 0.0
+        /// Inside `layersMS`: producing each layer's ink (its new strokes included,
+        /// `strokes.totalMS`) and compositing the layers into the frame.
+        var committedMS = 0.0
+        var compositeMS = 0.0
         var replayedStrokes = 0
         var compositeBuilds = 0
+        /// Composites of the layers above the focus built so far (`upperComposite`).
+        var upperBuilds = 0
         var compressedInkHits = 0
         /// Strokes drawn for this frame, their time, and the slowest one (`StrokeTimings`).
         var strokes = StrokeTimings.Summary()
@@ -43,6 +102,8 @@ actor TimelapseRenderer {
         /// The layer cache's memory after the frame, MiB: current inks, compressed inks,
         /// Undo copies, Undo/Redo patches, composite.
         var cacheMiB = (inks: 0.0, compressed: 0.0, previous: 0.0, patches: 0.0, composite: 0.0)
+        /// The layer cache's budget for float inks, MiB (`inkBudget`).
+        var inkBudgetMiB = 0.0
     }
 
     /// The app's page faults and page-ins so far.
@@ -64,6 +125,11 @@ actor TimelapseRenderer {
         func mib(_ value: Int) -> Double { Double(value) / 1_048_576 }
         return (mib(bytes.inks), mib(bytes.compressed), mib(bytes.previous), mib(bytes.patches),
                 mib(bytes.composite))
+    }
+
+    /// `RenderDiagnostics` totals of the ink and composite spans so far, ns.
+    nonisolated private static func spanTotals() -> (committed: UInt64, composite: UInt64) {
+        (RenderDiagnostics.shared.totalNS(.committed), RenderDiagnostics.shared.totalNS(.composite))
     }
 
     /// CPU time of the whole app so far, every thread, ms.
@@ -103,6 +169,7 @@ actor TimelapseRenderer {
         let measuring = TimelapseDebug.isEnabled
         let started = measuring ? DispatchTime.now().uptimeNanoseconds : 0
         #endif
+        layers.setInkBudget(Self.inkBudget(pressured: pressured))
         let document = sequence.document(atFrame: frame)
         #if DEBUG
         let built = measuring ? DispatchTime.now().uptimeNanoseconds : 0
@@ -113,6 +180,7 @@ actor TimelapseRenderer {
         let cpuStarted = measuring ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
         let eventsStarted = measuring ? Self.taskEvents() : (faults: 0, pageins: 0, switches: 0)
         let processStarted = measuring ? Self.processCPUMS() : 0
+        let spansStarted = measuring ? Self.spanTotals() : (committed: 0, composite: 0)
         #endif
         let layered = WatchBitmapRenderer.render(document: document, size: size, scale: scale,
                                                  cache: layers, checkerboard: true,
@@ -123,6 +191,8 @@ actor TimelapseRenderer {
         let cpuMS = measuring ? Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStarted) / 1e6 : 0
         let events = measuring ? Self.taskEvents() : (faults: 0, pageins: 0, switches: 0)
         let processMS = measuring ? Self.processCPUMS() - processStarted : 0
+        let spansEnded = measuring ? Self.spanTotals() : (committed: 0, composite: 0)
+        func spanMS(_ end: UInt64, _ start: UInt64) -> Double { end >= start ? Double(end - start) / 1e6 : 0 }
         #endif
         guard let image = layered, !Task.isCancelled else { return nil }
         #if DEBUG
@@ -133,8 +203,11 @@ actor TimelapseRenderer {
                 lastTiming = Timing(documentMS: Double(built - started) / 1e6,
                                     layersMS: Double(rendered - built) / 1e6,
                                     frameMS: Double(ended - rendered) / 1e6,
+                                    committedMS: spanMS(spansEnded.committed, spansStarted.committed),
+                                    compositeMS: spanMS(spansEnded.composite, spansStarted.composite),
                                     replayedStrokes: layers.replayedStrokeCount,
                                     compositeBuilds: layers.compositeBuildCount,
+                                    upperBuilds: layers.upperCompositeBuildCount,
                                     compressedInkHits: layers.compressedInkHits,
                                     strokes: strokes,
                                     layersCPUMS: cpuMS,
@@ -143,7 +216,8 @@ actor TimelapseRenderer {
                                     switches: events.switches - eventsStarted.switches,
                                     otherCPUMS: max(0, processMS - cpuMS),
                                     headroomMiB: Double(os_proc_available_memory()) / 1_048_576,
-                                    cacheMiB: Self.mebibytes(layers.debugBytes))
+                                    cacheMiB: Self.mebibytes(layers.debugBytes),
+                                    inkBudgetMiB: Double(layers.inkBudget) / 1_048_576)
             }
         }
         #endif

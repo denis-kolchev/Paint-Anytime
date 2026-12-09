@@ -25,6 +25,23 @@ nonisolated enum TimelapseDebug {
     #else
     static let isEnabled = false
     #endif
+
+    /// Measurement switches, kept per device; a player reads them when it opens, so a
+    /// change applies the next time the timelapse is opened. The panel's setup line
+    /// shows them (`½`, `noP`). The exported file never uses them. The keys exist in
+    /// every build (the watch's Render debug screen compiles in Release); only debug
+    /// builds read them.
+    static let halfResolutionKey = "timelapseDebug.halfResolution"
+    static let skipsPatchesKey = "timelapseDebug.skipsPatches"
+
+    #if DEBUG
+
+    /// Frames rendered at half the scale (a quarter of the pixels), shown stretched.
+    static var halfResolution: Bool { UserDefaults.standard.bool(forKey: halfResolutionKey) }
+    /// The player's layer cache records no Undo/Redo patches (crop + LZ4 of the new
+    /// strokes' area, twice per frame); scrubbing back replays the layers instead.
+    static var skipsPatches: Bool { UserDefaults.standard.bool(forKey: skipsPatchesKey) }
+    #endif
 }
 
 /// Latency optimizations of the live stroke. All ship on; in debug builds the
@@ -684,6 +701,12 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock(); defer { lock.unlock() }
         return body()
+    }
+
+    /// Running total of `span`, ns, for a caller timing its own work by difference
+    /// (`TimelapseDebug`). The canvas HUD's `snapshot()` resets it.
+    func totalNS(_ span: RenderSpan) -> UInt64 {
+        locked { spans[span.rawValue].total }
     }
 
     func snapshot() -> String {
