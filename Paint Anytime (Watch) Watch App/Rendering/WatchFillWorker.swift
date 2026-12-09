@@ -21,7 +21,7 @@ actor WatchFillWorker {
         let prepared = ProcessInfo.processInfo.systemUptime
         let result = WatchBitmapRenderer.floodFill(image: image, scale: 2, point: point, style: style, workspace: workspace)
         #if DEBUG
-        print("Fill: layer \((prepared - start) * 1000) ms, region \((ProcessInfo.processInfo.systemUptime - prepared) * 1000) ms, rectangles \(result?.fillRects?.count ?? 0)")
+        if !TimelapseDebug.isEnabled { print("Fill: layer \((prepared - start) * 1000) ms, region \((ProcessInfo.processInfo.systemUptime - prepared) * 1000) ms, rectangles \(result?.fillRects?.count ?? 0)") }
         #endif
         return result
     }

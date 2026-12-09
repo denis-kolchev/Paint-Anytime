@@ -603,11 +603,14 @@ struct ContentView: View {
         // Debug builds: the transition timeline, above the canvas and the gallery,
         // with the gallery tap/Back panel stacked on top of it.
         .overlay(alignment: .bottom) {
-            VStack(spacing: 2) {
-                #if DEBUG
-                WatchGalleryTapHUD()
-                #endif
-                MenuGalleryTransitionHUD()
+            // Hidden while the timelapse is measured: its panel is in the timelapse page.
+            if !TimelapseDebug.isEnabled {
+                VStack(spacing: 2) {
+                    #if DEBUG
+                    WatchGalleryTapHUD()
+                    #endif
+                    MenuGalleryTransitionHUD()
+                }
             }
         }
         .onAppear {

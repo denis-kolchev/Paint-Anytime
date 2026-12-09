@@ -249,6 +249,23 @@ nonisolated enum WatchBitmapRenderer {
             if cullsOutside, !mayDraw(stroke, in: bounds) { continue }
             context.saveGState()
             defer { context.restoreGState() }
+            #if DEBUG
+            // `TimelapseDebug`: this stroke's time, while the timelapse renderer records.
+            let strokeStarted = StrokeTimings.shared.isRecording ? DispatchTime.now().uptimeNanoseconds : 0
+            defer {
+                if strokeStarted != 0 {
+                    let ms = Double(DispatchTime.now().uptimeNanoseconds - strokeStarted) / 1e6
+                    StrokeTimings.shared.record(ms) {
+                        let rasterPixels = max(1, Int(width) * Int(height))
+                        let area = pixelArea(of: stroke, origin: origin, scale: scale,
+                                             width: Int(width), height: Int(height))?.count ?? 0
+                        let kind = stroke.raster != nil ? "image" : "\(stroke.style.instrument)"
+                        return "\(kind)\(stroke.locksTransparency ? " lk" : "") "
+                            + "\(stroke.points.count)p er\(stroke.erasures.count) \(area * 100 / rasterPixels)%"
+                    }
+                }
+            }
+            #endif
             var erasure: CGContext?
             // Erasers wholly outside the raster leave the mask white: no mask, no clip.
             if !stroke.erasures.isEmpty, !cullsOutside || stroke.erasures.contains(where: {
@@ -299,36 +316,72 @@ nonisolated enum WatchBitmapRenderer {
             // This preserves even partially transparent edges across repeated strokes.
             // Evaluate translucent fill overlap against the ink rendered at this
             // exact scale, rather than baking a correction at the flood-fill scale.
+            //
+            // Both passes cover only the pixels the stroke may reach (`pixelArea`), not the
+            // whole raster: two passes over every pixel per stroke made each alpha-locked
+            // stroke cost ~0.7 s on the watch (Debug), 10 s per timelapse frame of them.
             let fillAlpha = min(1, max(0, stroke.style.color.w * stroke.style.effectiveOpacity))
             var fillBaseAlpha: [Float] = []
+            var fillArea: PixelArea?
             if stroke.style.instrument == .fill, fillAlpha > 0, fillAlpha < 1,
-               !stroke.locksTransparency, let data = context.data {
+               !stroke.locksTransparency, let data = context.data,
+               let area = pixelArea(of: stroke, origin: origin, scale: scale,
+                                    width: context.width, height: context.height) {
+                fillArea = area
                 let pixels = data.assumingMemoryBound(to: Float.self)
                 let stride = context.bytesPerRow / MemoryLayout<Float>.size
-                let color = [stroke.style.color.x, stroke.style.color.y, stroke.style.color.z]
-                fillBaseAlpha.reserveCapacity(context.width * context.height)
-                for y in 0..<context.height { for x in 0..<context.width {
-                    let i = y * stride + x * 4
-                    let alpha = pixels[i + 3]
-                    let matches = (0..<3).allSatisfy {
-                        abs(pixels[i + $0] - color[$0] * alpha) <= 2 / 255.0
+                let red = stroke.style.color.x, green = stroke.style.color.y, blue = stroke.style.color.z
+                let tolerance: Float = 2 / 255.0
+                fillBaseAlpha = [Float](unsafeUninitializedCapacity: area.count) { buffer, count in
+                    var k = 0
+                    for y in area.rows {
+                        var i = y * stride + area.columns.lowerBound * 4
+                        for _ in area.columns {
+                            let alpha = pixels[i + 3]
+                            let matches = abs(pixels[i] - red * alpha) <= tolerance
+                                && abs(pixels[i + 1] - green * alpha) <= tolerance
+                                && abs(pixels[i + 2] - blue * alpha) <= tolerance
+                            buffer[k] = matches ? alpha : -1
+                            k += 1
+                            i += 4
+                        }
                     }
-                    fillBaseAlpha.append(matches ? alpha : -1)
-                } }
+                    count = k
+                }
             }
             var lockedAlpha: [Float] = []
+            var lockedArea: PixelArea?
             if stroke.locksTransparency, let data = context.data {
                 if stroke.style.instrument == .eraser { continue }
-                let pixels = data.assumingMemoryBound(to: Float.self)
-                let stride = context.bytesPerRow / MemoryLayout<Float>.size
-                lockedAlpha.reserveCapacity(context.width * context.height)
-                for y in 0..<context.height { for x in 0..<context.width {
-                    let i = y * stride + x * 4
-                    let alpha = pixels[i + 3]
-                    lockedAlpha.append(alpha)
-                    for c in 0..<3 { pixels[i + c] = alpha > 0 ? pixels[i + c] / alpha : 0 }
-                    pixels[i + 3] = 1
-                } }
+                if let area = pixelArea(of: stroke, origin: origin, scale: scale,
+                                        width: context.width, height: context.height) {
+                    lockedArea = area
+                    let pixels = data.assumingMemoryBound(to: Float.self)
+                    let stride = context.bytesPerRow / MemoryLayout<Float>.size
+                    lockedAlpha = [Float](unsafeUninitializedCapacity: area.count) { buffer, count in
+                        var k = 0
+                        for y in area.rows {
+                            var i = y * stride + area.columns.lowerBound * 4
+                            for _ in area.columns {
+                                let alpha = pixels[i + 3]
+                                buffer[k] = alpha
+                                if alpha > 0 {
+                                    pixels[i] /= alpha
+                                    pixels[i + 1] /= alpha
+                                    pixels[i + 2] /= alpha
+                                } else {
+                                    pixels[i] = 0
+                                    pixels[i + 1] = 0
+                                    pixels[i + 2] = 0
+                                }
+                                pixels[i + 3] = 1
+                                k += 1
+                                i += 4
+                            }
+                        }
+                        count = k
+                    }
+                }
             }
             // Also tolerate separately edited copies with a shared ID.
             let cached = geometry[stroke.id].flatMap {
@@ -366,31 +419,48 @@ nonisolated enum WatchBitmapRenderer {
                     context.restoreGState()
                 }
             }
-            if !fillBaseAlpha.isEmpty, let data = context.data {
+            if let area = fillArea, !fillBaseAlpha.isEmpty, let data = context.data {
                 let pixels = data.assumingMemoryBound(to: Float.self)
                 let stride = context.bytesPerRow / MemoryLayout<Float>.size
-                for y in 0..<context.height { for x in 0..<context.width {
-                    let i = y * stride + x * 4
-                    let before = fillBaseAlpha[y * context.width + x]
-                    let after = pixels[i + 3]
-                    guard before > 0, before < 1, after > before else { continue }
-                    let added = max(0, (after - before) / (1 - before))
-                    // Sum edge coverage, capped at the intended opacity. This
-                    // closes the seam without applying a second coat to the ink.
-                    let alpha = max(before, min(fillAlpha, before + added))
-                    for channel in 0..<3 { pixels[i + channel] *= alpha / after }
-                    pixels[i + 3] = alpha
-                } }
+                fillBaseAlpha.withUnsafeBufferPointer { base in
+                    var k = 0
+                    for y in area.rows {
+                        var i = y * stride + area.columns.lowerBound * 4
+                        for _ in area.columns {
+                            defer { k += 1; i += 4 }
+                            let before = base[k]
+                            let after = pixels[i + 3]
+                            guard before > 0, before < 1, after > before else { continue }
+                            let added = max(0, (after - before) / (1 - before))
+                            // Sum edge coverage, capped at the intended opacity. This
+                            // closes the seam without applying a second coat to the ink.
+                            let alpha = max(before, min(fillAlpha, before + added))
+                            pixels[i] *= alpha / after
+                            pixels[i + 1] *= alpha / after
+                            pixels[i + 2] *= alpha / after
+                            pixels[i + 3] = alpha
+                        }
+                    }
+                }
             }
-            if !lockedAlpha.isEmpty, let data = context.data {
+            if let area = lockedArea, !lockedAlpha.isEmpty, let data = context.data {
                 let pixels = data.assumingMemoryBound(to: Float.self)
                 let stride = context.bytesPerRow / MemoryLayout<Float>.size
-                for y in 0..<context.height { for x in 0..<context.width {
-                    let i = y * stride + x * 4
-                    let alpha = lockedAlpha[y * context.width + x]
-                    for c in 0..<3 { pixels[i + c] *= alpha }
-                    pixels[i + 3] = alpha
-                } }
+                lockedAlpha.withUnsafeBufferPointer { locked in
+                    var k = 0
+                    for y in area.rows {
+                        var i = y * stride + area.columns.lowerBound * 4
+                        for _ in area.columns {
+                            let alpha = locked[k]
+                            pixels[i] *= alpha
+                            pixels[i + 1] *= alpha
+                            pixels[i + 2] *= alpha
+                            pixels[i + 3] = alpha
+                            k += 1
+                            i += 4
+                        }
+                    }
+                }
             }
         }
         guard let image = context.makeImage() else { return nil }
@@ -404,6 +474,33 @@ nonisolated enum WatchBitmapRenderer {
     /// antialiasing add under 2 pt, and one more point covers any pixel rounding.
     static func mayDraw(_ stroke: Stroke, in rect: CGRect, transform: CGAffineTransform? = nil) -> Bool {
         reach(of: stroke, transform: transform).intersects(rect)
+    }
+
+    /// Pixels of a raster, columns and rows from the top-left as in a context's memory.
+    struct PixelArea {
+        let columns: Range<Int>
+        let rows: Range<Int>
+        var count: Int { columns.count * rows.count }
+    }
+
+    /// The pixels of a `width` × `height` raster `stroke` may change (`reach`), for passes
+    /// that would otherwise visit every pixel; nil when it misses the raster. The raster's
+    /// top-left pixel is canvas point `origin` (as in `renderInk`).
+    static func pixelArea(of stroke: Stroke, origin: CGPoint, scale: CGFloat,
+                          width: Int, height: Int) -> PixelArea? {
+        let reach = Self.reach(of: stroke)
+        guard !reach.isNull, reach.minX.isFinite, reach.minY.isFinite, reach.maxX.isFinite,
+              reach.maxY.isFinite, width > 0, height > 0 else { return nil }
+        // Clamped before conversion: a huge reach must not overflow Int.
+        func pixel(_ point: CGFloat, from start: CGFloat, limit: Int, rounding: FloatingPointRoundingRule) -> Int {
+            Int(min(max(((point - start) * scale).rounded(rounding), 0), CGFloat(limit)))
+        }
+        let left = pixel(reach.minX, from: origin.x, limit: width, rounding: .down)
+        let right = pixel(reach.maxX, from: origin.x, limit: width, rounding: .up)
+        let top = pixel(reach.minY, from: origin.y, limit: height, rounding: .down)
+        let bottom = pixel(reach.maxY, from: origin.y, limit: height, rounding: .up)
+        guard left < right, top < bottom else { return nil }
+        return PixelArea(columns: left..<right, rows: top..<bottom)
     }
 
     /// Canvas points `stroke` may change; null for a stroke that draws nothing. See `mayDraw`.
@@ -692,3 +789,54 @@ nonisolated enum WatchBitmapRenderer {
     }
 
 }
+
+#if DEBUG
+/// `TimelapseDebug`: per-stroke times from `renderInk` while the timelapse renderer
+/// records (`begin` … `end`), to name the stroke a slow frame spent its time on.
+nonisolated final class StrokeTimings: @unchecked Sendable {
+    static let shared = StrokeTimings()
+
+    struct Summary: Sendable {
+        var strokes = 0
+        var totalMS = 0.0
+        var slowestMS = 0.0
+        var slowest = ""
+    }
+
+    private let lock = NSLock()
+    private var recording = false
+    private var summary = Summary()
+
+    var isRecording: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return recording
+    }
+
+    func begin() {
+        lock.lock()
+        recording = true
+        summary = Summary()
+        lock.unlock()
+    }
+
+    func end() -> Summary {
+        lock.lock()
+        defer { lock.unlock() }
+        recording = false
+        return summary
+    }
+
+    func record(_ ms: Double, _ describe: () -> String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard recording else { return }
+        summary.strokes += 1
+        summary.totalMS += ms
+        if ms > summary.slowestMS {
+            summary.slowestMS = ms
+            summary.slowest = describe()
+        }
+    }
+}
+#endif

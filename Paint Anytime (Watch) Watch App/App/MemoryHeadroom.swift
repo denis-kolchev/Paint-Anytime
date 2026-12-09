@@ -10,6 +10,8 @@ nonisolated enum MemoryHeadroom {
                                        category: "memory")
 
     static func log(_ stage: StaticString) {
+        // Debug builds measuring the timelapse keep the console to that.
+        guard !TimelapseDebug.isEnabled else { return }
         let headroom = Double(os_proc_available_memory()) / 1_048_576
         let footprint = Double(physicalFootprint()) / 1_048_576
         logger.notice("""

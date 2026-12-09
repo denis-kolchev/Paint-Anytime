@@ -563,7 +563,8 @@ struct WatchCanvasView: View {
                 if fillRequestID != nil { ProgressView().allowsHitTesting(false) }
             }
             .overlay(alignment: renderDebug.hudPosition.alignment) {
-                if RenderDebug.isEnabled, renderDebug.showsDebugInfo, renderDebug.showsHUD, rendersArtwork {
+                if RenderDebug.isEnabled, !TimelapseDebug.isEnabled, renderDebug.showsDebugInfo, renderDebug.showsHUD,
+                   rendersArtwork {
                     RenderDebugOverlay()
                         .padding(renderDebug.hudPosition.insets)
                 }

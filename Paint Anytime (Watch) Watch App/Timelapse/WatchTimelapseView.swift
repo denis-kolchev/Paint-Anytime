@@ -13,6 +13,9 @@ struct WatchTimelapseView: View {
     @StateObject private var player: TimelapsePlayer
     @FocusState private var crownFocused: Bool
     @Environment(\.displayScale) private var displayScale
+    #if DEBUG
+    @ObservedObject private var renderDebug = RenderDebugSettings.shared
+    #endif
 
     init(document: CanvasDocument, viewportSize: CGSize) {
         let screenScale = WKInterfaceDevice.current().screenScale
@@ -28,6 +31,15 @@ struct WatchTimelapseView: View {
         VStack(spacing: 6) {
             picture
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                #if DEBUG
+                // `TimelapseDebug`: the playback timing over the picture; ⋯ → Render debug →
+                // Debug info on screen hides it.
+                .overlay(alignment: .top) {
+                    if TimelapseDebug.isEnabled, renderDebug.showsDebugInfo {
+                        TimelapseDebugPanel(player: player)
+                    }
+                }
+                #endif
                 .contentShape(Rectangle())
                 .onTapGesture { player.togglePlayback() }
                 .focusable(player.frameCount > 0)

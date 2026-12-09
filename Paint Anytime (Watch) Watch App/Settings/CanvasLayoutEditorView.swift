@@ -25,7 +25,7 @@ struct CanvasLayoutEditorView: View {
     @ObservedObject private var renderDebug = RenderDebugSettings.shared
     /// The touch readout, unless Render debug → Debug info on screen is off.
     private var visibleTouchDebug: CanvasLayoutTouchDebug? {
-        renderDebug.showsDebugInfo ? touchDebug : nil
+        renderDebug.showsDebugInfo && !TimelapseDebug.isEnabled ? touchDebug : nil
     }
     /// Global frames of Reset and the checkmark.
     @State private var topActionFrames: [CanvasLayoutTopAction: CGRect] = [:]

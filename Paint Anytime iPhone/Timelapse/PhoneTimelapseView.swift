@@ -89,6 +89,15 @@ private struct PhoneTimelapsePlayback: View {
         VStack(spacing: 16) {
             picture
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                #if DEBUG
+                // `TimelapseDebug`: the playback timing over the picture.
+                .overlay(alignment: .topLeading) {
+                    if TimelapseDebug.isEnabled {
+                        TimelapseDebugPanel(player: player, fontSize: 11)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                #endif
                 .contentShape(Rectangle())
                 .onTapGesture { player.togglePlayback() }
                 .accessibilityElement()

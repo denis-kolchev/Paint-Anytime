@@ -13,6 +13,20 @@ nonisolated enum RenderDebug {
     #endif
 }
 
+/// Debug builds: logs how the timelapse player keeps time (category "timelapse",
+/// lines start with "[Timelapse]") and draws the same timing over the playing timelapse
+/// (`TimelapseDebugPanel`; on the watch, ⋯ → Render debug → Debug info on screen shows
+/// or hides it). While on, the other debug panels (gallery, canvas HUD, layout editor)
+/// and debug console logs stay off. Release builds always compile it off. Set to false
+/// to bring the others back as they were.
+nonisolated enum TimelapseDebug {
+    #if DEBUG
+    static let isEnabled = true
+    #else
+    static let isEnabled = false
+    #endif
+}
+
 /// Latency optimizations of the live stroke. All ship on; in debug builds the
 /// Render debug menu can switch each off to compare the result live.
 nonisolated enum RenderStage: Int, CaseIterable, Sendable {

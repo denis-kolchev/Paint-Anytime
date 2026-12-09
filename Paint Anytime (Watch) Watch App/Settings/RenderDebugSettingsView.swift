@@ -96,7 +96,9 @@ struct RenderDebugSettingsView: View {
                     Text(verbatim: "Debug info on screen")
                 }
             } footer: {
-                Text(verbatim: "Off: no debug panel is drawn anywhere — speed HUD, gallery tap and transition timelines, layout editor touches.")
+                Text(verbatim: TimelapseDebug.isEnabled
+                     ? "Timelapse measurement build: only the timelapse timing panel is drawn, over the playing timelapse. Off: hidden."
+                     : "Off: no debug panel is drawn anywhere — speed HUD, gallery tap and transition timelines, layout editor touches.")
             }
             Section {
                 Toggle(isOn: $settings.showsTutorialSamples) {

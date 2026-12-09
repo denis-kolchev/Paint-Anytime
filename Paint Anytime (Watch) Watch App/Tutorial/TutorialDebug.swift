@@ -127,6 +127,8 @@ enum TutorialDebug {
 
     static func trace(_ event: String, _ details: @autoclosure () -> String = "", always: Bool = false) {
         #if DEBUG
+        // Debug builds measuring the timelapse keep the console to that.
+        guard !TimelapseDebug.isEnabled else { return }
         state.lock.lock()
         let elapsed = ProcessInfo.processInfo.systemUptime - state.started
         guard state.run > 0, elapsed < 15 else { state.lock.unlock(); return }
