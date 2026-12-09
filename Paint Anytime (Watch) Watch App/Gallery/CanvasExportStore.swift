@@ -184,7 +184,7 @@ enum CanvasExportStore {
             return object.map { $0["id"] == nil } ?? false
         }
         if lacksID {
-            try JSONEncoder().encode(document).write(to: url, options: .atomic)
+            try autoreleasepool { try document.encodedJSON().write(to: url, options: .atomic) }
         }
         var loaded = document
         if loaded.metadata == nil {
@@ -229,17 +229,31 @@ enum CanvasExportStore {
     /// Writes the document and its PNG; safe off the main thread. Callers on the
     /// default folder refresh widgets afterwards on the main actor.
     nonisolated static func write(document: CanvasDocument, imageData: Data, to url: URL) throws {
-        let documentData = try JSONEncoder().encode(document)
         let documentURL = url.deletingPathExtension().appendingPathExtension("json")
-        let previousDocument = FileManager.default.fileExists(atPath: documentURL.path)
-            ? try Data(contentsOf: documentURL) : nil
-        try documentData.write(to: documentURL, options: .atomic)
-        do { try imageData.write(to: url, options: .atomic) }
-        catch {
-            if let previousDocument {
-                try previousDocument.write(to: documentURL, options: .atomic)
+        // The new JSON waits in a temporary file until the PNG is written; a failed PNG
+        // leaves the previous pair, a failed JSON gets the previous PNG back. Before, the
+        // previous JSON was read whole to restore it: a second document-sized copy held
+        // through the save, at the moment a large drawing needs memory most.
+        let fileManager = FileManager.default
+        let pendingFolder = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                appropriateFor: documentURL, create: true)
+        defer { try? fileManager.removeItem(at: pendingFolder) }
+        let pendingDocument = pendingFolder.appendingPathComponent(documentURL.lastPathComponent)
+        // The pool and the closure free the encoded bytes once they are on disk.
+        try autoreleasepool { try document.encodedJSON().write(to: pendingDocument) }
+        let previousImage = fileManager.fileExists(atPath: url.path) ? try? Data(contentsOf: url) : nil
+        try imageData.write(to: url, options: .atomic)
+        do {
+            if fileManager.fileExists(atPath: documentURL.path) {
+                _ = try fileManager.replaceItemAt(documentURL, withItemAt: pendingDocument)
             } else {
-                try? FileManager.default.removeItem(at: documentURL)
+                try fileManager.moveItem(at: pendingDocument, to: documentURL)
+            }
+        } catch {
+            if let previousImage {
+                try? previousImage.write(to: url, options: .atomic)
+            } else {
+                try? fileManager.removeItem(at: url)
             }
             throw error
         }

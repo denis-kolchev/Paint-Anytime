@@ -81,7 +81,9 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
                     photoDocument = savedDocument
                     let jsonURL = imageURL.deletingPathExtension().appendingPathExtension("json")
                     try autoreleasepool {
-                        try PaintProject(document: Data(contentsOf: jsonURL), preview: Data(contentsOf: imageURL),
+                        // Mapped: the file's pages, read as the project streams them, not a copy.
+                        try PaintProject(document: Data(contentsOf: jsonURL, options: .mappedIfSafe),
+                                         preview: Data(contentsOf: imageURL),
                                          restoresCanvasSize: false)
                             .write(to: projectURL, validating: false)
                     }
@@ -91,7 +93,7 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
                     let document = try autoreleasepool { try CanvasExportStore.loadDocument(at: imageURL) }
                     photoDocument = document
                     try autoreleasepool {
-                        try PaintProject(document: JSONEncoder().encode(document), preview: Data(contentsOf: imageURL))
+                        try PaintProject(document: document.encodedJSON(), preview: Data(contentsOf: imageURL))
                             .write(to: projectURL)
                     }
                 }

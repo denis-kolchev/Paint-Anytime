@@ -642,6 +642,18 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         try values.encode(id, forKey: .id)
         try values.encodeIfPresent(canvasSize, forKey: .canvasSize)
         try values.encode(resolution, forKey: .resolution)
+        let stored = storedForm()
+        try values.encode(stored.layers, forKey: .layers)
+        if !stored.erasers.isEmpty { try values.encode(stored.erasers, forKey: .erasers) }
+        try values.encode(backgroundColor, forKey: .backgroundColor)
+        try values.encode(backgroundIsVisible, forKey: .backgroundIsVisible)
+        try values.encodeIfPresent(metadata, forKey: .metadata)
+        try values.encodeIfPresent(frame, forKey: .frame)
+    }
+
+    /// The layers as files store them, with each shared eraser's body moved to the
+    /// returned table (`erasers`) and a placement left on every stroke that uses it.
+    fileprivate func storedForm() -> (layers: [CanvasLayer], erasers: [Stroke]) {
         var table: [Stroke] = []
         var tableIndex: [UUID: Int] = [:]
         // Copies of one eraser differ only by transform: store the body once and a
@@ -670,12 +682,93 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         for layer in storedLayers.indices {
             storedLayers[layer].strokes = storedLayers[layer].strokes.map(sharingErasers)
         }
-        try values.encode(storedLayers, forKey: .layers)
-        if !table.isEmpty { try values.encode(table, forKey: .erasers) }
-        try values.encode(backgroundColor, forKey: .backgroundColor)
-        try values.encode(backgroundIsVisible, forKey: .backgroundIsVisible)
-        try values.encodeIfPresent(metadata, forKey: .metadata)
-        try values.encodeIfPresent(frame, forKey: .frame)
+        return (storedLayers, table)
+    }
+}
+
+nonisolated extension CanvasDocument {
+    private static let layersSlot = Data(#""layers":[]"#.utf8)
+    private static let strokesSlot = Data(#""strokes":[]"#.utf8)
+
+    /// The JSON `JSONEncoder().encode(self)` writes, built one stroke at a time.
+    /// Encoding the whole document at once first builds a tree of every value: for a
+    /// 17.5 MB document (23 layers, 7048 strokes) its peak was 136 MiB above the
+    /// document itself (Mac, 2026-12-09), and an autosave on top of the canvas's
+    /// caches ended the watch app at its 300 MB limit. Here the peak is the output
+    /// plus one stroke's tree. Same keys, values and formatter as the single pass,
+    /// so every reader decodes it alike.
+    func encodedJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        // The document without layers gives every other key as the single pass writes
+        // it; layers (and the eraser table they produce) go into its empty array. A key
+        // pattern with an unescaped quote cannot occur inside a JSON string, so the slot
+        // is found only where the encoder put it; otherwise encode in one pass.
+        var shell = self
+        shell.layers = []
+        let shellData = try encoder.encode(shell)
+        guard let layersEnd = Self.end(of: Self.layersSlot, in: shellData) else { return try encoder.encode(self) }
+        let stored = storedForm()
+        var output = Data()
+        output.reserveCapacity(shellData.count + estimatedEncodedBytes)
+        output.append(shellData[..<layersEnd])
+        for (index, layer) in stored.layers.enumerated() {
+            if index > 0 { output.append(UInt8(ascii: ",")) }
+            var header = layer
+            header.strokes = []
+            let headerData = try encoder.encode(header)
+            guard let strokesEnd = Self.end(of: Self.strokesSlot, in: headerData) else {
+                try Self.appendEncoded(layer, to: &output, using: encoder)
+                continue
+            }
+            output.append(headerData[..<strokesEnd])
+            try Self.append(layer.strokes, to: &output, using: encoder)
+            output.append(headerData[strokesEnd...])
+        }
+        output.append(UInt8(ascii: "]"))
+        if !stored.erasers.isEmpty {
+            output.append(Data(#","erasers":["#.utf8))
+            try Self.append(stored.erasers, to: &output, using: encoder)
+            output.append(UInt8(ascii: "]"))
+        }
+        output.append(shellData[(layersEnd + 1)...])
+        return output
+    }
+
+    /// Roughly the size of `encodedJSON()`: ~76 bytes a point and ~490 a stroke in a
+    /// 17.5 MB document, rounded up. A shared eraser counts once, as the file stores it,
+    /// plus a placement per stroke (that document: 690 erasers, 4595 placements; the
+    /// estimate was 27.7 MB counting every copy). Plans memory for a save before it encodes.
+    var estimatedEncodedBytes: Int {
+        var counted = Set<UUID>()
+        func bytes(_ stroke: Stroke) -> Int {
+            var total = stroke.points.count * 80 + 512 + (stroke.raster?.png.count ?? 0) * 4 / 3
+            for eraser in stroke.erasures {
+                total += 160
+                if counted.insert(eraser.id).inserted { total += bytes(eraser) }
+            }
+            return total
+        }
+        return layers.reduce(4096) { total, layer in layer.strokes.reduce(total + 256) { $0 + bytes($1) } }
+    }
+
+    /// The index of the `]` closing `slot`'s empty array, when `slot` occurs exactly once.
+    private static func end(of slot: Data, in data: Data) -> Int? {
+        guard let range = data.range(of: slot),
+              data.range(of: slot, in: range.upperBound..<data.endIndex) == nil else { return nil }
+        return range.upperBound - 1
+    }
+
+    private static func appendEncoded<Value: Encodable>(_ value: Value, to output: inout Data,
+                                                        using encoder: JSONEncoder) throws {
+        // Older Foundation encodes through autoreleased objects: free each stroke's at once.
+        try autoreleasepool { output.append(try encoder.encode(value)) }
+    }
+
+    private static func append(_ strokes: [Stroke], to output: inout Data, using encoder: JSONEncoder) throws {
+        for (index, stroke) in strokes.enumerated() {
+            if index > 0 { output.append(UInt8(ascii: ",")) }
+            try appendEncoded(stroke, to: &output, using: encoder)
+        }
     }
 }
 
