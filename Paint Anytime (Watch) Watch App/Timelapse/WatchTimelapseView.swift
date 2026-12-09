@@ -3,11 +3,13 @@ import WatchKit
 
 /// More → Timelapse: the current drawing played back stroke by stroke. It only reads a
 /// snapshot of the document taken when the page opens; the drawing and its history stay
-/// as they are. A tap plays or pauses, the Crown scrubs. Nothing is stored or sent for it:
+/// as they are. A tap plays or pauses, the Crown scrubs, the bottom button cycles the
+/// speed, which is remembered. Nothing is stored or sent for it:
 /// a saved drawing reaches the iPhone gallery with its project, whose Timelapse plays the
 /// same strokes and shares them as a video.
 struct WatchTimelapseView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
+    @AppStorage(TimelapseSpeed.storageKey) private var speed: TimelapseSpeed = .normal
     @StateObject private var player: TimelapsePlayer
     @FocusState private var crownFocused: Bool
     @Environment(\.displayScale) private var displayScale
@@ -17,7 +19,9 @@ struct WatchTimelapseView: View {
         _player = StateObject(wrappedValue: TimelapsePlayer(
             document: document, fallbackSize: viewportSize,
             screenPixels: max(viewportSize.width, viewportSize.height) * screenScale,
-            screenScale: screenScale))
+            screenScale: screenScale,
+            speed: TimelapseSpeed(rawValue: UserDefaults.standard.string(forKey: TimelapseSpeed.storageKey) ?? "")
+                ?? .normal))
     }
 
     var body: some View {
@@ -51,6 +55,22 @@ struct WatchTimelapseView: View {
                 }
                 .disabled(player.frameCount == 0)
                 .accessibilityLabel(L10n.text(player.isPlaying ? "Pause" : "Play"))
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button {
+                    speed = speed.next
+                    player.speed = speed
+                } label: {
+                    Text(speed.title)
+                        .font(.footnote.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .disabled(player.frameCount == 0)
+                .accessibilityLabel(L10n.text("Speed"))
+                .accessibilityValue(speed.title)
+                Spacer(minLength: 0)
             }
         }
         .onAppear {

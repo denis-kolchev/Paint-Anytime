@@ -14,6 +14,8 @@ final class TimelapsePlayer: ObservableObject {
     /// The frame the playback or the Crown asked for. The image follows it.
     @Published private(set) var position = 0
     @Published private(set) var isPlaying = false
+    /// Takes effect from the next frame, also while playing.
+    @Published var speed: TimelapseSpeed
 
     let sequence: TimelapseSequence
     let canvasSize: CGSize
@@ -30,9 +32,12 @@ final class TimelapsePlayer: ObservableObject {
     var progress: Double { frameCount == 0 ? 1 : Double(position) / Double(frameCount) }
 
     /// `screenPixels`: the longer side of the space the picture fills, in pixels. A large
-    /// canvas is rendered at that resolution, not at its own size.
-    init(document: CanvasDocument, fallbackSize: CGSize, screenPixels: CGFloat, screenScale: CGFloat) {
-        sequence = TimelapseSequence(document: document)
+    /// canvas is rendered at that resolution, not at its own size. `frameLimit`: the watch
+    /// keeps the default; the iPhone asks for more, so slow speeds stay smooth.
+    init(document: CanvasDocument, fallbackSize: CGSize, screenPixels: CGFloat, screenScale: CGFloat,
+         speed: TimelapseSpeed = .normal, frameLimit: Int = TimelapseSequence.maximumFrames) {
+        sequence = TimelapseSequence(document: document, frameLimit: frameLimit)
+        self.speed = speed
         canvasSize = document.size(fallback: fallbackSize)
         scale = min(screenScale, screenPixels / max(1, max(canvasSize.width, canvasSize.height)))
     }
@@ -85,9 +90,20 @@ final class TimelapsePlayer: ObservableObject {
         requestedFrame = nil
     }
 
-    /// About 15 frames a second; a short drawing still takes two seconds.
-    private var frameInterval: Duration {
-        .seconds(max(1.0 / 15, 2.0 / Double(max(1, frameCount))))
+    /// Frames never come faster than this; a fast speed skips frames instead.
+    private static let shortestInterval = 1.0 / 30
+
+    /// Seconds per frame for the strokes to take `speed`'s time, the same as in the
+    /// iPhone's exported file.
+    private var exactInterval: Double {
+        speed.drawingSeconds(steps: sequence.steps.count) / Double(max(1, frameCount))
+    }
+
+    /// How many frames each shown frame advances, and how long it stays.
+    private var pacing: (stride: Int, interval: Duration) {
+        let exact = exactInterval
+        let stride = max(1, Int((Self.shortestInterval / exact).rounded(.up)))
+        return (stride, .seconds(exact * Double(stride)))
     }
 
     private func run(from first: Int) async {
@@ -98,9 +114,11 @@ final class TimelapsePlayer: ObservableObject {
             guard let rendered = await renderer.render(sequence, frame: next, size: canvasSize, scale: scale),
                   !Task.isCancelled else { return }
             show(rendered, frame: next)
-            next += 1
-            guard next <= frameCount else { break }
-            try? await Task.sleep(until: started + frameInterval, clock: .continuous)
+            guard next < frameCount else { break }
+            // Read every frame, so a speed change applies at once; the last frame is never skipped.
+            let pacing = pacing
+            next = min(frameCount, next + pacing.stride)
+            try? await Task.sleep(until: started + pacing.interval, clock: .continuous)
             guard !Task.isCancelled else { return }
         }
         playback = nil

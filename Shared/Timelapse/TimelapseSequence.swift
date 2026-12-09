@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// The order in which a drawing's strokes appear in its timelapse, read from the document
 /// alone: nothing is recorded while drawing, so every saved drawing can be played back.
@@ -78,5 +79,53 @@ nonisolated struct TimelapseSequence {
 
     func document(atFrame frame: Int) -> CanvasDocument {
         document(afterSteps: stepCount(atFrame: frame))
+    }
+}
+
+/// How fast a timelapse plays: on the watch, in the iPhone's player and in the files the
+/// iPhone exports. At 1× the strokes appear over 3 to 12 seconds depending on how many
+/// there are; the other speeds divide that time, so 1× means the same in the player and
+/// in the exported file.
+nonisolated enum TimelapseSpeed: String, CaseIterable, Identifiable {
+    case half = "0.5"
+    case normal = "1"
+    case double = "2"
+    case quadruple = "4"
+
+    /// The speed last chosen, kept per device for the player and the export.
+    static let storageKey = "timelapseSpeed"
+
+    var id: String { rawValue }
+
+    var multiplier: Double {
+        switch self {
+        case .half: 0.5
+        case .normal: 1
+        case .double: 2
+        case .quadruple: 4
+        }
+    }
+
+    /// "0.5×", "1×"… with the app language's decimal separator. Main actor: the watch
+    /// target isolates the app language there.
+    @MainActor var title: String {
+        multiplier.formatted(.number.locale(Locale(identifier: AppLanguage.currentCode))) + "×"
+    }
+
+    /// The next speed for a single button that cycles through them.
+    var next: TimelapseSpeed {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+
+    /// Seconds over which `steps` strokes appear at this speed.
+    func drawingSeconds(steps: Int) -> Double {
+        Self.normalDrawingSeconds(steps: steps) / multiplier
+    }
+
+    /// At 1×: a quick sketch still plays for three seconds, a long drawing stays short
+    /// enough to watch and share.
+    static func normalDrawingSeconds(steps: Int) -> Double {
+        min(12, max(3, Double(steps) * 0.12))
     }
 }

@@ -11,7 +11,8 @@ struct PhoneDrawingActions: ToolbarContent {
     let playTimelapse: () -> Void
     let share: (PhoneShareRequest) -> Void
     let saveToPhotos: () -> Void
-    let saveTimelapse: () -> Void
+    /// Opens the timelapse export window: format, speed, then Share or Save to Photos.
+    let exportTimelapse: () -> Void
     let exportImage: () -> Void
     let exportJPEG: () -> Void
     let exportProject: () -> Void
@@ -63,11 +64,9 @@ struct PhoneDrawingActions: ToolbarContent {
                     Label("Photoshop (.psd)", systemImage: "square.3.layers.3d")
                 }
                 .disabled(!hasProject)
-                Button {
-                    // The strokes' order exists only in the project; encoded when the share sheet asks.
-                    share(.exported(DrawingTimelapseExport(projectURL: projectURL), title: L10n.text("Timelapse")))
-                } label: {
-                    Label("Timelapse (.mp4)", systemImage: "film")
+                // The strokes' order exists only in the project; the export window encodes it.
+                Button(action: exportTimelapse) {
+                    Label("Timelapse…", systemImage: "film")
                 }
                 .disabled(!hasProject)
             } label: {
@@ -85,8 +84,8 @@ struct PhoneDrawingActions: ToolbarContent {
                     Label("Photos", systemImage: "photo.badge.plus")
                 }
                 .disabled(isSaving)
-                Button(action: saveTimelapse) {
-                    Label("Timelapse to Photos", systemImage: "film")
+                Button(action: exportTimelapse) {
+                    Label("Timelapse…", systemImage: "film")
                 }
                 .disabled(isSaving || !hasProject)
                 Button(action: exportImage) {

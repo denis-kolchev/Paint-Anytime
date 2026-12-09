@@ -2,12 +2,13 @@ import SwiftUI
 
 /// The drawing's Timelapse, shown in place of the picture: its strokes played back from
 /// the gallery project, which already keeps every stroke in the order it was drawn.
-/// Nothing is stored for it. Share encodes an MP4 only when the share sheet asks.
+/// Nothing is stored for it. Export opens the export window, where the file is made.
 ///
-/// A tap on the picture plays or pauses, the slider scrubs. Done returns to the picture.
+/// A tap on the picture plays or pauses, the slider scrubs, the speed menu sets how fast
+/// it plays (and how fast the exported file plays). Done returns to the picture.
 struct PhoneTimelapseView: View {
     let projectURL: URL
-    let share: (PhoneShareRequest) -> Void
+    let export: () -> Void
     let close: () -> Void
     @State private var project: TimelapseVideo.Project?
     @State private var failure: String?
@@ -24,7 +25,7 @@ struct PhoneTimelapseView: View {
                     PhoneTimelapsePlayback(
                         project: project, projectURL: projectURL,
                         pixels: min(Self.maximumPixels, max(proxy.size.width, proxy.size.height) * displayScale),
-                        screenScale: displayScale, share: share)
+                        screenScale: displayScale, export: export)
                 } else if let failure {
                     ContentUnavailableView {
                         Label("Timelapse", systemImage: "film")
@@ -64,17 +65,24 @@ struct PhoneTimelapseView: View {
 /// Plays a loaded project; the player lives as long as this view.
 private struct PhoneTimelapsePlayback: View {
     @StateObject private var player: TimelapsePlayer
+    @AppStorage(TimelapseSpeed.storageKey) private var speed: TimelapseSpeed = .normal
     let projectURL: URL
-    let share: (PhoneShareRequest) -> Void
+    let export: () -> Void
     @Environment(\.displayScale) private var displayScale
 
+    /// Enough frames for 0.5× of a long drawing at 30 frames a second.
+    private static let frameLimit = 720
+
     init(project: TimelapseVideo.Project, projectURL: URL, pixels: CGFloat, screenScale: CGFloat,
-         share: @escaping (PhoneShareRequest) -> Void) {
+         export: @escaping () -> Void) {
         _player = StateObject(wrappedValue: TimelapsePlayer(
             document: project.document, fallbackSize: project.canvasSize,
-            screenPixels: pixels, screenScale: screenScale))
+            screenPixels: pixels, screenScale: screenScale,
+            speed: TimelapseSpeed(rawValue: UserDefaults.standard.string(forKey: TimelapseSpeed.storageKey) ?? "")
+                ?? .normal,
+            frameLimit: Self.frameLimit))
         self.projectURL = projectURL
-        self.share = share
+        self.export = export
     }
 
     var body: some View {
@@ -113,16 +121,37 @@ private struct PhoneTimelapsePlayback: View {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
             }
             ToolbarItem(placement: .bottomBar) {
-                Button {
-                    // Encoded from the project only once the share sheet asks for the file.
-                    share(.exported(DrawingTimelapseExport(projectURL: projectURL), title: L10n.text("Timelapse")))
+                Menu {
+                    Picker("Speed", selection: $speed) {
+                        ForEach(TimelapseSpeed.allCases) { speed in
+                            Text(speed.title).tag(speed)
+                        }
+                    }
                 } label: {
-                    Label("Share", systemImage: "square.and.arrow.up")
+                    Text(speed.title)
+                        .monospacedDigit()
+                        .frame(minWidth: 24, minHeight: 24)
+                }
+                .disabled(player.frameCount == 0)
+                .accessibilityLabel(Text("Speed"))
+                .accessibilityValue(Text(speed.title))
+            }
+            if #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+            }
+            ToolbarItem(placement: .bottomBar) {
+                // The export window picks the format and speed, then encodes.
+                Button(action: export) {
+                    Label("Export", systemImage: "square.and.arrow.up")
                 }
                 .disabled(player.frameCount == 0)
             }
         }
-        .onAppear { player.start() }
+        .onChange(of: speed) { _, speed in player.speed = speed }
+        .onAppear {
+            player.speed = speed
+            player.start()
+        }
         .onDisappear { player.stop() }
     }
 

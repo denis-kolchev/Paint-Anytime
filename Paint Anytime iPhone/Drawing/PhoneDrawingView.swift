@@ -19,6 +19,9 @@ struct PhoneDrawingView: View {
     @State private var barsHidden = false
     /// The Timelapse is shown in place of the picture, played from the project.
     @State private var playingTimelapse = false
+    @State private var exportingTimelapse = false
+    /// Encoded in the export window, saved to Photos once that window has closed.
+    @State private var timelapseToSave: TimelapseExportedFile?
     private var projectURL: URL { url.deletingPathExtension().appendingPathExtension(PaintProject.fileExtension) }
     private var hasProject: Bool { FileManager.default.fileExists(atPath: projectURL.path) }
     @State private var exportError: String?
@@ -50,8 +53,8 @@ struct PhoneDrawingView: View {
     }
 
     private var timelapseContent: some View {
-        PhoneTimelapseView(projectURL: projectURL, share: { sharing = $0 }, close: { playingTimelapse = false })
-            .activityShare($sharing)
+        PhoneTimelapseView(projectURL: projectURL, export: { exportingTimelapse = true },
+                           close: { playingTimelapse = false })
     }
 
     private var drawingNavigation: some View {
@@ -84,7 +87,7 @@ struct PhoneDrawingView: View {
                     },
                     share: { sharing = $0 },
                     saveToPhotos: { inbox.saveToPhotos(url) },
-                    saveTimelapse: { inbox.saveTimelapseToPhotos(projectURL) },
+                    exportTimelapse: { exportingTimelapse = true },
                     exportImage: { exporting = true },
                     exportJPEG: { exportingJPEG = true },
                     exportProject: { exportingProject = true },
@@ -107,6 +110,9 @@ struct PhoneDrawingView: View {
 
     private var drawingExports: some View {
         drawingNavigation
+        .sheet(isPresented: $exportingTimelapse, onDismiss: saveExportedTimelapse) {
+            PhoneTimelapseExportView(projectURL: projectURL) { timelapseToSave = $0 }
+        }
         .confirmationDialog("Delete from Apple Watch and iPhone?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 if inbox.delete(url) { close() }
@@ -172,6 +178,12 @@ struct PhoneDrawingView: View {
         }
         session.transferFile(projectURL, metadata: ["project": true])
         transferMessage = L10n.text("Project queued. It will appear in your watch gallery when the transfer finishes. Open it there to edit.")
+    }
+
+    private func saveExportedTimelapse() {
+        guard let file = timelapseToSave else { return }
+        timelapseToSave = nil
+        inbox.saveTimelapseToPhotos(file.url, isVideo: file.format.isVideo)
     }
 
     private func close() {

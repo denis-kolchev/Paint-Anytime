@@ -103,15 +103,17 @@ final class WatchPhotoInbox: ObservableObject {
              store: { [writer] in try await writer.save($0) })
     }
 
-    /// Encodes the drawing's timelapse from its project, which takes a few seconds, then
-    /// saves the video. The temporary video is removed once Photos has its copy.
-    func saveTimelapseToPhotos(_ project: URL) {
-        save(make: { try await Task.detached(priority: .userInitiated) {
-                 try await TimelapseVideo.write(projectAt: project)
-             }.value },
-             store: { [writer] video in
-                 defer { try? FileManager.default.removeItem(at: video.deletingLastPathComponent()) }
-                 try await writer.saveVideo(video)
+    /// Saves a timelapse the export sheet has already encoded: a video, or a GIF kept
+    /// animated. Its temporary folder is removed once Photos has its copy.
+    func saveTimelapseToPhotos(_ file: URL, isVideo: Bool) {
+        save(make: { file },
+             store: { [writer] file in
+                 defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                 if isVideo {
+                     try await writer.saveVideo(file)
+                 } else {
+                     try await writer.saveAnimatedImage(file)
+                 }
              })
     }
 
