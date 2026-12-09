@@ -220,12 +220,13 @@ private struct PlaybackLog {
     private var lastCounts = TimelapseRenderer.Timing()
     private let frames: Int
     /// The last frame's numbers, for the on-screen readout.
-    private var last = (frame: 0, strokes: 0, render: 0.0, layers: 0.0, main: 0.0, interval: 0.0, late: 0.0)
+    private var last = (frame: 0, strokes: 0, render: 0.0, layers: 0.0, cpu: 0.0, main: 0.0, interval: 0.0,
+                        late: 0.0)
     /// The frame shown before the one being logged: its strokes are already drawn, so
     /// the new ones are the steps between the two (more than one frame at fast speeds).
     private var previousFrame: Int
     /// The slowest frame so far and what it added.
-    private var worst: (frame: Int, render: Double, mix: StrokeMix, strokes: StrokeTimings.Summary)?
+    private var worst: (frame: Int, render: Double, mix: StrokeMix, timing: TimelapseRenderer.Timing)?
 
     @MainActor init(_ player: TimelapsePlayer, from first: Int) {
         previousFrame = max(0, first - 1)
@@ -279,8 +280,8 @@ private struct PlaybackLog {
         previousFrame = frame
         let strokes = mix.strokes
         let frames = player.frameCount
-        last = (frame, strokes, render, timing.layersMS, waited - render, planned, late)
-        if render > worst?.render ?? -1 { worst = (frame, render, mix, timing.strokes) }
+        last = (frame, strokes, render, timing.layersMS, timing.layersCPUMS, waited - render, planned, late)
+        if render > worst?.render ?? -1 { worst = (frame, render, mix, timing) }
         let mixText = mix.summary
         let kinds = mix.kinds
         let strokeTimes = timing.strokes
@@ -296,6 +297,9 @@ private struct PlaybackLog {
             render=\(render, format: .fixed(precision: 1), privacy: .public)ms \
             (doc \(timing.documentMS, format: .fixed(precision: 1), privacy: .public) \
             layers \(timing.layersMS, format: .fixed(precision: 1), privacy: .public) \
+            cpu \(timing.layersCPUMS, format: .fixed(precision: 1), privacy: .public) \
+            faults \(timing.faults, privacy: .public) pageins \(timing.pageins, privacy: .public) \
+            headroom \(timing.headroomMiB, format: .fixed(precision: 0), privacy: .public)MiB \
             frame \(timing.frameMS, format: .fixed(precision: 1), privacy: .public)) \
             await=\(waited, format: .fixed(precision: 1), privacy: .public)ms \
             main=\(waited - render, format: .fixed(precision: 1), privacy: .public)ms \
@@ -340,17 +344,19 @@ private struct PlaybackLog {
         func s(_ value: Double) -> String { String(format: "%.2f", value) }
         var lines = [
             "\(ended ?? "frame") \(last.frame)/\(frames) +\(last.strokes) st",
-            "render \(f(last.render)) layers \(f(last.layers))",
+            "render \(f(last.render)) cpu \(f(last.cpu))",
             "main \(f(last.main)) late \(f(last.late))",
-            "interval \(f(last.interval)) ms",
             "time \(s(played))/\(s(plannedSeconds)) s ×\(s(ratio))",
             "avg \(f(average)) max \(f(renderMax)) ms",
         ]
         if let worst {
             lines.append("worst f\(worst.frame) +\(worst.mix.strokes) st \(f(worst.render)) ms")
             lines.append(worst.mix.summary)
-            lines.append("strokes \(worst.strokes.strokes) in \(f(worst.strokes.totalMS)) ms")
-            lines.append("top \(f(worst.strokes.slowestMS)) \(worst.strokes.slowest)")
+            let timing = worst.timing
+            lines.append("cpu \(f(timing.layersCPUMS)) flt \(timing.faults) pin \(timing.pageins) "
+                         + "free \(Int(timing.headroomMiB))M")
+            lines.append("strokes \(timing.strokes.strokes) in \(f(timing.strokes.totalMS)) ms")
+            lines.append("top \(f(timing.strokes.slowestMS)) \(timing.strokes.slowest)")
         }
         return lines.joined(separator: "\n")
     }

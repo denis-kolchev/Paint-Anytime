@@ -260,7 +260,9 @@ nonisolated enum WatchBitmapRenderer {
                         let area = pixelArea(of: stroke, origin: origin, scale: scale,
                                              width: Int(width), height: Int(height))?.count ?? 0
                         let kind = stroke.raster != nil ? "image" : "\(stroke.style.instrument)"
-                        return "\(kind)\(stroke.locksTransparency ? " lk" : "") "
+                        let opacity = Int((stroke.style.effectiveOpacity * 100).rounded())
+                        return "\(kind)\(stroke.locksTransparency ? " lk" : "")"
+                            + "\(opacity < 100 ? " o\(opacity)" : "") "
                             + "\(stroke.points.count)p er\(stroke.erasures.count) \(area * 100 / rasterPixels)%"
                     }
                 }
@@ -400,6 +402,17 @@ nonisolated enum WatchBitmapRenderer {
                 } catch { return nil }
                 coverage.composite(dirty: dirty, over: context, into: context, erasure: erasure)
             } else {
+                // Clip to the stroke's reach. Core Graphics sizes each transparency layer
+                // below (stroke opacity, `usesOpacityLayer` commands) to the clip, so
+                // without it every translucent stroke allocated, cleared and composited a
+                // layer the size of the whole raster: thousands of page faults per
+                // timelapse frame, the stalls of a first playback. Outside the reach the
+                // stroke draws nothing, so the result is the same; `mayDraw` region culling
+                // already relies on this bound, and 4 pt more is kept as a margin.
+                context.saveGState()
+                defer { context.restoreGState() }
+                let reach = Self.reach(of: stroke)
+                if !reach.isNull { context.clip(to: reach.insetBy(dx: -4, dy: -4)) }
                 // Fade the complete stroke once, preserving texture and avoiding
                 // darker overlaps within a single translucent gesture.
                 let opacity = stroke.style.instrument == .eraser ? 1 : stroke.style.effectiveOpacity

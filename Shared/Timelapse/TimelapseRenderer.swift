@@ -1,5 +1,9 @@
 import CoreGraphics
 import Dispatch
+#if DEBUG
+import Darwin
+import os
+#endif
 
 /// Renders timelapse frames off the main actor. Its own layer cache is kept from frame to
 /// frame, so playing forward appends only the strokes new to each frame; going back
@@ -19,6 +23,27 @@ actor TimelapseRenderer {
         var compressedInkHits = 0
         /// Strokes drawn for this frame, their time, and the slowest one (`StrokeTimings`).
         var strokes = StrokeTimings.Summary()
+        /// CPU time this thread spent on the layers. Far below `layersMS`: the thread
+        /// waited (other work on the cores, memory the system had to supply).
+        var layersCPUMS = 0.0
+        /// The app's page faults and page-ins while the layers rendered (whole process).
+        var faults = 0
+        var pageins = 0
+        /// Memory left before the app's limit after the frame, MiB.
+        var headroomMiB = 0.0
+    }
+
+    /// The app's page faults and page-ins so far.
+    nonisolated private static func taskEvents() -> (faults: Int, pageins: Int) {
+        var info = task_events_info()
+        var count = mach_msg_type_number_t(MemoryLayout<task_events_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_EVENTS_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return (0, 0) }
+        return (Int(info.faults), Int(info.pageins))
     }
     private(set) var lastTiming = Timing()
 
@@ -43,11 +68,15 @@ actor TimelapseRenderer {
         guard !Task.isCancelled else { return nil }
         #if DEBUG
         if measuring { StrokeTimings.shared.begin() }
+        let cpuStarted = measuring ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
+        let eventsStarted = measuring ? Self.taskEvents() : (faults: 0, pageins: 0)
         #endif
         let layered = WatchBitmapRenderer.render(document: document, size: size, scale: scale,
                                                  cache: layers, checkerboard: true)
         #if DEBUG
         let strokes = measuring ? StrokeTimings.shared.end() : StrokeTimings.Summary()
+        let cpuMS = measuring ? Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStarted) / 1e6 : 0
+        let events = measuring ? Self.taskEvents() : (faults: 0, pageins: 0)
         #endif
         guard let image = layered, !Task.isCancelled else { return nil }
         #if DEBUG
@@ -61,7 +90,11 @@ actor TimelapseRenderer {
                                     replayedStrokes: layers.replayedStrokeCount,
                                     compositeBuilds: layers.compositeBuildCount,
                                     compressedInkHits: layers.compressedInkHits,
-                                    strokes: strokes)
+                                    strokes: strokes,
+                                    layersCPUMS: cpuMS,
+                                    faults: events.faults - eventsStarted.faults,
+                                    pageins: events.pageins - eventsStarted.pageins,
+                                    headroomMiB: Double(os_proc_available_memory()) / 1_048_576)
             }
         }
         #endif
