@@ -59,6 +59,7 @@ struct WatchLayersView: View {
     /// The layer-order lesson shows which card to hold: it presses in, waits, and lets go.
     @State private var grabHintScale: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
 
     private var previewAspectRatio: CGFloat {
         canvasSize.width > 0 && canvasSize.height > 0
@@ -249,10 +250,21 @@ struct WatchLayersView: View {
         .layersNavigationTitle(showsTitle)
         .toolbar {
             if showsActions {
-                ToolbarItem(placement: .topBarTrailing) {
+                // ⋯ on the leading side and ✓ on the trailing one, as in the app's other menus.
+                // Taking the cancellation slot also keeps watchOS from inserting its own ✕.
+                ToolbarItem(placement: .cancellationAction) {
                     LayerListMorphButton(state: morphState, isSelecting: isSelecting,
                                          onCancelSelection: { setSelecting(false) })
                         .disabled(mergeTask != nil)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    // Layer edits apply as they are made, so ✓ only leaves the list.
+                    Button { dismiss() } label: {
+                        Image(systemName: "checkmark").foregroundStyle(.green)
+                    }
+                    .watchToolbarButtonStyle()
+                    .disabled(mergeTask != nil)
+                    .accessibilityLabel(L10n.text("Done"))
                 }
             }
         }

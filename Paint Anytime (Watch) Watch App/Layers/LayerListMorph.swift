@@ -37,7 +37,7 @@ struct LayerListMorphButton: View {
     }
 }
 
-/// The trailing circle of the layer list grows down into a column: Close, Select, Add layer, Rename.
+/// The leading circle of the layer list grows down into a column: Close, Select, Add layer, Rename.
 /// In selection mode it stays a circle with the cross that ends the selection.
 struct LayerListMorphPanel: View {
     let state: GalleryMorphState
@@ -131,7 +131,7 @@ struct LayerListMorphPanel: View {
     private func slotCenter(in geometry: GeometryProxy) -> CGPoint {
         let fallback = MorphPanelGeometry(size: geometry.size, layoutDirection: layoutDirection)
         guard let frame = state.toolbarFrame else {
-            return CGPoint(x: fallback.trailingX, y: fallback.top + diameter / 2)
+            return CGPoint(x: fallback.leadingX, y: fallback.top + diameter / 2)
         }
         let origin = geometry.frame(in: .global).origin
         return CGPoint(x: frame.midX - origin.x, y: frame.midY - origin.y)
