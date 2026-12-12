@@ -64,7 +64,8 @@ struct SavedDrawingsView: View {
     /// so zooming out stops at the fitted photo instead of running into the grid.
     @State private var crownTurnZoomsPhoto = false
     @State private var photoPanStart: CGSize?
-    @State private var pageVisibility: [URL: Double] = [:]
+    /// Written on every swipe frame; only the favorite morph observes it.
+    @State private var pageVisibility = GalleryPageVisibility()
     @State private var galleryScrollTarget: URL?
     @State private var gridStorage = GalleryGridStorage()
     private var thumbnailFrames: [URL: CGRect] { gridStorage.frames }
@@ -170,7 +171,7 @@ struct SavedDrawingsView: View {
                         drawings: drawings, selectedID: selectedDrawing?.id, size: geometry.size,
                         canvasOriginX: geometry.frame(in: .global).minX,
                         canvasOriginY: geometry.frame(in: .global).minY,
-                        thumbnailPixels: thumbnailPixels, displayScale: displayScale,
+                        displayScale: displayScale,
                         loadsNearbyPages: !gridZoom.active || gridZoom.pendingCommit?.columns == 1,
                         isTransitioning: isTransitioning, transitionBitmap: transitionBitmap,
                         respectsSafeArea: tutorial.isActive, zoom: photoZoom,
@@ -198,18 +199,21 @@ struct SavedDrawingsView: View {
             .overlay(alignment: .bottomLeading) {
                 if showsFullscreen && !isTransitioning && !tutorial.isActive,
                    let selectedDrawing {
-                    GalleryMorphActions(state: morphState,
-                                        canvasOrigin: geometry.frame(in: .global).origin,
-                                        drawing: current(selectedDrawing), size: geometry.size,
-                                        isFavorite: drawings.first(where: { $0.id == selectedDrawing.id })?.isFavorite ?? false,
-                                        favoriteProgress: favoriteProgress,
-                                        onTimelapse: { playTimelapse(of: selectedDrawing) },
-                                        onFavorite: { favorite in
-                                            controller.setFavorite(favorite, for: selectedDrawing, in: galleryFolder)
-                                        }, onDelete: {
-                                            crownFocused = false
-                                            pendingDeletion = selectedDrawing
-                                        })
+                    GalleryFavoriteProgressReader(visibility: pageVisibility, drawings: drawings,
+                                                  selectedID: selectedDrawing.id) { favoriteProgress in
+                        GalleryMorphActions(state: morphState,
+                                            canvasOrigin: geometry.frame(in: .global).origin,
+                                            drawing: current(selectedDrawing), size: geometry.size,
+                                            isFavorite: drawings.first(where: { $0.id == selectedDrawing.id })?.isFavorite ?? false,
+                                            favoriteProgress: favoriteProgress,
+                                            onTimelapse: { playTimelapse(of: selectedDrawing) },
+                                            onFavorite: { favorite in
+                                                controller.setFavorite(favorite, for: selectedDrawing, in: galleryFolder)
+                                            }, onDelete: {
+                                                crownFocused = false
+                                                pendingDeletion = selectedDrawing
+                                            })
+                    }
                         .opacity(isCleanViewing || !showsFullscreenActions ? 0 : 1)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
                         .allowsHitTesting(!isCleanViewing && showsFullscreenActions && !isTransitioning)
@@ -588,7 +592,7 @@ struct SavedDrawingsView: View {
             collapseMorphs()
             if !fullscreen { resetPhotoZoom() }
             if fullscreen { setSelecting(false) }
-            if !fullscreen { pageVisibility = [:] }
+            if !fullscreen { pageVisibility.values = [:] }
             tutorial.galleryIsFullscreen = fullscreen
             // Reduce Motion opens directly, so isTransitioning never changes.
             // Record the ready fullscreen state even without an animation callback.
@@ -984,15 +988,6 @@ struct SavedDrawingsView: View {
         withTransaction(transaction, action)
     }
 
-    private var favoriteProgress: Double {
-        let visible = drawings.map { ($0, pageVisibility[$0.id] ?? 0) }
-        let total = visible.reduce(0.0) { $0 + $1.1 }
-        guard total > 0 else {
-            return drawings.first(where: { $0.id == selectedDrawing?.id })?.isFavorite == true ? 1 : 0
-        }
-        return visible.reduce(0.0) { $0 + ($1.0.isFavorite ? $1.1 : 0) } / total
-    }
-
     private func selectPage(_ id: URL?) {
         guard tutorial.allowsGalleryPaging, !isTransitioning, id != selectedDrawing?.id,
               let drawing = drawings.first(where: { $0.id == id }) else { return }
@@ -1021,7 +1016,9 @@ struct SavedDrawingsView: View {
 
     private func setPageVisibility(_ id: URL, _ visibility: Double?) {
         // Geometry supplies the animation progress, so do not ease these updates.
-        withoutAnimation { pageVisibility[id] = visibility }
+        // Skip unchanged values: a write still notifies the favorite morph.
+        guard pageVisibility.values[id] != visibility else { return }
+        withoutAnimation { pageVisibility.values[id] = visibility }
     }
 
     private func deleteDrawing(_ drawing: CanvasExport) {

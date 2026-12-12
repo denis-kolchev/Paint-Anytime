@@ -5,21 +5,66 @@ import WatchKit
 // These values cross from the decoding actor to the UI. CGImage is immutable.
 nonisolated struct GalleryImageRequest: Hashable, Sendable {
     let url: URL
+    /// Grid thumbnails: the short side for an aspect-fill square tile.
     let shortSidePixels: Int?
     let displayScale: CGFloat
+    /// 1:1 pages: the longest side that still covers the screen when fitted.
+    /// Nil with nil `shortSidePixels` decodes the full original.
+    var fitPixels: Int? = nil
+
+    /// The screen-sized image a 1:1 page shows before any crown zoom.
+    static func page(url: URL, viewport: CGSize, displayScale: CGFloat) -> GalleryImageRequest {
+        // A fitted image is never wider or taller than the viewport, so its
+        // longest side never needs more pixels than the viewport's longest side.
+        let longest = max(viewport.width, viewport.height) * max(1, displayScale)
+        return GalleryImageRequest(url: url, shortSidePixels: nil, displayScale: displayScale,
+                                   fitPixels: max(1, Int(ceil(longest))))
+    }
 }
 
 nonisolated final class GalleryBitmap: @unchecked Sendable {
     let request: GalleryImageRequest
     let image: CGImage
     let originalSize: CGSize
+    /// The image holds every pixel of the file, so crown zoom needs no original.
+    let isFullResolution: Bool
     var url: URL { request.url }
     var memoryCost: Int { image.bytesPerRow * image.height }
 
-    init(request: GalleryImageRequest, image: CGImage, originalSize: CGSize) {
+    init(request: GalleryImageRequest, image: CGImage, originalSize: CGSize, isFullResolution: Bool = false) {
         self.request = request
         self.image = image
         self.originalSize = originalSize
+        self.isFullResolution = isFullResolution
+    }
+}
+
+/// Screen-sized 1:1 page images, readable synchronously from the main actor so
+/// a page that comes back on screen shows its sharp image in its first frame
+/// instead of the 32 px preview, a hop through the decoding actor and a fade.
+/// NSCache is thread-safe; the actor is the only writer.
+nonisolated final class GalleryPageImageCache: @unchecked Sendable {
+    static let shared = GalleryPageImageCache()
+    private let cache = NSCache<NSURL, GalleryBitmap>()
+
+    private init() {
+        // About 0.8 MB per page on a 45 mm watch: the current page, both
+        // neighbors and the pages just left.
+        cache.totalCostLimit = 6 * 1024 * 1024
+        cache.countLimit = 5
+    }
+
+    func bitmap(for request: GalleryImageRequest) -> GalleryBitmap? {
+        guard let cached = cache.object(forKey: request.url as NSURL), cached.request == request else { return nil }
+        return cached
+    }
+
+    func store(_ bitmap: GalleryBitmap) {
+        cache.setObject(bitmap, forKey: bitmap.url as NSURL, cost: bitmap.memoryCost)
+    }
+
+    func remove(_ url: URL) {
+        cache.removeObject(forKey: url as NSURL)
     }
 }
 
@@ -47,8 +92,10 @@ actor GalleryImageCache {
     init() {
         thumbnails.totalCostLimit = 6 * 1024 * 1024
         thumbnails.countLimit = 100
+        // Only a crown-zoomed page loads an original, and only when the
+        // screen-sized page image holds fewer pixels than the file.
         originals.totalCostLimit = 8 * 1024 * 1024
-        originals.countLimit = 3
+        originals.countLimit = 2
     }
 
     func load(_ request: GalleryImageRequest) -> GalleryBitmap? {
@@ -88,6 +135,13 @@ actor GalleryImageCache {
                 #endif
                 return cached
             }
+        } else if request.fitPixels != nil {
+            if let cached = GalleryPageImageCache.shared.bitmap(for: request) {
+                #if DEBUG
+                debugHit = true
+                #endif
+                return cached
+            }
         } else if let cached = originals.object(forKey: key), cached.request == request {
             #if DEBUG
             debugHit = true
@@ -103,7 +157,16 @@ actor GalleryImageCache {
               width.doubleValue > 0, height.doubleValue > 0 else { return nil }
 
         let image: CGImage?
-        if let side = request.shortSidePixels {
+        let longestPixels = max(width.doubleValue, height.doubleValue)
+        if let fit = request.fitPixels, Double(fit) < longestPixels {
+            // Downsample during decode; full-size pixels would only be scaled down on screen.
+            image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: fit,
+                kCGImageSourceShouldCacheImmediately: true
+            ] as CFDictionary)
+        } else if let side = request.shortSidePixels {
             let longest = max(width.doubleValue, height.doubleValue)
             let shortest = min(width.doubleValue, height.doubleValue)
             // Preserve enough pixels for a square tile using aspect-fill, without upscaling.
@@ -121,11 +184,14 @@ actor GalleryImageCache {
         guard let image, !Task.isCancelled else { return nil }
         let size = GalleryImageMetadata.originalSize(properties: properties, pixelWidth: width.doubleValue,
                                 pixelHeight: height.doubleValue, scale: request.displayScale)
-        let bitmap = GalleryBitmap(request: request, image: image, originalSize: size)
+        let bitmap = GalleryBitmap(request: request, image: image, originalSize: size,
+            isFullResolution: Double(max(image.width, image.height)) >= longestPixels)
         if request.shortSidePixels != nil {
             let variants = thumbnails.object(forKey: key) ?? GalleryThumbnailVariants()
             variants.images[request] = bitmap
             thumbnails.setObject(variants, forKey: key, cost: variants.memoryCost)
+        } else if request.fitPixels != nil {
+            GalleryPageImageCache.shared.store(bitmap)
         } else {
             originals.setObject(bitmap, forKey: key, cost: bitmap.memoryCost)
         }
@@ -139,6 +205,7 @@ actor GalleryImageCache {
         fileVersions.removeValue(forKey: url)
         thumbnails.removeObject(forKey: url as NSURL)
         originals.removeObject(forKey: url as NSURL)
+        GalleryPageImageCache.shared.remove(url)
     }
 }
 
@@ -346,10 +413,9 @@ struct GalleryFullscreenPage: View {
     let url: URL
     let size: CGSize
     let canvasOriginY: CGFloat
-    let thumbnailPixels: Int
     let displayScale: CGFloat
+    /// The selected page or a neighbor: decode its screen-sized image.
     let isNearby: Bool
-    let loadsOriginal: Bool
     let fallback: GalleryBitmap?
     var respectsSafeArea = false
     var fitsViewport = true
@@ -357,17 +423,21 @@ struct GalleryFullscreenPage: View {
     /// Crown zoom of the settled photo; identity for other pages.
     var zoom = GalleryPhotoZoom()
     var onDisplayedBitmap: (GalleryBitmap) -> Void = { _ in }
-    @State private var preview: GalleryBitmap?
+    @State private var page: GalleryBitmap?
     @State private var original: GalleryBitmap?
 
     var body: some View {
+        let pageRequest = GalleryImageRequest.page(url: url, viewport: size, displayScale: displayScale)
+        // A page the pager already decoded shows sharp in its first frame, with no fade.
+        let cachedPage = page ?? GalleryPageImageCache.shared.bitmap(for: pageRequest)
+        let sharpBitmap = original ?? cachedPage ?? fallback
         // The persistent low-resolution preview keeps a page from ever showing black.
-        let sharpBitmap = original ?? preview ?? fallback
         let lowResBitmap = GalleryPreviewStore.shared.slot(for: url).bitmap(for: url)
         let displayedBitmap = sharpBitmap ?? lowResBitmap
-        let previewRequest = isNearby
-            ? GalleryImageRequest(url: url, shortSidePixels: thumbnailPixels, displayScale: displayScale) : nil
-        let originalRequest = loadsOriginal
+        // Crown zoom past the screen needs the file's own pixels, unless the
+        // screen-sized image already holds all of them.
+        let needsOriginal = isSelected && zoom.isZoomed && cachedPage?.isFullResolution != true
+        let originalRequest = needsOriginal
             ? GalleryImageRequest(url: url, shortSidePixels: nil, displayScale: displayScale) : nil
         GeometryReader { pageGeometry in
             ZStack(alignment: .topLeading) {
@@ -396,11 +466,12 @@ struct GalleryFullscreenPage: View {
         .onChange(of: isSelected) { _, selected in
             if selected, let displayedBitmap { onDisplayedBitmap(displayedBitmap) }
         }
-        .task(id: previewRequest) {
-            guard let previewRequest else { preview = nil; return }
-            let loaded = await GalleryImageCache.shared.load(previewRequest)
+        .task(id: isNearby ? pageRequest : nil) {
+            guard isNearby else { page = nil; return }
+            // Also revalidates a synchronously shown image against autosave.
+            let loaded = await GalleryImageCache.shared.load(pageRequest)
             guard !Task.isCancelled else { return }
-            preview = loaded
+            page = loaded
         }
         .task(id: originalRequest) {
             guard let originalRequest else { original = nil; return }
@@ -408,7 +479,7 @@ struct GalleryFullscreenPage: View {
             guard !Task.isCancelled else { return }
             original = loaded
         }
-        .onDisappear { preview = nil; original = nil }
+        .onDisappear { page = nil; original = nil }
     }
 
     private func pageImage(_ bitmap: GalleryBitmap) -> some View {
