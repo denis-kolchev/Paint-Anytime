@@ -147,11 +147,11 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    /// Every drawing tool, Text, Perspective guides and Timelapse, on a page of their own.
+    /// Every drawing tool, Text and Perspective guides, on a page of their own.
     private var toolsLink: some View {
         NavigationLink {
             WatchToolsMenuView(controller: controller, viewportSize: viewportSize, onCanvasAction: onCanvasAction,
-                               onInsertText: onInsertText, guides: guides, showsTimelapse: true)
+                               onInsertText: onInsertText, guides: guides)
         } label: {
             toolsLabel
         }

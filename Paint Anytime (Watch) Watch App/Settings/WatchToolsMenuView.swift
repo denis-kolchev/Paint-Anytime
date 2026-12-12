@@ -16,8 +16,6 @@ struct WatchToolsMenuView: View {
     @ObservedObject var tutorial = TutorialSession.inactive
     /// The tutorial opens Perspective guides as its own page instead of pushing it.
     var onOpenPerspective: (() -> Void)? = nil
-    /// Only the menu offers Timelapse; the tutorial's page leaves it out.
-    var showsTimelapse = false
 
     var body: some View {
         List {
@@ -39,25 +37,10 @@ struct WatchToolsMenuView: View {
                 }
             }
             perspectiveRow
-            if showsTimelapse {
-                timelapseLink
-            }
         }
         .labelStyle(CenteredMenuLabelStyle())
         .navigationTitle(L10n.text("Tools"))
         .toolbarTitleDisplayMode(.inline)
-    }
-
-    /// The current drawing played back stroke by stroke, from a snapshot taken as it opens.
-    /// Nothing is recorded while drawing: the document already holds every stroke in order.
-    private var timelapseLink: some View {
-        NavigationLink {
-            WatchTimelapseView(document: controller.document, viewportSize: viewportSize)
-        } label: {
-            Label(L10n.text("Timelapse"), systemImage: "film")
-        }
-        // Only strokes on visible layers can be played.
-        .disabled(!controller.document.layers.contains { $0.isVisible && !$0.strokes.isEmpty })
     }
 
     @ViewBuilder private var perspectiveRow: some View {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The canvas editor's first screen: the canvas and the free camera as cards to swipe
-/// between, like the palette carousel, with Edit and Choose preset below them. Edit opens
+/// between, like the palette carousel, with Edit below them. Edit opens
 /// the full-screen editor of the card in the middle; saving there returns here.
 struct CanvasEditorBrowser: View {
     /// The current tool, shown wherever Tool settings appears.
@@ -73,14 +73,8 @@ struct CanvasEditorBrowser: View {
                 .highPriorityGesture(pageGesture(stride: stride))
                 .animation(pageAnimation, value: translation)
 
-                HStack(spacing: 6) {
-                    carouselButton(L10n.text("Edit"), height: buttonHeight) { editing = current }
-                    // Presets are not available yet.
-                    carouselButton(L10n.text("Choose preset"), height: buttonHeight) {}
-                        .disabled(true)
-                        .opacity(0.45)
-                }
-                .padding(.horizontal, 10)
+                carouselButton(L10n.text("Edit"), height: buttonHeight) { editing = current }
+                    .padding(.horizontal, 10)
             }
             .padding(.bottom, bottomPadding)
             .frame(width: width, height: viewport.size.height)
