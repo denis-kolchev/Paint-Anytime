@@ -28,18 +28,11 @@ struct WatchTimelapseView: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        ZStack {
+            // The canvas is the size of the watch screen, so the playback fills the whole
+            // display; the toolbar buttons and the progress bar float over it where they were.
             picture
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #if DEBUG
-                // `TimelapseDebug`: the playback timing over the picture; ⋯ → Render debug →
-                // Debug info on screen hides it.
-                .overlay(alignment: .top) {
-                    if TimelapseDebug.isEnabled, renderDebug.showsDebugInfo {
-                        TimelapseDebugPanel(player: player)
-                    }
-                }
-                #endif
                 .contentShape(Rectangle())
                 .onTapGesture { player.togglePlayback() }
                 .focusable(player.frameCount > 0)
@@ -54,10 +47,22 @@ struct WatchTimelapseView: View {
                 .accessibilityValue(L10n.percent(player.progress))
                 .accessibilityAddTraits(.startsMediaSession)
                 .accessibilityAction { player.togglePlayback() }
-            ProgressView(value: player.progress)
-                .tint(.white)
-                .accessibilityHidden(true)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                #if DEBUG
+                // `TimelapseDebug`: the playback timing over the picture; ⋯ → Render debug →
+                // Debug info on screen hides it.
+                if TimelapseDebug.isEnabled, renderDebug.showsDebugInfo {
+                    TimelapseDebugPanel(player: player)
+                }
+                #endif
+                Spacer(minLength: 0)
+                progressBar
+            }
+            .allowsHitTesting(false)
         }
+        .background(Color.black.ignoresSafeArea())
+        .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle(L10n.text("Timelapse"))
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
@@ -101,6 +106,24 @@ struct WatchTimelapseView: View {
         } else {
             ProgressView()
         }
+    }
+
+    /// A slim bar inset from the rounded screen edges, readable over light and dark paint.
+    private var progressBar: some View {
+        Capsule()
+            .fill(Color.black.opacity(0.35))
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: proxy.size.width * min(max(player.progress, 0), 1))
+                }
+            }
+            .frame(height: 4)
+            .shadow(color: .black.opacity(0.4), radius: 1)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 4)
+            .accessibilityHidden(true)
     }
 
     private var playbackSymbol: String {
