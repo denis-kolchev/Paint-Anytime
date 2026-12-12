@@ -130,11 +130,6 @@ struct WatchAppSettingsView: View {
             }
         } else {
             galleryButton
-            if let onCanvasAction {
-                ForEach(fileActionsMissingFromCanvas) { action in
-                    MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
-                }
-            }
             toolsLink
             settingsRows
         }
@@ -279,7 +274,7 @@ struct WatchAppSettingsView: View {
         CanvasControlLayout.current(from: controlLayoutData, enabled: customLayoutEnabled).actions
     }
 
-    /// Save and Clear appear beside Gallery only once the canvas editor has removed
+    /// Save and Clear appear on the Canvas page only once the canvas editor has removed
     /// them from the canvas, so they always stay reachable.
     private var fileActionsMissingFromCanvas: [CanvasQuickAction] {
         let onCanvas = actionsOnCanvas
@@ -288,7 +283,9 @@ struct WatchAppSettingsView: View {
 
     private var canvasLink: some View {
         NavigationLink {
-            CanvasSettingsView(controller: controller, viewportSize: viewportSize)
+            CanvasSettingsView(controller: controller, viewportSize: viewportSize,
+                               fileActions: onCanvasAction == nil ? [] : fileActionsMissingFromCanvas,
+                               onCanvasAction: onCanvasAction)
         } label: {
             canvasLabel
         }
@@ -420,6 +417,10 @@ struct CanvasSettingsView: View {
     /// The tutorial shows these pages itself; without them the rows push their pages.
     var onOpenCanvasSize: (() -> Void)? = nil
     var onOpenCanvasEditor: (() -> Void)? = nil
+    /// Save and Clear, when the canvas editor has taken them off the canvas; they run
+    /// through `onCanvasAction`, whose caller closes the menu first. The tutorial passes none.
+    var fileActions: [CanvasQuickAction] = []
+    var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var showsEditor = false
 
@@ -436,6 +437,12 @@ struct CanvasSettingsView: View {
                 // controls' layout). Deliberately differs from the tutorial's order.
                 // Perspective guides live in More → Tools, the tutorial's menu included.
                 // The tour has no lesson for it, so its canvas never shows a reference.
+                // Saving and clearing the drawing itself lead, as they did beside Gallery.
+                if let onCanvasAction {
+                    ForEach(fileActions) { action in
+                        MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
+                    }
+                }
                 NavigationLink {
                     ReferenceSettingsView(controller: controller, viewportSize: viewportSize)
                 } label: {
