@@ -101,12 +101,18 @@ struct WatchTimelapseView: View {
 
     // MARK: - Controls
 
-    /// Play/pause, the progress and the speed on one glass capsule, at the bottom where the
-    /// canvas and gallery morph buttons sit, with the same insets from the screen edges.
+    /// How far the panel sits above the morph buttons' row, and how much further it stays
+    /// from the side edges: lifted clear of the rounded bottom corners, narrowed so the
+    /// lift stays small.
+    private static let controlsLift: CGFloat = 8
+    private static let controlsExtraInset: CGFloat = 10
+
+    /// Play/pause, the progress and the speed on one glass capsule near the bottom, just
+    /// above where the canvas and gallery morph buttons sit.
     private func controls(in size: CGSize) -> some View {
         let layout = MorphPanelGeometry(size: size, layoutDirection: layoutDirection)
         let diameter = layout.diameter
-        let inset = 30 - diameter / 2
+        let inset = 30 - diameter / 2 + Self.controlsExtraInset
         return HStack(spacing: 0) {
             Button(action: player.togglePlayback) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -139,7 +145,7 @@ struct WatchTimelapseView: View {
         .buttonStyle(CanvasMorphButtonStyle())
         .frame(width: max(0, size.width - inset * 2), height: diameter)
         .modifier(CanvasMorphGlass(isInteractive: false))
-        .position(x: size.width / 2, y: layout.bottom - diameter / 2)
+        .position(x: size.width / 2, y: layout.bottom - diameter / 2 - Self.controlsLift)
     }
 
     /// Slim, in the glass's own foreground. Taps on it stay in the panel and keep the controls.
