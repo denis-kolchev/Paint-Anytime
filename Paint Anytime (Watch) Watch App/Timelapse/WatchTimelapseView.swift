@@ -1,10 +1,11 @@
 import SwiftUI
 import WatchKit
 
-/// More → Timelapse: the current drawing played back stroke by stroke. It only reads a
-/// snapshot of the document taken when the page opens; the drawing and its history stay
-/// as they are. A tap plays or pauses, the Crown scrubs, the bottom button cycles the
-/// speed, which is remembered. Nothing is stored or sent for it:
+/// More → Timelapse: the current drawing played back stroke by stroke, over the whole
+/// screen. It only reads a snapshot of the document taken when the page opens; the drawing
+/// and its history stay as they are. The playback loops; one glass panel at the bottom holds
+/// play/pause, the progress and the speed, which is remembered. A tap on the picture hides
+/// or shows the controls and the clock, the Crown scrubs. Nothing is stored or sent for it:
 /// a saved drawing reaches the iPhone gallery with its project, whose Timelapse plays the
 /// same strokes and shares them as a video.
 struct WatchTimelapseView: View {
@@ -12,7 +13,11 @@ struct WatchTimelapseView: View {
     @AppStorage(TimelapseSpeed.storageKey) private var speed: TimelapseSpeed = .normal
     @StateObject private var player: TimelapsePlayer
     @FocusState private var crownFocused: Bool
+    /// The gallery's clean viewing: only the picture, without the controls and the clock.
+    @State private var isCleanViewing = false
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
     @ObservedObject private var renderDebug = RenderDebugSettings.shared
     #endif
@@ -24,72 +29,58 @@ struct WatchTimelapseView: View {
             screenPixels: max(viewportSize.width, viewportSize.height) * screenScale,
             screenScale: screenScale,
             speed: TimelapseSpeed(rawValue: UserDefaults.standard.string(forKey: TimelapseSpeed.storageKey) ?? "")
-                ?? .normal))
+                ?? .normal,
+            loops: true))
     }
 
     var body: some View {
-        ZStack {
-            // The canvas is the size of the watch screen, so the playback fills the whole
-            // display; the toolbar buttons and the progress bar float over it where they were.
-            picture
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture { player.togglePlayback() }
-                .focusable(player.frameCount > 0)
-                .focused($crownFocused)
-                .digitalCrownRotation(detent: Binding(
-                    get: { Double(player.position) },
-                    set: { player.scrub(to: Int($0.rounded())) }
-                ), from: 0, through: Double(max(1, player.frameCount)), by: 1, sensitivity: .medium,
-                   isContinuous: false, isHapticFeedbackEnabled: true)
-                .accessibilityElement()
-                .accessibilityLabel(L10n.text("Timelapse"))
-                .accessibilityValue(L10n.percent(player.progress))
-                .accessibilityAddTraits(.startsMediaSession)
-                .accessibilityAction { player.togglePlayback() }
-                .ignoresSafeArea()
-            VStack(spacing: 0) {
-                #if DEBUG
-                // `TimelapseDebug`: the playback timing over the picture; ⋯ → Render debug →
-                // Debug info on screen hides it.
-                if TimelapseDebug.isEnabled, renderDebug.showsDebugInfo {
-                    TimelapseDebugPanel(player: player)
-                }
-                #endif
-                Spacer(minLength: 0)
-                progressBar
+        GeometryReader { geometry in
+            ZStack {
+                // The canvas is the size of the watch screen, so the playback fills it.
+                picture
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: toggleCleanViewing)
+                    .focusable(player.frameCount > 0)
+                    .focused($crownFocused)
+                    .digitalCrownRotation(detent: Binding(
+                        get: { Double(player.position) },
+                        set: { player.scrub(to: Int($0.rounded())) }
+                    ), from: 0, through: Double(max(1, player.frameCount)), by: 1, sensitivity: .medium,
+                       isContinuous: false, isHapticFeedbackEnabled: true)
+                    .accessibilityElement()
+                    .accessibilityLabel(L10n.text("Timelapse"))
+                    .accessibilityValue(L10n.percent(player.progress))
+                    .accessibilityAddTraits(.startsMediaSession)
+                    // VoiceOver keeps play/pause on the picture: hidden controls are out of its reach.
+                    .accessibilityAction { player.togglePlayback() }
+                controls(in: geometry.size)
+                    .opacity(isCleanViewing ? 0 : 1)
+                    .allowsHitTesting(!isCleanViewing)
+                    .accessibilityHidden(isCleanViewing)
             }
-            .allowsHitTesting(false)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
         }
+        .ignoresSafeArea()
+        #if DEBUG
+        // `TimelapseDebug`: the playback timing over the picture; ⋯ → Render debug →
+        // Debug info on screen hides it.
+        .overlay(alignment: .top) {
+            if TimelapseDebug.isEnabled, renderDebug.showsDebugInfo, !isCleanViewing {
+                TimelapseDebugPanel(player: player)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         .background(Color.black.ignoresSafeArea())
-        .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle(L10n.text("Timelapse"))
         .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: player.togglePlayback) {
-                    Image(systemName: playbackSymbol)
-                }
-                .disabled(player.frameCount == 0)
-                .accessibilityLabel(L10n.text(player.isPlaying ? "Pause" : "Play"))
-            }
-            ToolbarItemGroup(placement: .bottomBar) {
-                Button {
-                    speed = speed.next
-                    player.speed = speed
-                } label: {
-                    Text(speed.title)
-                        .font(.footnote.weight(.semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-                .disabled(player.frameCount == 0)
-                .accessibilityLabel(L10n.text("Speed"))
-                .accessibilityValue(speed.title)
-                Spacer(minLength: 0)
-            }
-        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(isCleanViewing ? .hidden : .automatic, for: .navigationBar)
+        // Opened from a sheet, outside the app root's clock host, so it brings its own,
+        // like the reference viewer.
+        .requestsHiddenClock(isCleanViewing)
+        .modifier(ClockVisibilityHost())
         .onAppear {
             player.start()
             crownFocused = true
@@ -108,26 +99,67 @@ struct WatchTimelapseView: View {
         }
     }
 
-    /// A slim bar inset from the rounded screen edges, readable over light and dark paint.
+    // MARK: - Controls
+
+    /// Play/pause, the progress and the speed on one glass capsule, at the bottom where the
+    /// canvas and gallery morph buttons sit, with the same insets from the screen edges.
+    private func controls(in size: CGSize) -> some View {
+        let layout = MorphPanelGeometry(size: size, layoutDirection: layoutDirection)
+        let diameter = layout.diameter
+        let inset = 30 - diameter / 2
+        return HStack(spacing: 0) {
+            Button(action: player.togglePlayback) {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: diameter, height: diameter)
+                    .contentShape(Rectangle())
+            }
+            .disabled(player.frameCount == 0)
+            .accessibilityLabel(L10n.text(player.isPlaying ? "Pause" : "Play"))
+
+            progressBar
+                .padding(.horizontal, 4)
+
+            Button {
+                speed = speed.next
+                player.speed = speed
+            } label: {
+                Text(speed.title)
+                    .font(.footnote.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: diameter + 4, height: diameter)
+                    .contentShape(Rectangle())
+            }
+            .disabled(player.frameCount == 0)
+            .accessibilityLabel(L10n.text("Speed"))
+            .accessibilityValue(speed.title)
+        }
+        .buttonStyle(CanvasMorphButtonStyle())
+        .frame(width: max(0, size.width - inset * 2), height: diameter)
+        .modifier(CanvasMorphGlass(isInteractive: false))
+        .position(x: size.width / 2, y: layout.bottom - diameter / 2)
+    }
+
+    /// Slim, in the glass's own foreground. Taps on it stay in the panel and keep the controls.
     private var progressBar: some View {
         Capsule()
-            .fill(Color.black.opacity(0.35))
+            .fill(.tertiary)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
                     Capsule()
-                        .fill(Color.white)
+                        .fill(.primary)
                         .frame(width: proxy.size.width * min(max(player.progress, 0), 1))
                 }
             }
             .frame(height: 4)
-            .shadow(color: .black.opacity(0.4), radius: 1)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
             .accessibilityHidden(true)
     }
 
-    private var playbackSymbol: String {
-        if player.isPlaying { return "pause.fill" }
-        return player.isAtEnd && player.image != nil ? "arrow.counterclockwise" : "play.fill"
+    private func toggleCleanViewing() {
+        isCleanViewing.toggle()
     }
 }

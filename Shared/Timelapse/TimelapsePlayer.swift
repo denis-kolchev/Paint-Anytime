@@ -25,6 +25,9 @@ final class TimelapsePlayer: ObservableObject {
 
     let sequence: TimelapseSequence
     let canvasSize: CGSize
+    /// Starts over from the empty paper after the finished drawing has stayed on screen
+    /// for `loopHold`, instead of stopping there. The watch loops; the iPhone stops.
+    let loops: Bool
     private let scale: CGFloat
     private let renderer: TimelapseRenderer
     private var playback: Task<Void, Never>?
@@ -55,9 +58,11 @@ final class TimelapsePlayer: ObservableObject {
     /// canvas is rendered at that resolution, not at its own size. `frameLimit`: the watch
     /// keeps the default; the iPhone asks for more, so slow speeds stay smooth.
     init(document: CanvasDocument, fallbackSize: CGSize, screenPixels: CGFloat, screenScale: CGFloat,
-         speed: TimelapseSpeed = .normal, frameLimit: Int = TimelapseSequence.maximumFrames) {
+         speed: TimelapseSpeed = .normal, frameLimit: Int = TimelapseSequence.maximumFrames,
+         loops: Bool = false) {
         sequence = TimelapseSequence(document: document, frameLimit: frameLimit)
         self.speed = speed
+        self.loops = loops
         canvasSize = document.size(fallback: fallbackSize)
         let fitted = min(screenScale, screenPixels / max(1, max(canvasSize.width, canvasSize.height)))
         #if DEBUG
@@ -119,6 +124,9 @@ final class TimelapsePlayer: ObservableObject {
         requestedFrame = nil
     }
 
+    /// How long a looping playback keeps the finished drawing before it starts over.
+    private static let loopHold: Duration = .seconds(1.5)
+
     /// Frames never come faster than this; a fast speed skips frames instead.
     private static let shortestInterval = 1.0 / 30
 
@@ -159,7 +167,16 @@ final class TimelapsePlayer: ObservableObject {
                            interval: nil, woke: ContinuousClock.now)
                 if let log { debugOverlay = log.overlay(ended: nil) }
                 #endif
-                break
+                guard loops else { break }
+                try? await Task.sleep(for: Self.loopHold)
+                guard !Task.isCancelled else { return }
+                #if DEBUG
+                // Each pass gets its own log entry.
+                log?.end(shownFrame: shownFrame, completed: true)
+                if log != nil { log = PlaybackLog(self, from: 0) }
+                #endif
+                next = 0
+                continue
             }
             // Read every frame, so a speed change applies at once; the last frame is never skipped.
             let pacing = pacing
