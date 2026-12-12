@@ -164,7 +164,8 @@ struct GalleryMorphActions: View {
                 let hasStrokes = CanvasExportStore.hasDocument(at: drawing.url)
                 Button {
                     guard hasStrokes else { UnavailableActionFeedback.play(); return }
-                    showsGalleryActions = false
+                    // The panel stays open: it shows under the loading dim while the project
+                    // loads, and is still there when the timelapse page closes.
                     onTimelapse()
                 } label: {
                     galleryActionIcon("film", itemWidth: nil)
