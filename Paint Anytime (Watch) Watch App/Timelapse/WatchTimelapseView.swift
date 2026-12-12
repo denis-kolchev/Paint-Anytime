@@ -5,7 +5,7 @@ import WatchKit
 /// screen. It only reads a snapshot of the document taken when the page opens; the drawing
 /// and its history stay as they are. The playback loops; one glass panel at the bottom holds
 /// play/pause, the progress and the speed, which is remembered. A tap on the picture hides
-/// or shows the controls and the clock, the Crown scrubs. Nothing is stored or sent for it:
+/// or shows the controls and the clock; the Crown and a drag along the progress bar scrub. Nothing is stored or sent for it:
 /// a saved drawing reaches the iPhone gallery with its project, whose Timelapse plays the
 /// same strokes and shares them as a video.
 struct WatchTimelapseView: View {
@@ -15,6 +15,9 @@ struct WatchTimelapseView: View {
     @FocusState private var crownFocused: Bool
     /// The gallery's clean viewing: only the picture, without the controls and the clock.
     @State private var isCleanViewing = false
+    /// Non-nil while a finger scrubs the progress bar: whether the playback ran when it
+    /// touched down, so lifting the finger resumes it.
+    @State private var barScrubResumesPlayback: Bool?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,21 +151,56 @@ struct WatchTimelapseView: View {
         .position(x: size.width / 2, y: layout.bottom - diameter / 2 - Self.controlsLift)
     }
 
-    /// Slim, in the glass's own foreground. Taps on it stay in the panel and keep the controls.
+    /// Slim, in the glass's own foreground. Like the Photos player's: a touch jumps to its
+    /// point, a drag scrubs, and the bar thickens under the finger; lifting it resumes the
+    /// playback if it was running. The whole panel height catches the touch. Touches on it
+    /// stay in the panel and keep the controls.
     private var progressBar: some View {
-        Capsule()
-            .fill(.tertiary)
-            .overlay(alignment: .leading) {
-                GeometryReader { proxy in
+        GeometryReader { proxy in
+            Capsule()
+                .fill(.tertiary)
+                .overlay(alignment: .leading) {
                     Capsule()
                         .fill(.primary)
                         .frame(width: proxy.size.width * min(max(player.progress, 0), 1))
                 }
-            }
-            .frame(height: 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
+                .frame(height: isBarScrubbing ? 8 : 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in scrubBar(atX: value.location.x, width: proxy.size.width) }
+                        .onEnded { _ in endBarScrub() }
+                )
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isBarScrubbing)
+        .accessibilityHidden(true)
+    }
+
+    private var isBarScrubbing: Bool { barScrubResumesPlayback != nil }
+
+    private func scrubBar(atX x: CGFloat, width: CGFloat) {
+        guard player.frameCount > 0, width > 0 else { return }
+        let touchesDown = barScrubResumesPlayback == nil
+        if touchesDown {
+            barScrubResumesPlayback = player.isPlaying
+            // Paused first: `scrub(to:)` ignores the frame the playback is on.
+            player.pause()
+        }
+        // The fill grows from the leading edge; the touch comes in physical coordinates.
+        let leadingX = layoutDirection == .rightToLeft ? width - x : x
+        let fraction = min(max(leadingX / width, 0), 1)
+        let frame = Int((fraction * Double(player.frameCount)).rounded())
+        // Each frame change renders; a still finger asks for nothing.
+        if touchesDown || frame != player.position {
+            player.scrub(to: frame)
+        }
+    }
+
+    private func endBarScrub() {
+        let resumes = barScrubResumesPlayback == true
+        barScrubResumesPlayback = nil
+        if resumes { player.play(from: player.position) }
     }
 
     private func toggleCleanViewing() {

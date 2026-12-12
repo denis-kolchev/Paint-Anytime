@@ -8,8 +8,8 @@ import WatchKit
 #endif
 
 /// Plays a snapshot of the drawing back stroke by stroke, straight from its document:
-/// nothing is stored for the timelapse. The watch scrubs with the Crown, the iPhone with
-/// a slider.
+/// nothing is stored for the timelapse. The watch scrubs with the Crown or a drag along
+/// its progress bar, the iPhone with a slider.
 ///
 /// Main actor stated here: the iPhone target, unlike the watch's, has no default isolation,
 /// and the published frames drive the UI.
@@ -86,14 +86,17 @@ final class TimelapsePlayer: ObservableObject {
         isPlaying ? pause() : play()
     }
 
-    /// From the frame on screen; at the end, again from the empty paper.
-    func play() {
+    /// From the frame on screen; at the end, again from the empty paper. `frame` starts
+    /// from that frame instead: a scrub that resumes the playback where the finger let go,
+    /// even if that frame has not rendered yet.
+    func play(from frame: Int? = nil) {
         guard frameCount > 0, canvasSize.width > 0, canvasSize.height > 0, scale > 0 else { return }
         scrubbing?.cancel()
         scrubbing = nil
         requestedFrame = nil
         playback?.cancel()
-        let first = image == nil || isAtEnd ? 0 : shownFrame + 1
+        let first = frame.map { min(max($0, 0), frameCount) }
+            ?? (image == nil || isAtEnd ? 0 : shownFrame + 1)
         isPlaying = true
         playback = Task { [weak self] in await self?.run(from: first) }
     }
