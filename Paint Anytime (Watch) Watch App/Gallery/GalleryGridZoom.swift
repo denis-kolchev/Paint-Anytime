@@ -17,7 +17,18 @@ final class GalleryGridZoom {
     private(set) var tops: [Int: CGFloat] = [:]
     private(set) var baseColumns = 5
     private(set) var index = 0
-    private(set) var position: CGFloat = 0
+    /// Position outside a settlement: Crown input, pans and settled endpoints.
+    private var restingPosition: CGFloat = 0
+    /// The running settlement. The overlay's animation timeline samples it every frame,
+    /// so the motion follows display frames instead of a 16 ms sleep on the main actor.
+    private(set) var settleCurve: GalleryZoomSettleCurve?
+    /// The displayed position now; the overlay samples `position(at:)` per frame instead.
+    var position: CGFloat { position(at: Date()) }
+    var isSettling: Bool { settleCurve != nil }
+
+    func position(at date: Date) -> CGFloat {
+        settleCurve?.position(at: date) ?? restingPosition
+    }
     private(set) var offsetY: CGFloat = 0
     private(set) var pendingCommit: GalleryZoomCommit?
     private(set) var loadingID = UUID()
@@ -59,7 +70,9 @@ final class GalleryGridZoom {
             ?? GalleryZoomRules.nearest(position: position, baseColumns: baseColumns, width: viewport.width)
     }
     var active: Bool { sessionID != nil }
-    var presentationOffsetY: CGFloat { offsetY * min(1, max(0, 2 - position)) }
+    var presentationOffsetY: CGFloat { presentationOffsetY(position: position) }
+
+    func presentationOffsetY(position: CGFloat) -> CGFloat { offsetY * min(1, max(0, 2 - position)) }
 
     func begin(images urls: [URL], target: URL, baseColumns: Int, baseLeading: Int,
                sourceFrame: CGRect, viewport: CGSize, topInset: CGFloat, bottomInset: CGFloat,
@@ -75,7 +88,7 @@ final class GalleryGridZoom {
         self.topInset = topInset
         self.layout = layout
         self.crownInput = crown
-        self.position = GalleryZoomRules.position(baseColumns)
+        self.restingPosition = GalleryZoomRules.position(baseColumns)
         self.bitmaps = cached
         self.images = cached.mapValues(\.image)
         self.imageArrivals = [:]
@@ -132,12 +145,22 @@ final class GalleryGridZoom {
             // and the focal photo's full-sized transition copy are decoded here.
             if images[url] != nil, url != target { continue }
             let pixels = Int(ceil(GalleryZoomRules.side(url == target ? 1 : 3, width: viewport.width) * scale / 32)) * 32
-            let bitmap = await GalleryImageCache.shared.load(GalleryImageRequest(url: url, shortSidePixels: pixels, displayScale: scale))
+            let request = GalleryImageRequest(url: url, shortSidePixels: pixels, displayScale: scale)
+            let bitmap: GalleryBitmap?
+            let shown: CGImage?
+            if url != target && favorites.contains(url) {
+                // Decorated on the decoding actor: this loop runs while the zoom animates.
+                let tile = await GalleryImageCache.shared.loadFavoriteTile(request.favoriteTile)
+                bitmap = tile?.base
+                shown = tile?.decorated.image
+            } else {
+                bitmap = await GalleryImageCache.shared.load(request)
+                shown = bitmap?.image
+            }
             guard !Task.isCancelled, sessionID == session, loadingID == requestID else { return }
-            if let bitmap {
+            if let bitmap, let shown {
                 if images[url] == nil { imageArrivals[url] = Date() }
-                images[url] = url != target && favorites.contains(url)
-                    ? (GalleryFavoriteThumbnailRenderer.render(bitmap) ?? bitmap).image : bitmap.image
+                images[url] = shown
                 bitmaps[url] = bitmap
             } else if url == target, images[url] == nil {
                 errorMessage = L10n.text("Could not open the image.")
@@ -160,7 +183,7 @@ final class GalleryGridZoom {
         let large = GalleryZoomRules.side(1, width: viewport.width)
         // Logarithmic Crown travel follows the phone's proportional magnification.
         let next = requested * pow(large / small, delta / 2)
-        position = GalleryZoomRules.position(requestedSide: next, width: viewport.width)
+        restingPosition = GalleryZoomRules.position(requestedSide: next, width: viewport.width)
     }
 
     func settle(to requested: Int? = nil, reduceMotion: Bool) {
@@ -175,33 +198,34 @@ final class GalleryGridZoom {
         #if DEBUG
         WatchGalleryDiagnostics.shared.settleBegan(destination: columns, duration: reduceMotion ? 0 : timing.duration)
         #endif
-        let start = GalleryZoomRules.sizeProgress(position)
         let endPosition = GalleryZoomRules.position(columns)
-        let end = GalleryZoomRules.sizeProgress(endPosition)
+        let curve = GalleryZoomSettleCurve(began: Date(), duration: reduceMotion ? 0 : timing.duration,
+            startSize: GalleryZoomRules.sizeProgress(position),
+            endSize: GalleryZoomRules.sizeProgress(endPosition),
+            endPosition: endPosition, gridTransition: timing.gridTransition)
+        settleCurve = curve
+        // Only the end needs a timer; the frames come from the overlay's timeline.
         animation = Task { @MainActor [weak self] in
-            let clock = ContinuousClock()
-            let began = clock.now
-            while !Task.isCancelled {
-                guard let self, self.sessionID == session, self.animationID == token else { return }
-                let elapsed = began.duration(to: clock.now).components
-                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-                let time = reduceMotion ? 1 : min(1, seconds / timing.duration)
-                let progress = GalleryZoomRules.easing(time, gridTransition: timing.gridTransition)
-                self.position = time >= 1 ? endPosition : GalleryZoomRules.positionFromSize(start + (end - start) * CGFloat(progress))
-                if time >= 1 {
-                    #if DEBUG
-                    WatchGalleryDiagnostics.shared.settleEnded()
-                    #endif
-                    self.settledColumns = columns
-                    self.commitIfReady()
-                    return
-                }
-                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+            if curve.duration > 0 {
+                do { try await Task.sleep(for: .seconds(curve.duration)) } catch { return }
             }
+            guard let self, self.sessionID == session, self.animationID == token else { return }
+            #if DEBUG
+            WatchGalleryDiagnostics.shared.settleEnded()
+            #endif
+            self.settleCurve = nil
+            self.restingPosition = endPosition
+            self.settledColumns = columns
+            self.commitIfReady()
         }
     }
 
     private func interrupt() {
+        // Input resumes from the frame on screen, not from the settlement's target.
+        if let settleCurve {
+            restingPosition = settleCurve.position(at: Date())
+            self.settleCurve = nil
+        }
         animation?.cancel()
         animation = nil
         animationID = nil
@@ -213,12 +237,13 @@ final class GalleryGridZoom {
     /// The photo drawn under a compositor point, using the overlay's transform.
     func url(at point: CGPoint) -> URL? {
         guard active else { return nil }
+        let position = self.position
         let bounded = min(2, max(0, position))
         let scale = 1 + position - bounded
         let from = bounded <= 1 ? 5 : 3, to = bounded <= 1 ? 3 : 1
         let progress = bounded <= 1 ? bounded : bounded - 1
         let local = CGPoint(x: (point.x - elasticAnchor.x) / scale + elasticAnchor.x,
-                            y: (point.y - topInset - elasticAnchor.y - presentationOffsetY) / scale + elasticAnchor.y)
+                            y: (point.y - topInset - elasticAnchor.y - presentationOffsetY(position: position)) / scale + elasticAnchor.y)
         for slot in slots.reversed() {
             if position < 0, !(0..<5).contains(slot.columns[5] ?? -1) { continue }
             guard let start = slot.frames[from], let end = slot.frames[to] else { continue }
@@ -242,6 +267,7 @@ final class GalleryGridZoom {
         }
         let delta = translation - lastPan
         lastPan = translation
+        let position = self.position
         let bounded = min(2, max(0, position))
         let from = bounded <= 1 ? 5 : 3, to = bounded <= 1 ? 3 : 1
         let progress = bounded <= 1 ? bounded : bounded - 1
@@ -320,5 +346,23 @@ final class GalleryGridZoom {
         isPanning = false
         lastPan = 0
         if !keepingError { errorMessage = nil }
+    }
+}
+
+/// A settlement's timing: the displayed position is a function of time, so any frame
+/// samples it exactly, however late the main actor gets to it.
+struct GalleryZoomSettleCurve {
+    let began: Date
+    let duration: Double
+    let startSize: CGFloat
+    let endSize: CGFloat
+    let endPosition: CGFloat
+    let gridTransition: Bool
+
+    func position(at date: Date) -> CGFloat {
+        let time = duration > 0 ? min(1, max(0, date.timeIntervalSince(began) / duration)) : 1
+        if time >= 1 { return endPosition }
+        let progress = GalleryZoomRules.easing(time, gridTransition: gridTransition)
+        return GalleryZoomRules.positionFromSize(startSize + (endSize - startSize) * CGFloat(progress))
     }
 }

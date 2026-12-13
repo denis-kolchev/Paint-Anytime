@@ -184,11 +184,19 @@ struct ContentView: View {
         .accessibilityHidden(showsAppSettings)
         .task(id: showsAppSettings) {
             guard showsAppSettings, !showsGallery, !prewarmsGallery else { return }
+            // Debug builds: the transition HUD records from the menu's opening, so long
+            // frames while the menu waits for a choice show up with their time.
+            let diagnostics = MenuGalleryTransitionDiagnostics.shared
+            diagnostics.begin(origin: "menu")
             // After the menu's own presentation. Building the grid briefly occupies the
             // main thread, so it is not done while the menu is still sliding in.
+            // Suspected cause of the menu ignoring taps just after it opens; see
+            // .agents/work/2026-12-12-more-menu-responsiveness/notes.md.
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled, showsAppSettings, !showsGallery, !prewarmsGallery,
-                  !showsMenuTutorial, menuOnboarding.tutorialFolder == nil else { return }
+                  !showsMenuTutorial, menuOnboarding.tutorialFolder == nil,
+                  RenderDebugSettings.shared.prewarmsGalleryUnderMenu else { return }
+            diagnostics.mark("prewarm", awaitsFrame: true)
             mountGalleryInvisibly(active: false)
             withoutAnimations { prewarmsGallery = true }
         }

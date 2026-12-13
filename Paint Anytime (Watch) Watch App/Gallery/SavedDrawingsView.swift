@@ -317,6 +317,8 @@ struct SavedDrawingsView: View {
                 #endif
                 gridZoom.reset()
                 gridStorage.clearBitmaps()
+                // Never leave tiles held if this view comes back.
+                if gridStorage.holdsTiles { gridStorage.releaseAllTiles() }
             }
             .task(id: gridZoom.loadingID) {
                 await gridZoom.loadImages(scale: displayScale)
@@ -339,7 +341,16 @@ struct SavedDrawingsView: View {
                 gridStorage.update(frames: frames, viewport: geometry.size)
                 if !frames.isEmpty {
                     MenuGalleryTransitionDiagnostics.shared.markOnce("grid frames")
-                    transitionState?.markGalleryReady()
+                    if gridStorage.holdsTiles {
+                        // Prewarmed under the menu: a row per frame, ready once all are built.
+                        let transitionState = transitionState
+                        gridStorage.releaseHeldTiles(order: drawings.map(\.id), perStep: columnCount) {
+                            MenuGalleryTransitionDiagnostics.shared.mark("tiles built", awaitsFrame: true)
+                            transitionState?.markGalleryReady()
+                        }
+                    } else {
+                        transitionState?.markGalleryReady()
+                    }
                 }
                 if !showsFullscreen && !isTransitioning,
                    let nearest = frames.filter({ $0.value.maxY > navigationHeight && $0.value.minY < geometry.size.height })
@@ -541,6 +552,9 @@ struct SavedDrawingsView: View {
             // Refresh mounted cells even when their URLs and grid sizes are unchanged.
             gridStorage.clearBitmaps()
             crownFocused = tutorial.allowsGalleryZoom
+            // Prewarmed under the ⋯ menu: the menu must keep taking taps while the grid
+            // builds, so its tiles are released a row per frame once measured.
+            if transitionState?.galleryActive == false { gridStorage.holdNewTiles() }
             if galleryFolder == nil && initialArtworkFilename == nil {
                 // The grid builds once the list arrives; the transition waits for that.
                 controller.reloadInBackground()
@@ -570,6 +584,13 @@ struct SavedDrawingsView: View {
             if let transitionState {
                 GalleryActivationObserver(state: transitionState) {
                     crownFocused = tutorial.allowsGalleryZoom
+                    // Gallery chosen before the prewarm finished: build the rest now. The
+                    // transition waits for them; without frames yet, their report marks it.
+                    guard gridStorage.holdsTiles else { return }
+                    gridStorage.releaseAllTiles()
+                    if !gridStorage.frames.isEmpty {
+                        DispatchQueue.main.async { transitionState.markGalleryReady() }
+                    }
                 }
             }
         }
@@ -600,6 +621,10 @@ struct SavedDrawingsView: View {
         }
         .onChange(of: isTransitioning) { _, transitioning in
             if transitioning { collapseMorphs() }
+            if !transitioning {
+                gridStorage.widenRetention(row: GalleryZoomRules.side(columnCount, width: galleryViewport.width)
+                    + GalleryZoomRules.spacing)
+            }
             if !transitioning && showsFullscreen { tutorial.record(.galleryFullscreen) }
         }
     }
@@ -806,7 +831,13 @@ struct SavedDrawingsView: View {
             // the overlay releases the fitted-photo endpoint.
             return
         }
-        if commit.anchorY != -1 { gridZoom.nativeLayoutWillChange() }
+        if commit.anchorY != -1 {
+            gridZoom.nativeLayoutWillChange()
+            // The new column count resizes every built tile: keep only the screen built
+            // until the hand-back, then widen the prefetch a row per frame.
+            gridStorage.narrowRetention(row: GalleryZoomRules.side(commit.columns, width: size.width)
+                + GalleryZoomRules.spacing)
+        }
         withoutAnimation {
             showsFullscreen = false
             selectedDrawing = nil

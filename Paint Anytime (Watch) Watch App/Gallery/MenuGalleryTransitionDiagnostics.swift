@@ -145,11 +145,12 @@ final class MenuGalleryTransitionDiagnostics {
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     private func ms(_ time: Double) -> Double { (time - start) * 1000 }
 
-    func begin() {
+    /// `origin` names time zero: the Gallery tap, or the ⋯ menu's opening for the prewarm.
+    func begin(origin: String = "tap") {
         guard Self.isEnabled else { return }
         run += 1
         start = now
-        events = [("tap", 0)]
+        events = [(origin, 0)]
         lastFrame = nil
         frames = 0
         longFrames = []

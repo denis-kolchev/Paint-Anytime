@@ -226,7 +226,7 @@ final class DrawingSessionController: ObservableObject {
     }
 
     private func didWrite(_ drawing: CanvasExport, replacingPending: Bool, savedDocument: CanvasDocument) {
-        GalleryFavoriteThumbnailRenderer.remove(drawing.url)
+        GalleryThumbnailMemoryCache.shared.remove(drawing.url)
         Task { await GalleryImageCache.shared.remove(drawing.url) }
         NotificationCenter.default.post(name: .galleryDrawingSaved, object: drawing.url)
         _ = WatchPhotoTransfer.shared.queue(drawing.url, replacingPending: replacingPending,

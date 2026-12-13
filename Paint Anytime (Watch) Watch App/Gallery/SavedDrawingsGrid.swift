@@ -95,7 +95,8 @@ struct GalleryTileSlot<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        if visibility.isNearViewport || (!visibility.isMeasured && buildsBeforeMeasurement) {
+        if !visibility.isHeld,
+           visibility.isNearViewport || (!visibility.isMeasured && buildsBeforeMeasurement) {
             content()
         } else {
             Color.clear

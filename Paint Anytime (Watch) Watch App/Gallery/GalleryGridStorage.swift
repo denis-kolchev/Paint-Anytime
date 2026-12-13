@@ -9,18 +9,110 @@ final class GalleryGridStorage {
     var focusedDrawing: CanvasExport?
     var lastCrownInputTarget: GalleryCrownInput.Target?
     private var visibilityByURL: [URL: GalleryThumbnailVisibility] = [:]
+    /// Prewarm under the ⋯ menu: new tiles start held and are built a few per frame,
+    /// not in one main-thread block, so the open menu keeps taking taps.
+    private(set) var holdsTiles = false
+    private var releaseTask: Task<Void, Never>?
+    /// Vertical prefetch margin, in points above and below the viewport. Nil is the
+    /// full margin (two screens). A zoom hands the grid back with only the screen and
+    /// one row around it built; the margin then grows a row per frame.
+    private var narrowMargin: CGFloat?
+    private var viewport: CGSize = .zero
+    private var widenTask: Task<Void, Never>?
 
     func visibility(for url: URL) -> GalleryThumbnailVisibility {
         if let existing = visibilityByURL[url] { return existing }
         let value = GalleryThumbnailVisibility()
+        value.isHeld = holdsTiles
         visibilityByURL[url] = value
         return value
     }
 
+    /// Call before the grid creates its tiles.
+    func holdNewTiles() {
+        holdsTiles = true
+    }
+
+    /// Releases the held tiles near the viewport in grid order, `perStep` per frame,
+    /// then the rest, which build nothing while far away. Needs measured frames.
+    func releaseHeldTiles(order: [URL], perStep: Int, onFinish: @escaping @MainActor () -> Void) {
+        guard holdsTiles, releaseTask == nil else { return }
+        let step = max(1, perStep)
+        releaseTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let near = order.filter { self.visibilityByURL[$0]?.isNearViewport == true }
+            var index = 0
+            while index < near.count {
+                for url in near[index..<min(index + step, near.count)] {
+                    self.visibilityByURL[url]?.isHeld = false
+                }
+                index += step
+                // The released tiles build in this run-loop turn; input queued meanwhile
+                // is handled before the next batch.
+                try? await Task.sleep(for: .milliseconds(16))
+                if Task.isCancelled { return }
+            }
+            self.releaseAllTiles()
+            onFinish()
+        }
+    }
+
+    /// The gallery became active: every remaining tile builds at once.
+    func releaseAllTiles() {
+        releaseTask?.cancel()
+        releaseTask = nil
+        holdsTiles = false
+        for visibility in visibilityByURL.values where visibility.isHeld {
+            visibility.isHeld = false
+        }
+    }
+
+    func cancelTileRelease() {
+        releaseTask?.cancel()
+        releaseTask = nil
+    }
+
     func update(frames: [URL: CGRect], viewport: CGSize) {
         self.frames = frames
+        self.viewport = viewport
+        applyVisibility()
+    }
+
+    /// Before the grid changes its column count under a finished zoom: build only what
+    /// the screen shows, so the hand-back frame does not create dozens of tiles and
+    /// their decodes do not queue ahead of the visible ones.
+    func narrowRetention(row: CGFloat) {
+        widenTask?.cancel()
+        widenTask = nil
+        narrowMargin = max(1, row)
+        // Far tiles go in the same update as the column change, so it resizes
+        // only the tiles around the screen.
+        applyVisibility()
+    }
+
+    /// The grid is native again: restore the full prefetch margin a row per frame.
+    func widenRetention(row: CGFloat) {
+        guard narrowMargin != nil, widenTask == nil else { return }
+        let step = max(1, row)
+        widenTask = Task { @MainActor [weak self] in
+            while true {
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                guard let self, let margin = self.narrowMargin else { return }
+                let next = margin + step
+                self.narrowMargin = next >= self.viewport.height * 2 ? nil : next
+                self.applyVisibility()
+                if self.narrowMargin == nil {
+                    self.widenTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    private func applyVisibility() {
+        let fullMargin = viewport.height * 2
         let retainedArea = CGRect(origin: .zero, size: viewport)
-            .insetBy(dx: -viewport.width, dy: -viewport.height * 2)
+            .insetBy(dx: -viewport.width, dy: -min(fullMargin, narrowMargin ?? fullMargin))
         for (url, visibility) in visibilityByURL {
             let nearby = frames[url]?.intersects(retainedArea) == true
             if visibility.isNearViewport != nearby {
@@ -49,6 +141,8 @@ final class GalleryGridStorage {
     }
 
     func invalidateImage(at url: URL) {
+        // Tiles read this cache synchronously; the file under it just changed.
+        GalleryThumbnailMemoryCache.shared.remove(url)
         bitmaps.removeValue(forKey: url)
         guard let visibility = visibilityByURL[url] else { return }
         visibility.fallback = nil

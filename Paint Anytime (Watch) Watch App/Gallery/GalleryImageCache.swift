@@ -11,6 +11,30 @@ nonisolated struct GalleryImageRequest: Hashable, Sendable {
     /// 1:1 pages: the longest side that still covers the screen when fitted.
     /// Nil with nil `shortSidePixels` decodes the full original.
     var fitPixels: Int? = nil
+    /// A favorite grid tile: the thumbnail with the heart and corner shade baked in.
+    var decoratesFavorite = false
+
+    /// The decorated favorite tile of this thumbnail request.
+    var favoriteTile: GalleryImageRequest {
+        var request = self
+        request.decoratesFavorite = true
+        return request
+    }
+
+    /// The plain thumbnail under a decorated favorite tile.
+    var undecorated: GalleryImageRequest {
+        var request = self
+        request.decoratesFavorite = false
+        return request
+    }
+
+    /// A grid tile's request. Favorites decode at twice the size, so their heart and
+    /// artwork stay sharp when the zoom enlarges a 5-column tile.
+    static func tile(_ request: GalleryImageRequest, isFavorite: Bool) -> GalleryImageRequest {
+        guard isFavorite, let pixels = request.shortSidePixels else { return request }
+        return GalleryImageRequest(url: request.url, shortSidePixels: pixels * 2,
+                                   displayScale: request.displayScale * 2).favoriteTile
+    }
 
     /// The screen-sized image a 1:1 page shows before any crown zoom.
     static func page(url: URL, viewport: CGSize, displayScale: CGFloat) -> GalleryImageRequest {
@@ -68,30 +92,76 @@ nonisolated final class GalleryPageImageCache: @unchecked Sendable {
     }
 }
 
-nonisolated private final class GalleryThumbnailVariants {
-    var images: [GalleryImageRequest: GalleryBitmap] = [:]
-    var sourceImages: [GalleryImageRequest: CGImage] = [:]
-    var memoryCost: Int {
-        images.values.reduce(0) { $0 + $1.memoryCost }
-            + sourceImages.values.reduce(0) { $0 + $1.bytesPerRow * $1.height }
+/// Grid thumbnails and decorated favorite tiles, readable synchronously from the main
+/// actor: a tile whose image was decoded before shows it sharp in its first frame,
+/// without a hop through the decoding actor and a fade from the low-res preview.
+/// That matters most when a zoom hands the grid back. Entries are immutable and
+/// replaced whole; NSCache is thread-safe and the lock orders the writers.
+nonisolated final class GalleryThumbnailMemoryCache: @unchecked Sendable {
+    static let shared = GalleryThumbnailMemoryCache()
+
+    nonisolated private final class Variants {
+        let images: [GalleryImageRequest: GalleryBitmap]
+        let cost: Int
+
+        init(images: [GalleryImageRequest: GalleryBitmap]) {
+            self.images = images
+            cost = images.values.reduce(0) { $0 + $1.memoryCost }
+        }
     }
+
+    private let cache = NSCache<NSURL, Variants>()
+    private let writeLock = NSLock()
+
+    private init() {
+        // The former thumbnail (6 MiB) and favorite (3 MiB) budgets together.
+        cache.totalCostLimit = 9 * 1024 * 1024
+        cache.countLimit = 100
+    }
+
+    func bitmap(for request: GalleryImageRequest) -> GalleryBitmap? {
+        cache.object(forKey: request.url as NSURL)?.images[request]
+    }
+
+    func store(_ bitmap: GalleryBitmap) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let key = bitmap.url as NSURL
+        var images = cache.object(forKey: key)?.images ?? [:]
+        images[bitmap.request] = bitmap
+        let variants = Variants(images: images)
+        cache.setObject(variants, forKey: key, cost: variants.cost)
+    }
+
+    func remove(_ url: URL) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        cache.removeObject(forKey: url as NSURL)
+    }
+}
+
+/// A favorite grid tile: the plain thumbnail (for previews and the 1:1 transition)
+/// and the decorated image the grid and the zoom compositor draw.
+nonisolated struct GalleryFavoriteTile: Sendable {
+    let base: GalleryBitmap
+    let decorated: GalleryBitmap
 }
 
 // File access, metadata parsing, and decompression run off the main actor.
 // A serial actor also coalesces requests: the next caller finds the cached result.
 actor GalleryImageCache {
     static let shared = GalleryImageCache()
-    private let thumbnails = NSCache<NSURL, GalleryThumbnailVariants>()
+    private let thumbnails = GalleryThumbnailMemoryCache.shared
     private let originals = NSCache<NSURL, GalleryBitmap>()
     private var fileVersions: [URL: Date] = [:]
+    /// Heart glyphs by pixel size; only a few tile sizes exist.
+    private var hearts: [Int: GalleryHeartGlyph] = [:]
     #if DEBUG
     private var debugMetrics = GalleryDecodeDiagnostics()
     func debugSnapshot() -> GalleryDecodeDiagnostics { debugMetrics }
     #endif
 
     init() {
-        thumbnails.totalCostLimit = 6 * 1024 * 1024
-        thumbnails.countLimit = 100
         // Only a crown-zoomed page loads an original, and only when the
         // screen-sized page image holds fewer pixels than the file.
         originals.totalCostLimit = 8 * 1024 * 1024
@@ -100,6 +170,8 @@ actor GalleryImageCache {
 
     func load(_ request: GalleryImageRequest) -> GalleryBitmap? {
         guard !Task.isCancelled else { return nil }
+        // Decorated favorites are composited by `loadFavoriteTile`, never decoded.
+        guard !request.decoratesFavorite else { return thumbnails.bitmap(for: request) }
         // Autosave replaces the image at the same URL. Check the file itself rather
         // than depending on a fire-and-forget invalidation task winning the race.
         let modified = (try? FileManager.default.attributesOfItem(atPath: request.url.path))?[.modificationDate] as? Date
@@ -129,7 +201,7 @@ actor GalleryImageCache {
         #endif
         let key = request.url as NSURL
         if request.shortSidePixels != nil {
-            if let cached = thumbnails.object(forKey: key)?.images[request] {
+            if let cached = thumbnails.bitmap(for: request) {
                 #if DEBUG
                 debugHit = true
                 #endif
@@ -187,9 +259,7 @@ actor GalleryImageCache {
         let bitmap = GalleryBitmap(request: request, image: image, originalSize: size,
             isFullResolution: Double(max(image.width, image.height)) >= longestPixels)
         if request.shortSidePixels != nil {
-            let variants = thumbnails.object(forKey: key) ?? GalleryThumbnailVariants()
-            variants.images[request] = bitmap
-            thumbnails.setObject(variants, forKey: key, cost: variants.memoryCost)
+            thumbnails.store(bitmap)
         } else if request.fitPixels != nil {
             GalleryPageImageCache.shared.store(bitmap)
         } else {
@@ -203,78 +273,143 @@ actor GalleryImageCache {
 
     func remove(_ url: URL) {
         fileVersions.removeValue(forKey: url)
-        thumbnails.removeObject(forKey: url as NSURL)
+        thumbnails.remove(url)
         originals.removeObject(forKey: url as NSURL)
         GalleryPageImageCache.shared.remove(url)
+    }
+
+    /// A favorite tile: its plain thumbnail and the decorated image, composited here,
+    /// off the main actor. The former ImageRenderer pass (artwork, blur, heart) ran on
+    /// the main actor for every favorite entering the grid's prefetch area or the zoom.
+    func loadFavoriteTile(_ request: GalleryImageRequest) async -> GalleryFavoriteTile? {
+        let decoratedRequest = request.favoriteTile
+        // Revalidates the file first, so a changed drawing also drops its old decoration.
+        guard let base = load(request.undecorated) else { return nil }
+        if let cached = thumbnails.bitmap(for: decoratedRequest) {
+            return GalleryFavoriteTile(base: base, decorated: cached)
+        }
+        guard let pixels = request.shortSidePixels else { return GalleryFavoriteTile(base: base, decorated: base) }
+        let scale = max(1, request.displayScale)
+        let geometry = GalleryFavoriteTileRenderer.Geometry(pixels: pixels, scale: scale)
+        let heart = await heartGlyph(pointSize: geometry.heartPointSize, scale: scale)
+        guard !Task.isCancelled else { return nil }
+        // A newer request may have finished this one while the glyph was rendered.
+        if let cached = thumbnails.bitmap(for: decoratedRequest) {
+            return GalleryFavoriteTile(base: base, decorated: cached)
+        }
+        guard let heart, let image = GalleryFavoriteTileRenderer.render(base.image, geometry: geometry, heart: heart.image) else {
+            return GalleryFavoriteTile(base: base, decorated: base)
+        }
+        let decorated = GalleryBitmap(request: decoratedRequest, image: image, originalSize: base.originalSize)
+        thumbnails.store(decorated)
+        return GalleryFavoriteTile(base: base, decorated: decorated)
+    }
+
+    private func heartGlyph(pointSize: CGFloat, scale: CGFloat) async -> GalleryHeartGlyph? {
+        let key = Int((pointSize * scale * 10).rounded())
+        if let cached = hearts[key] { return cached }
+        // SF Symbols render through SwiftUI, which needs the main actor. A tiny image,
+        // once per tile size.
+        let glyph = await MainActor.run { GalleryFavoriteHeart.render(pointSize: pointSize, scale: scale) }
+        if let glyph { hearts[key] = glyph }
+        return glyph
+    }
+}
+
+nonisolated struct GalleryHeartGlyph: @unchecked Sendable {
+    let image: CGImage
+}
+
+@MainActor
+enum GalleryFavoriteHeart {
+    static func render(pointSize: CGFloat, scale: CGFloat) -> GalleryHeartGlyph? {
+        let renderer = ImageRenderer(content: Image(systemName: "heart.fill")
+            .font(.system(size: pointSize, weight: .semibold))
+            .foregroundStyle(.white)
+            .environment(\.displayScale, scale))
+        renderer.scale = scale
+        return renderer.cgImage.map(GalleryHeartGlyph.init)
     }
 }
 
 /// Only grid thumbnails receive this decoration; originals and exported files stay untouched.
-/// Rasterizing the artwork, blur and heart together gives zoom a single image to animate.
-@MainActor
-enum GalleryFavoriteThumbnailRenderer {
-    static func remove(_ url: URL) {
-        cache.removeObject(forKey: url as NSURL)
+/// Compositing the artwork, shade and heart into one image gives zoom a single image to
+/// animate. Core Graphics only, so it runs on the decoding actor. Matches the layout of
+/// `GalleryFavoriteBadge`, plus a faint blurred copy of the artwork under the shade.
+nonisolated enum GalleryFavoriteTileRenderer {
+    nonisolated struct Geometry: Sendable {
+        let pixels: Int
+        let scale: CGFloat
+        var side: CGFloat { CGFloat(pixels) / scale }
+        var heartPointSize: CGFloat { side * 0.18 }
+        var inset: CGFloat { side * 0.075 }
+        var cornerSize: CGFloat { side * 0.9 }
     }
 
-    private static let cache: NSCache<NSURL, GalleryThumbnailVariants> = {
-        let cache = NSCache<NSURL, GalleryThumbnailVariants>()
-        cache.totalCostLimit = 3 * 1024 * 1024
-        cache.countLimit = 100
-        return cache
-    }()
+    static func render(_ artwork: CGImage, geometry: Geometry, heart: CGImage) -> CGImage? {
+        let size = geometry.pixels
+        guard size > 0, artwork.width > 0, artwork.height > 0 else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        let fill = aspectFill(artwork, in: bounds)
+        // Bottom-left origin: the shade's center and the heart sit at the origin corner.
+        guard let context = makeContext(size: size, like: artwork) else { return nil }
+        context.draw(artwork, in: fill)
 
-    static func render(_ bitmap: GalleryBitmap) -> GalleryBitmap? {
-        let request = bitmap.request
-        let key = bitmap.url as NSURL
-        if let variants = cache.object(forKey: key),
-           let cached = variants.images[request],
-           variants.sourceImages[request] === bitmap.image { return cached }
-        guard let pixels = request.shortSidePixels else { return nil }
-        let scale = max(1, request.displayScale)
-        let side = CGFloat(pixels) / scale
-        let heartSize = side * 0.18
-        let inset = side * 0.075
-        let cornerSize = side * 0.9
-        let artwork = Image(decorative: bitmap.image, scale: 1)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFill()
-            .frame(width: side, height: side)
-            .clipped()
-        let content = artwork
-            .overlay {
-                artwork
-                    .blur(radius: 3)
-                    .opacity(0.25)
-                    .overlay(Color.black.opacity(0.22))
-                    .mask {
-                        RadialGradient(stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black.opacity(0.65), location: 0.3),
-                            .init(color: .black.opacity(0.2), location: 0.65),
-                            .init(color: .clear, location: 1)
-                        ], center: .bottomLeading, startRadius: 0, endRadius: cornerSize)
-                    }
-            }
-            .overlay(alignment: .bottomLeading) {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: heartSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
-                    .padding(inset)
-            }
-            .clipped()
-            .environment(\.displayScale, scale)
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = scale
-        guard let image = renderer.cgImage else { return nil }
-        let result = GalleryBitmap(request: request, image: image, originalSize: bitmap.originalSize)
-        let variants = cache.object(forKey: key) ?? GalleryThumbnailVariants()
-        variants.sourceImages[request] = bitmap.image
-        variants.images[request] = result
-        cache.setObject(variants, forKey: key, cost: variants.memoryCost)
-        return result
+        // Shade: the artwork blurred (radius 3 pt) at 25 %, black at 22 % over it,
+        // masked by the radial gradient from the bottom-left corner.
+        guard let shade = makeContext(size: size, like: artwork) else { return nil }
+        if let blurred = blurredCopy(artwork, size: size, radiusPixels: 3 * geometry.scale) {
+            shade.setAlpha(0.25)
+            shade.draw(blurred, in: bounds)
+            shade.setAlpha(1)
+        }
+        shade.setFillColor(CGColor(gray: 0, alpha: 0.22))
+        shade.fill(bounds)
+        if let mask = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(),
+                                 colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0.65),
+                                          CGColor(gray: 0, alpha: 0.2), CGColor(gray: 0, alpha: 0)] as CFArray,
+                                 locations: [0, 0.3, 0.65, 1]) {
+            shade.setBlendMode(.destinationIn)
+            // Past its end the gradient is clear, which removes the shade there too.
+            shade.drawRadialGradient(mask, startCenter: .zero, startRadius: 0, endCenter: .zero,
+                                     endRadius: geometry.cornerSize * geometry.scale,
+                                     options: [.drawsAfterEndLocation])
+        }
+        if let shadeImage = shade.makeImage() { context.draw(shadeImage, in: bounds) }
+
+        // Heart: leading-bottom with the inset, its shadow 1 pt below (y grows upward here).
+        let scale = geometry.scale
+        context.setShadow(offset: CGSize(width: 0, height: -scale), blur: 2 * scale,
+                          color: CGColor(gray: 0, alpha: 0.2))
+        context.draw(heart, in: CGRect(x: geometry.inset * scale, y: geometry.inset * scale,
+                                       width: CGFloat(heart.width), height: CGFloat(heart.height)))
+        return context.makeImage()
+    }
+
+    private static func makeContext(size: Int, like image: CGImage) -> CGContext? {
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+            ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue)
+        context?.interpolationQuality = .high
+        return context
+    }
+
+    private static func aspectFill(_ image: CGImage, in bounds: CGRect) -> CGRect {
+        let scale = max(bounds.width / CGFloat(image.width), bounds.height / CGFloat(image.height))
+        let width = CGFloat(image.width) * scale, height = CGFloat(image.height) * scale
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+    }
+
+    /// A cheap blur: the tile drawn into a few pixels and scaled back up. The shade shows
+    /// it at 25 % under a dark gradient, where it reads the same as a Gaussian blur.
+    private static func blurredCopy(_ artwork: CGImage, size: Int, radiusPixels: CGFloat) -> CGImage? {
+        let small = max(2, Int((CGFloat(size) / max(1, radiusPixels * 2)).rounded()))
+        guard let context = makeContext(size: small, like: artwork) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(artwork, in: aspectFill(artwork, in: CGRect(x: 0, y: 0, width: small, height: small)))
+        return context.makeImage()
     }
 }
 
@@ -301,10 +436,15 @@ struct GalleryThumbnailView: View {
         let loadRequest = isMounted && loadsImage && isNearViewport
             ? LoadRequest(image: request, isFavorite: isFavorite,
                           contentRevision: visibility.contentRevision) : nil
-        let displayed = bitmap ?? visibility.fallback
         // The grid keeps every tile mounted. Drawing previews for far-off tiles
         // would make opening the gallery pay for hundreds of images at once.
         let showsPreview = isNearViewport || (!visibility.isMeasured && showsPreviewBeforeMeasurement)
+        // An image decoded earlier (by this tile, or by the zoom for the same size) shows
+        // in the tile's first frame; an older bitmap of another size waits behind it.
+        let tileRequest = GalleryImageRequest.tile(request, isFavorite: isFavorite)
+        let exact = bitmap.flatMap { $0.request == tileRequest ? $0 : nil }
+            ?? (loadsImage && showsPreview ? GalleryThumbnailMemoryCache.shared.bitmap(for: tileRequest) : nil)
+        let displayed = exact ?? bitmap ?? visibility.fallback
         let preview = showsPreview ? GalleryPreviewStore.shared.slot(for: request.url).preview : nil
         let _ = isNearViewport || showsPreviewBeforeMeasurement
             ? MenuGalleryTransitionDiagnostics.shared.tile(request.url,
@@ -352,22 +492,22 @@ struct GalleryThumbnailView: View {
             #endif
             // Use the captured request across suspension. Visibility is supplied
             // by the gallery's named coordinate space, not global screen bounds.
-            let imageRequest: GalleryImageRequest
-            if loadRequest.isFavorite, let pixels = loadRequest.image.shortSidePixels {
-                imageRequest = GalleryImageRequest(url: loadRequest.image.url,
-                    shortSidePixels: pixels * 2, displayScale: loadRequest.image.displayScale * 2)
+            let imageRequest = GalleryImageRequest.tile(loadRequest.image, isFavorite: loadRequest.isFavorite)
+            let loaded: GalleryBitmap?
+            let shown: GalleryBitmap?
+            if imageRequest.decoratesFavorite {
+                // Decorated on the decoding actor, not here on the main actor.
+                let tile = await GalleryImageCache.shared.loadFavoriteTile(imageRequest)
+                loaded = tile?.base
+                shown = tile?.decorated
             } else {
-                imageRequest = loadRequest.image
+                loaded = await GalleryImageCache.shared.load(imageRequest)
+                shown = loaded
             }
-            let loaded = await GalleryImageCache.shared.load(imageRequest)
             guard !Task.isCancelled else { return }
             MenuGalleryTransitionDiagnostics.shared.loadFinished()
             if let loaded { GalleryPreviewStore.shared.record(loaded) }
-            if loadRequest.isFavorite, let loaded {
-                bitmap = GalleryFavoriteThumbnailRenderer.render(loaded) ?? loaded
-            } else {
-                bitmap = loaded
-            }
+            bitmap = shown
             if let bitmap {
                 visibility.fallback = bitmap
                 onDisplayedBitmap(bitmap)
@@ -383,7 +523,7 @@ struct GalleryThumbnailView: View {
 }
 
 /// The favorite decoration drawn live over a low-resolution preview tile.
-/// Matches the geometry `GalleryFavoriteThumbnailRenderer` rasterizes.
+/// Matches the geometry `GalleryFavoriteTileRenderer` composites.
 struct GalleryFavoriteBadge: View {
     let side: CGFloat
 

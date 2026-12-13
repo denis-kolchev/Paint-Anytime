@@ -10,27 +10,34 @@ struct GalleryGridZoomOverlay: View {
     @State private var settledArrival: Date?
 
     var body: some View {
-        let bounded = min(2, max(0, zoom.position))
-        let scale = 1 + zoom.position - bounded
-        let from = bounded <= 1 ? 5 : 3
-        let to = bounded <= 1 ? 3 : 1
-        let progress = bounded <= 1 ? bounded : bounded - 1
-        let blend = Double(progress * progress * (3 - 2 * progress))
-        // Ticks only while a sharp image is fading in over its low-res preview.
+        // Ticks while the zoom settles (the position is sampled per display frame) and
+        // while a sharp image is fading in over its low-res preview.
         let latestArrival = zoom.imageArrivals.values.max()
-        TimelineView(.animation(paused: latestArrival == nil || latestArrival == settledArrival)) { timeline in
+        let fading = latestArrival != nil && latestArrival != settledArrival
+        // Read here so Crown steps, a new settlement and pans redraw while the timeline
+        // is paused; during a settlement these change only at its start and end.
+        let _ = (zoom.position, zoom.offsetY)
+        TimelineView(.animation(paused: !zoom.isSettling && !fading)) { timeline in
             let now = timeline.date
+            let position = zoom.position(at: now)
+            let bounded = min(2, max(0, position))
+            let scale = 1 + position - bounded
+            let from = bounded <= 1 ? 5 : 3
+            let to = bounded <= 1 ? 3 : 1
+            let progress = bounded <= 1 ? bounded : bounded - 1
+            let blend = Double(progress * progress * (3 - 2 * progress))
+            let offsetY = zoom.presentationOffsetY(position: position)
             Canvas { context, size in
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
                 let anchor = zoom.elasticAnchor
                 let visible = CGRect(x: anchor.x - anchor.x / scale,
-                    y: anchor.y - (anchor.y + zoom.presentationOffsetY + zoom.topInset) / scale,
+                    y: anchor.y - (anchor.y + offsetY + zoom.topInset) / scale,
                     width: size.width / scale, height: size.height / scale)
                 context.translateBy(x: 0, y: zoom.topInset)
-                context.translateBy(x: anchor.x, y: anchor.y + zoom.presentationOffsetY)
+                context.translateBy(x: anchor.x, y: anchor.y + offsetY)
                 context.scaleBy(x: scale, y: scale)
                 context.translateBy(x: -anchor.x, y: -anchor.y)
-                if zoom.position < 0 {
+                if position < 0 {
                     let stride = GalleryZoomRules.side(5, width: zoom.viewport.width) + GalleryZoomRules.spacing
                     let leading = zoom.leading[5] ?? 0
                     let anchorRow = (zoom.index + leading) / 5
@@ -48,7 +55,7 @@ struct GalleryGridZoomOverlay: View {
                     }
                 }
                 for slot in zoom.slots {
-                    if zoom.position < 0, !(0..<5).contains(slot.columns[5] ?? -1) { continue }
+                    if position < 0, !(0..<5).contains(slot.columns[5] ?? -1) { continue }
                     guard let start = slot.frames[from], let end = slot.frames[to] else { continue }
                     let rect = CGRect(x: start.minX + (end.minX - start.minX) * progress,
                                       y: start.minY + (end.minY - start.minY) * progress,

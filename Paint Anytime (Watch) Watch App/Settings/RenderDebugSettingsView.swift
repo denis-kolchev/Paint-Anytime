@@ -60,6 +60,10 @@ final class RenderDebugSettings: ObservableObject {
         || (UserDefaults.standard.object(forKey: RenderDebugSettings.savesTutorialDrawingsKey) as? Bool ?? true) {
         didSet { UserDefaults.standard.set(savesTutorialDrawings, forKey: Self.savesTutorialDrawingsKey) }
     }
+    /// Off: the ⋯ menu no longer mounts the gallery under itself after 600 ms, so opening
+    /// the gallery from it builds the grid after the tap. An A/B switch for the menu's
+    /// tap responsiveness; not saved, release builds always prewarm.
+    @Published var prewarmsGalleryUnderMenu = true
     @Published var showsHUD = RenderDebug.isEnabled
     @Published var hudPosition = RenderHUDPosition.top
     @Published private(set) var disabledStages = RenderStageSwitches.shared.disabledStages
@@ -123,6 +127,13 @@ struct RenderDebugSettingsView: View {
                 }
             } footer: {
                 Text(verbatim: "Tutorial images: the bundled tutorial drawings at the top of the gallery; applies when the gallery is opened next. Save tutorial drawings off: Save and autosave in the tutorial still play, but the drawing appears in neither the tutorial gallery nor yours.")
+            }
+            Section {
+                Toggle(isOn: $settings.prewarmsGalleryUnderMenu) {
+                    Text(verbatim: "Prewarm gallery under ⋯")
+                }
+            } footer: {
+                Text(verbatim: "On: 600 ms after the menu opens, the gallery is built invisibly under it, so Gallery opens at once. Off: compare how soon the menu takes taps. Until relaunch.")
             }
             Section {
                 Toggle(isOn: $settings.showsHUD) {
