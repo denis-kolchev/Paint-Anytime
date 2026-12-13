@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Attach custom Crown behavior to the native scroller itself while it owns
 /// interaction. The presentation host takes over only while that grid is hidden.
+/// The Crown only zooms the gallery; it never scrolls the grid (see `reclaimCrown`).
 struct GalleryCrownInput: ViewModifier {
     enum Target: Hashable { case grid, presentation }
 

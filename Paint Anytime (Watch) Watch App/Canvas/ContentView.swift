@@ -612,7 +612,9 @@ struct ContentView: View {
         // with the gallery tap/Back panel stacked on top of it.
         .overlay(alignment: .bottom) {
             // Hidden while the timelapse is measured: its panel is in the timelapse page.
-            if !TimelapseDebug.isEnabled {
+            // The gallery keeps them: the timelapse plays in a sheet that covers them, and
+            // the zoom and menu → gallery timelines are measured there.
+            if !TimelapseDebug.isEnabled || showsGallery {
                 VStack(spacing: 2) {
                     #if DEBUG
                     WatchGalleryTapHUD()

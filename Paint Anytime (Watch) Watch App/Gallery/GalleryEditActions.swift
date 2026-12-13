@@ -55,7 +55,8 @@ struct GalleryEditActions: View {
                 Button(action: toggle) { icon("xmark", height: diameter) }
                     .accessibilityHidden(true)
 
-                Button { collapse(); onEdit() } label: { icon("pencil", height: diameter) }
+                // A brush, not the collapsed circle's pencil: this row continues the drawing.
+                Button { collapse(); onEdit() } label: { icon("paintbrush.pointed", height: diameter) }
                     .accessibilityLabel(L10n.text("Edit drawing"))
 
                 // Opens the system text input, which cannot be prefilled: the current name is its prompt.

@@ -103,7 +103,7 @@ struct RenderDebugSettingsView: View {
                 }
             } footer: {
                 Text(verbatim: TimelapseDebug.isEnabled
-                     ? "Timelapse measurement build: only the timelapse timing panel is drawn, over the playing timelapse. Off: hidden."
+                     ? "Timelapse measurement build: the timelapse timing panel over the playing timelapse, plus the gallery's zoom and transition timelines. Off: hidden."
                      : "Off: no debug panel is drawn anywhere — speed HUD, gallery tap and transition timelines, layout editor touches.")
             }
             if TimelapseDebug.isEnabled {

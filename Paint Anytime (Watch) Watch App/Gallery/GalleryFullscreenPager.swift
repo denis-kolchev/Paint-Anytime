@@ -24,6 +24,7 @@ struct GalleryFullscreenPager: View {
     let onVisibilityChange: (URL, Double?) -> Void
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("pager")
         let selectedIndex = drawings.firstIndex(where: { $0.id == selectedID }) ?? 0
         TabView(selection: Binding<URL?>(get: { selectedID }, set: onSelect)) {
             ForEach(Array(drawings.enumerated()), id: \.element.id) { index, drawing in
@@ -67,6 +68,26 @@ struct GalleryFullscreenPager: View {
                 _ = await GalleryImageCache.shared.load(GalleryImageRequest.page(
                     url: drawings[index].url, viewport: size, displayScale: displayScale))
             }
+        }
+    }
+}
+
+/// Like the grid: the gallery's closures are new on every re-render, which re-ran the
+/// TabView and its page list on each zoom step that touched the gallery's state.
+extension GalleryFullscreenPager: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated {
+            lhs.drawings == rhs.drawings
+                && lhs.selectedID == rhs.selectedID
+                && lhs.size == rhs.size
+                && lhs.canvasOriginX == rhs.canvasOriginX
+                && lhs.canvasOriginY == rhs.canvasOriginY
+                && lhs.displayScale == rhs.displayScale
+                && lhs.loadsNearbyPages == rhs.loadsNearbyPages
+                && lhs.isTransitioning == rhs.isTransitioning
+                && lhs.transitionBitmap === rhs.transitionBitmap
+                && lhs.respectsSafeArea == rhs.respectsSafeArea
+                && lhs.zoom == rhs.zoom
         }
     }
 }

@@ -106,6 +106,14 @@ struct SavedDrawingsView: View {
             crownTarget = newValue && isActive ? (isTransitioning || showsFullscreen ? .presentation : .grid) : nil
         }
     }
+    /// The Crown belongs to the gallery's zoom whenever no sheet, confirmation, load or
+    /// tutorial instruction has it. It never scrolls the grid: the native scroller would
+    /// take it whenever the zoom's focus was lost.
+    private var wantsGalleryCrown: Bool {
+        (transitionState?.galleryActive ?? true) && !isLoading && pendingDeletion == nil
+            && timelapse == nil && pendingEdit == nil && !confirmsSelectionDeletion
+            && !tutorial.showsInstruction && tutorial.allowsGalleryZoom
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
 
@@ -124,6 +132,7 @@ struct SavedDrawingsView: View {
 
     private var galleryContent: some View {
         GeometryReader { geometry in
+            let _ = MenuGalleryTransitionDiagnostics.shared.count("galC")
             let spacing: CGFloat = 2
             let width = (geometry.size.width - spacing * CGFloat(columnCount - 1)) / CGFloat(columnCount)
             let navigationHeight: CGFloat = max(60, geometry.safeAreaInsets.top + 38)
@@ -142,10 +151,14 @@ struct SavedDrawingsView: View {
                             columns: columnCount, spacing: spacing, side: width,
                             leadingSlots: leadingSlots, thumbnailPixels: thumbnailPixels,
                             displayScale: displayScale,
-                            loadsImages: !defersThumbnails && (!gridZoom.active || gridZoom.pendingCommit != nil),
+                            // Not paused during a zoom: flipping it at the zoom's start re-ran every
+                            // built tile in that frame. The hidden grid starts no loads meanwhile
+                            // anyway: nothing scrolls or resizes it until the restore.
+                            loadsImages: !defersThumbnails,
                             isSelecting: isSelecting, selectedURLs: selectedURLs,
                             allowsOpening: allowsTileInput,
                             gridStorage: gridStorage, onTap: tapThumbnail)
+                            .equatable()
                             .reportLegacyScrollPosition()
                     }
                     .modifier(crownInput(for: .grid))
@@ -158,7 +171,11 @@ struct SavedDrawingsView: View {
                     .galleryCustomHeaderEdge()
                     .scrollDisabled(gridZoom.active || showsFullscreen)
                     // Observe native scrolling without competing with its swipe gesture.
-                    .onTutorialScrollActivity { tutorial.activity() }
+                    .onTutorialScrollActivity {
+                        tutorial.activity()
+                        // A finger scroll can hand the Crown to the scroller: take it back.
+                        reclaimCrown()
+                    }
                     .galleryInputScrollDiagnostics()
                     .allowsHitTesting(!showsFullscreen && !isTransitioning && allowsTileInput)
                     .accessibilityHidden(showsFullscreen || gridZoom.active)
@@ -194,6 +211,7 @@ struct SavedDrawingsView: View {
                         respectsSafeArea: tutorial.isActive, zoom: photoZoom,
                         onSelect: selectPage, onDisplayedBitmap: pageDisplayed,
                         onTap: toggleCleanViewing, onVisibilityChange: setPageVisibility)
+                        .equatable()
                         // A zoomed photo pans instead of paging.
                         .allowsHitTesting(!isTransitioning && tutorial.allowsGalleryPaging && !photoZoom.isZoomed)
                         .accessibilityHidden(isTransitioning)
@@ -345,6 +363,8 @@ struct SavedDrawingsView: View {
                 if let message { controller.errorMessage = message }
             }
             .onPreferenceChange(GalleryThumbnailFramesKey.self) { frames in
+                let prefStarted = MenuGalleryTransitionDiagnostics.shared.clock()
+                defer { MenuGalleryTransitionDiagnostics.shared.measure("pref", since: prefStarted) }
                 #if DEBUG
                 let debugStarted = GalleryDebug.isEnabled ? ProcessInfo.processInfo.systemUptime : 0
                 defer {
@@ -394,6 +414,11 @@ struct SavedDrawingsView: View {
         }
         .onChange(of: preparationError) { _, error in
             if let error { controller.errorMessage = error }
+        }
+        .onChange(of: crownTarget) { _, target in
+            // Focus left both zoom hosts without a sheet or load taking it: the native
+            // scroller would scroll with the Crown, which only zooms here.
+            if target == nil { reclaimCrown() }
         }
         .onChange(of: isLoading) { _, loading in
             // The timelapse page owns the Crown while it is open.
@@ -452,10 +477,23 @@ struct SavedDrawingsView: View {
         }
     }
 
+    /// Returns the Crown to the zoom host, after the update that lost it, if nothing else
+    /// should have it. Writes nothing while a host already holds it.
+    private func reclaimCrown() {
+        guard crownTarget == nil, wantsGalleryCrown else { return }
+        Task { @MainActor in
+            await Task.yield()
+            guard crownTarget == nil, wantsGalleryCrown else { return }
+            crownFocused = true
+        }
+    }
+
     private func crownInput(for target: GalleryCrownInput.Target) -> GalleryCrownInput {
         let owner: GalleryCrownInput.Target = isTransitioning || showsFullscreen ? .presentation : .grid
+        // Selection keeps the Crown too (`updateCrownZoom` ignores it there): a disabled host
+        // left it to the native scroller, which scrolled the grid.
         return GalleryCrownInput(target: target,
-            enabled: owner == target && !isLoading && pendingDeletion == nil && !isSelecting && tutorial.allowsGalleryZoom,
+            enabled: owner == target && !isLoading && pendingDeletion == nil && tutorial.allowsGalleryZoom,
             focus: $crownTarget,
             position: Binding(get: { crownPosition }, set: { value in
                 // A disabled host can still deliver a queued event at handoff.
@@ -530,6 +568,8 @@ struct SavedDrawingsView: View {
     }
 
     var body: some View {
+        // Debug HUD counters (Debug info on screen); free when not recording.
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("gal")
         galleryWithConfirmations
         .fullScreenCover(isPresented: $confirmsSelectionDeletion, onDismiss: {
             crownFocused = tutorial.allowsGalleryZoom
@@ -613,8 +653,19 @@ struct SavedDrawingsView: View {
                 }
             }
         }
+        .task(id: drawings.map(\.url)) {
+            // Reading every file's proportions on the main actor blocked the first gallery
+            // frame for ~0.5 s (HUD: list ready → frame). A zoom started before this lands
+            // uses square proportions for photos it has no bitmap for.
+            let urls = drawings.map(\.url)
+            let previous = imageLayout
+            let layout = await Task.detached(priority: .userInitiated) {
+                GalleryImageLayout(images: urls, reusing: previous)
+            }.value
+            guard !Task.isCancelled else { return }
+            imageLayout = layout
+        }
         .onChange(of: drawings.map(\.url), initial: true) { _, urls in
-            imageLayout = GalleryImageLayout(images: urls)
             if gridZoom.active, urls != gridZoom.snapshot { gridZoom.reset() }
             leadingSlots = 0
             gridStorage.retain(urls: Set(urls))
@@ -823,6 +874,7 @@ struct SavedDrawingsView: View {
     @MainActor
     private func restoreGridZoom(using proxy: ScrollViewProxy, size: CGSize, navigationHeight: CGFloat) async {
         guard let commit = gridZoom.pendingCommit else { return }
+        MenuGalleryTransitionDiagnostics.shared.mark("restore", awaitsFrame: true)
         #if DEBUG
         if GalleryDebug.isEnabled {
             WatchGalleryDiagnostics.shared.restoreAt = ProcessInfo.processInfo.systemUptime
@@ -837,6 +889,7 @@ struct SavedDrawingsView: View {
                 return
             }
             let alreadyDisplayed = showsFullscreen && selectedDrawing?.url == drawing.url && displayedBitmap != nil
+            MenuGalleryTransitionDiagnostics.shared.mark(alreadyDisplayed ? "pager kept" : "pager", awaitsFrame: true)
             withoutAnimation {
                 returnGridLevel = gridZoom.baseColumns == 5 ? 0 : 1
                 focusedDrawing = drawing
@@ -850,6 +903,7 @@ struct SavedDrawingsView: View {
             // the overlay releases the fitted-photo endpoint.
             return
         }
+        MenuGalleryTransitionDiagnostics.shared.mark("grid \(commit.columns)c", awaitsFrame: true)
         if commit.anchorY != -1 {
             gridZoom.nativeLayoutWillChange()
             // The new column count resizes every built tile: keep only the screen built
@@ -877,6 +931,7 @@ struct SavedDrawingsView: View {
             guard !Task.isCancelled, gridZoom.pendingCommit?.id == commit.id else { return }
             withoutAnimation { proxy.scrollTo(commit.target, anchor: UnitPoint(x: 0.5, y: attempt < 4 ? anchorY : 0.5)) }
             attempt += 1
+            MenuGalleryTransitionDiagnostics.shared.count("try")
             #if DEBUG
             if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.restoreAttempts = attempt }
             #endif
@@ -896,12 +951,14 @@ struct SavedDrawingsView: View {
             }
             #endif
             if abs(frame.minY - commit.viewportTop) < 1, prepared {
+                MenuGalleryTransitionDiagnostics.shared.mark("aligned \(attempt)")
                 completeGridZoom()
                 return
             }
             // Compensate for the system scroll view's inset handling.
             anchorY += (commit.viewportTop - frame.minY) / max(1, size.height - side)
             if attempt >= 4, prepared, frame.maxY > navigationHeight, frame.minY < size.height {
+                MenuGalleryTransitionDiagnostics.shared.mark("visible \(attempt)")
                 completeGridZoom()
                 return
             }
@@ -910,9 +967,17 @@ struct SavedDrawingsView: View {
 
     private func beginGridZoom(target: CanvasExport) {
         guard !gridZoom.active else { return }
+        // Debug HUD (Debug info on screen): this zoom's events and its frames over 25 ms.
+        MenuGalleryTransitionDiagnostics.shared.begin(origin: "begin",
+            title: "ZOOM from \(showsFullscreen ? 1 : columnCount)c")
         var cached = thumbnailBitmaps
         if let displayedBitmap, displayedBitmap.url == target.url { cached[target.url] = displayedBitmap }
         let frame = thumbnailFrames[target.id] ?? .zero
+        let modelStarted = MenuGalleryTransitionDiagnostics.shared.clock()
+        defer {
+            MenuGalleryTransitionDiagnostics.shared.measure("begin", since: modelStarted)
+            MenuGalleryTransitionDiagnostics.shared.mark("model", awaitsFrame: true)
+        }
         gridZoom.begin(images: drawings.map(\.url), target: target.url,
             baseColumns: showsFullscreen ? 1 : columnCount, baseLeading: showsFullscreen ? 0 : leadingSlots,
             sourceFrame: frame, viewport: galleryViewport, topInset: galleryTopInset,
@@ -1003,6 +1068,7 @@ struct SavedDrawingsView: View {
         #if DEBUG
         WatchGalleryDiagnostics.shared.zoomCompleted()
         #endif
+        MenuGalleryTransitionDiagnostics.shared.mark("hand-off", awaitsFrame: true)
         let session = gridZoom.sessionID
         gridZoom.reset()
         crownPosition = Double(zoomLevel)

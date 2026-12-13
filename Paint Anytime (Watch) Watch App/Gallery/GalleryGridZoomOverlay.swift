@@ -10,6 +10,7 @@ struct GalleryGridZoomOverlay: View {
     @State private var settledArrival: Date?
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("ovl")
         // Ticks while the zoom settles (the position is sampled per display frame) and
         // while a sharp image is fading in over its low-res preview.
         let latestArrival = zoom.imageArrivals.values.max()
@@ -28,6 +29,8 @@ struct GalleryGridZoomOverlay: View {
             let blend = Double(progress * progress * (3 - 2 * progress))
             let offsetY = zoom.presentationOffsetY(position: position)
             Canvas { context, size in
+                let drawStarted = MenuGalleryTransitionDiagnostics.shared.clock()
+                defer { MenuGalleryTransitionDiagnostics.shared.measure("draw", since: drawStarted) }
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
                 let anchor = zoom.elasticAnchor
                 let visible = CGRect(x: anchor.x - anchor.x / scale,

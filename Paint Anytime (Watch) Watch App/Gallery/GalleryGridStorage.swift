@@ -14,9 +14,13 @@ final class GalleryGridStorage {
     private(set) var holdsTiles = false
     private var releaseTask: Task<Void, Never>?
     /// Vertical prefetch margin, in points above and below the viewport. Nil is the
-    /// full margin (two screens). A zoom hands the grid back with only the screen and
+    /// full margin (`prefetchScreens`). A zoom hands the grid back with only the screen and
     /// one row around it built; the margin then grows a row per frame.
     private var narrowMargin: CGFloat?
+    /// Screens built above and below the viewport. Two built ~150 tiles at 5 columns
+    /// (HUD `near-` 159 at a zoom's hand-back), and each re-render or column change paid
+    /// for all of them; one screen ahead still builds a row long before it scrolls in.
+    static let prefetchScreens: CGFloat = 1
     private var viewport: CGSize = .zero
     private var widenTask: Task<Void, Never>?
 
@@ -99,7 +103,8 @@ final class GalleryGridStorage {
                 do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
                 guard let self, let margin = self.narrowMargin else { return }
                 let next = margin + step
-                self.narrowMargin = next >= self.viewport.height * 2 ? nil : next
+                self.narrowMargin = next >= self.viewport.height * Self.prefetchScreens ? nil : next
+                MenuGalleryTransitionDiagnostics.shared.count("widen")
                 self.applyVisibility()
                 if self.narrowMargin == nil {
                     self.widenTask = nil
@@ -110,13 +115,17 @@ final class GalleryGridStorage {
     }
 
     private func applyVisibility() {
-        let fullMargin = viewport.height * 2
+        let started = MenuGalleryTransitionDiagnostics.shared.clock()
+        defer { MenuGalleryTransitionDiagnostics.shared.measure("vis", since: started) }
+        let fullMargin = viewport.height * Self.prefetchScreens
         let retainedArea = CGRect(origin: .zero, size: viewport)
             .insetBy(dx: -viewport.width, dy: -min(fullMargin, narrowMargin ?? fullMargin))
         for (url, visibility) in visibilityByURL {
             let nearby = frames[url]?.intersects(retainedArea) == true
             if visibility.isNearViewport != nearby {
                 visibility.isNearViewport = nearby
+                // Tiles that start (+) or stop (−) building in this update.
+                MenuGalleryTransitionDiagnostics.shared.count(nearby ? "near+" : "near-")
             }
             if !visibility.isMeasured, frames[url] != nil { visibility.isMeasured = true }
             if !nearby {

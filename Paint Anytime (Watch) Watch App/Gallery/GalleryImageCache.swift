@@ -432,6 +432,7 @@ struct GalleryThumbnailView: View {
     }
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("tile")
         let isNearViewport = visibility.isNearViewport
         let loadRequest = isMounted && loadsImage && isNearViewport
             ? LoadRequest(image: request, isFavorite: isFavorite,
@@ -567,6 +568,7 @@ struct GalleryFullscreenPage: View {
     @State private var original: GalleryBitmap?
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("page")
         let pageRequest = GalleryImageRequest.page(url: url, viewport: size, displayScale: displayScale)
         // A page the pager already decoded shows sharp in its first frame, with no fade.
         let cachedPage = page ?? GalleryPageImageCache.shared.bitmap(for: pageRequest)

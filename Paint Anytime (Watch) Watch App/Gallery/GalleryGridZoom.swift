@@ -159,6 +159,7 @@ final class GalleryGridZoom {
             }
             guard !Task.isCancelled, sessionID == session, loadingID == requestID else { return }
             if let bitmap, let shown {
+                MenuGalleryTransitionDiagnostics.shared.count("zload")
                 if images[url] == nil { imageArrivals[url] = Date() }
                 images[url] = shown
                 bitmaps[url] = bitmap
@@ -198,6 +199,7 @@ final class GalleryGridZoom {
         #if DEBUG
         WatchGalleryDiagnostics.shared.settleBegan(destination: columns, duration: reduceMotion ? 0 : timing.duration)
         #endif
+        MenuGalleryTransitionDiagnostics.shared.mark("settle→\(columns)", awaitsFrame: true)
         let endPosition = GalleryZoomRules.position(columns)
         let curve = GalleryZoomSettleCurve(began: Date(), duration: reduceMotion ? 0 : timing.duration,
             startSize: GalleryZoomRules.sizeProgress(position),
@@ -213,6 +215,7 @@ final class GalleryGridZoom {
             #if DEBUG
             WatchGalleryDiagnostics.shared.settleEnded()
             #endif
+            MenuGalleryTransitionDiagnostics.shared.mark("landed", awaitsFrame: true)
             self.settleCurve = nil
             self.restingPosition = endPosition
             self.settledColumns = columns
@@ -221,6 +224,7 @@ final class GalleryGridZoom {
     }
 
     private func interrupt() {
+        if pendingCommit != nil { MenuGalleryTransitionDiagnostics.shared.mark("interrupt") }
         // Input resumes from the frame on screen, not from the settlement's target.
         if let settleCurve {
             restingPosition = settleCurve.position(at: Date())
@@ -293,6 +297,7 @@ final class GalleryGridZoom {
     }
 
     func endPan() {
+        MenuGalleryTransitionDiagnostics.shared.mark("pan end")
         isPanning = false
         lastPan = 0
         commitIfReady()
@@ -304,6 +309,8 @@ final class GalleryGridZoom {
 
     private func commitIfReady() {
         guard let columns = settledColumns, !isPanning, let target else { return }
+        // "=" marks the shortcut: the original grid is still in place, no relayout.
+        MenuGalleryTransitionDiagnostics.shared.mark("commit \(columns)" + (columns == baseColumns && offsetY == 0 && nativeGridIsOriginal ? "=" : ""))
         if columns == 1 {
             pendingCommit = GalleryZoomCommit(columns: 1, leading: 0, target: target, anchorY: 0.5, viewportTop: singleFrame.minY + topInset)
             return
