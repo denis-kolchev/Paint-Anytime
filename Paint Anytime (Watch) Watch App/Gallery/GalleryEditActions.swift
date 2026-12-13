@@ -15,6 +15,8 @@ struct GalleryEditActions: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let rowCount: CGFloat = 3
+    /// The collapsed circle's symbol; the toolbar's Select circle morphs into it.
+    static let collapsedSymbol = "pencil"
 
     private var isExpanded: Bool {
         get { state.isExpanded }
@@ -68,7 +70,7 @@ struct GalleryEditActions: View {
                 .accessibilityValue(photoTitle ?? "")
             }
         } collapsed: {
-            Button(action: toggle) { icon("pencil", height: diameter) }
+            Button(action: toggle) { icon(Self.collapsedSymbol, height: diameter) }
                 .accessibilityHidden(true)
         }
         .frame(width: diameter)

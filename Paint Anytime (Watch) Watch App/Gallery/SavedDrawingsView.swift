@@ -50,6 +50,23 @@ struct SavedDrawingsView: View {
         hostsSelectButton && !showsFullscreen
             && tutorial.permits([.startSelection, .selectDrawings, .favoriteSelection])
     }
+    /// The edit morph draws its own glass over the settled photo (outside the tutorial).
+    private var showsEditActions: Bool { showsFullscreen && !isTransitioning && !tutorial.isActive }
+    /// The top-trailing circle shows Edit while a 1:1 photo is shown or a zoom heads to one,
+    /// so the symbol changes as the zoom starts, not after it lands. A Crown turn keeps the
+    /// current symbol until it settles on a density.
+    private var trailingShowsEdit: Bool {
+        guard !tutorial.isActive else { return false }
+        if isTransitioning, let destination = gridZoom.settleDestination { return destination == 1 }
+        return showsFullscreen
+    }
+    /// The toolbar's circle covers the grid and every zoom; over the settled photo the edit
+    /// morph's identical circle replaces it in the same update. The tutorial has no edit
+    /// morph and keeps Select's own fade.
+    private var showsTrailingCircle: Bool {
+        guard hostsSelectButton, !showsEditActions else { return false }
+        return tutorial.isActive ? showsSelectButton : true
+    }
     /// Tiles respond while the tour lets them open, or toggle them in its selection lesson.
     private var allowsTileInput: Bool { tutorial.allowsGalleryZoom || (isSelecting && tutorial.allowsGallerySelection) }
     @State private var showsFullscreen = false
@@ -222,8 +239,7 @@ struct SavedDrawingsView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if showsFullscreen && !isTransitioning && !tutorial.isActive,
-                   let selectedDrawing {
+                if showsEditActions, let selectedDrawing {
                     GalleryEditActions(state: editMorphState,
                                        canvasOrigin: geometry.frame(in: .global).origin,
                                        size: geometry.size,
@@ -233,7 +249,9 @@ struct SavedDrawingsView: View {
                                            controller.rename(selectedDrawing, to: name, in: galleryFolder)
                                            crownFocused = tutorial.allowsGalleryZoom
                                        })
-                        .opacity(isCleanViewing || !showsFullscreenActions ? 0 : 1)
+                        // No fade-in: the toolbar's circle showed the same glass and symbol
+                        // up to this update, so the hand-off is invisible.
+                        .opacity(isCleanViewing ? 0 : 1)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
                         .allowsHitTesting(!isCleanViewing && showsFullscreenActions && !isTransitioning)
                         .accessibilityHidden(isCleanViewing || !showsFullscreenActions || isTransitioning)
@@ -395,6 +413,7 @@ struct SavedDrawingsView: View {
                     tutorial: tutorial, morphState: morphState, editMorphState: editMorphState,
                     showsMorphButton: showsFullscreen && !isTransitioning && !tutorial.isActive,
                     hostsSelectButton: hostsSelectButton, showsSelectButton: showsSelectButton,
+                    trailingShowsEdit: trailingShowsEdit, showsTrailingCircle: showsTrailingCircle,
                     allowsBack: tutorial.allowsGalleryBack, isSelecting: isSelecting,
                     isLoading: isLoading, isTransitioning: isTransitioning,
                     isCleanViewing: isCleanViewing, reduceMotion: reduceMotion,

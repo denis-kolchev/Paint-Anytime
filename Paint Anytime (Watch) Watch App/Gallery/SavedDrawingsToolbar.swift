@@ -11,6 +11,12 @@ struct SavedDrawingsToolbar: ToolbarContent {
     let showsMorphButton: Bool
     let hostsSelectButton: Bool
     let showsSelectButton: Bool
+    /// The trailing circle shows the edit morph's symbol: a 1:1 photo is shown or being zoomed to.
+    let trailingShowsEdit: Bool
+    /// The trailing glass circle is drawn here: in the grid and through every zoom. Over the
+    /// settled photo `GalleryEditActions` draws the identical circle instead, so Select and
+    /// Edit are one circle whose symbol morphs, with no fade-out and fade-in gap between them.
+    let showsTrailingCircle: Bool
     let allowsBack: Bool
     let isSelecting: Bool
     let isLoading: Bool
@@ -57,10 +63,11 @@ struct SavedDrawingsToolbar: ToolbarContent {
         .disabled(isLoading || isTransitioning || !showsSelectButton)
         .watchToolbarButtonStyle(diameter: GalleryMorphState.toolbarDiameter, hidesNativeChrome: true)
         .overlay {
-            Image(systemName: isSelecting ? "xmark" : "checkmark.circle")
+            Image(systemName: trailingSymbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.primary)
-                .contentTransition(.opacity)
+                .modifier(GalleryTrailingSymbolTransition())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: trailingSymbol)
                 .frame(width: GalleryMorphState.buttonDiameter,
                        height: GalleryMorphState.buttonDiameter)
                 .modifier(CanvasMorphGlass(adaptsToCanvas: true))
@@ -69,12 +76,17 @@ struct SavedDrawingsToolbar: ToolbarContent {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        // The 1:1 photo has its own morph actions; fade rather than remove.
-        .opacity(showsSelectButton ? 1 : 0)
+        // Hand-offs to the edit morph's own circle are instant (both look the same);
+        // only Select's own appearance changes, such as in the tutorial, fade.
+        .opacity(showsTrailingCircle ? 1 : 0)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsSelectButton)
         .allowsHitTesting(showsSelectButton)
         .accessibilityHidden(!showsSelectButton)
         .accessibilityLabel(L10n.text(isSelecting ? "Cancel" : "Select"))
+    }
+
+    private var trailingSymbol: String {
+        trailingShowsEdit ? GalleryEditActions.collapsedSymbol : (isSelecting ? "xmark" : "checkmark.circle")
     }
 
     /// The native slot of the photo's edit morph (`GalleryEditActions` draws its glass).
@@ -116,6 +128,18 @@ struct SavedDrawingsToolbar: ToolbarContent {
             geometry.frame(in: .global)
         } action: { frame in
             if morphState.backButtonFrame != frame { morphState.backButtonFrame = frame }
+        }
+    }
+}
+
+/// Select ↔ Edit and Select ↔ Cancel replace their symbol in place; Magic Replace where
+/// the system has it.
+private struct GalleryTrailingSymbolTransition: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(watchOS 11.0, *) {
+            content.contentTransition(.symbolEffect(.replace.magic(fallback: .replace.downUp)))
+        } else {
+            content.contentTransition(.symbolEffect(.replace.downUp))
         }
     }
 }
