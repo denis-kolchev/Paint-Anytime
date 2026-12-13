@@ -103,7 +103,7 @@ struct SavedDrawingsView: View {
         nonmutating set {
             // A gallery prewarmed under the menu must not take the Crown from it.
             let isActive = transitionState?.galleryActive ?? true
-            crownTarget = newValue && isActive ? (isTransitioning || showsFullscreen ? .presentation : .grid) : nil
+            crownTarget = newValue && isActive ? .gallery : nil
         }
     }
     /// The Crown belongs to the gallery's zoom whenever no sheet, confirmation, load or
@@ -161,7 +161,8 @@ struct SavedDrawingsView: View {
                             .equatable()
                             .reportLegacyScrollPosition()
                     }
-                    .modifier(crownInput(for: .grid))
+                    // Never the Crown's: the gallery host above zooms with it (`GalleryCrownInput`).
+                    .focusable(false)
                     // Let photos scroll behind the tutorial card while allowing
                     // the final row to scroll fully above it.
                     .contentMargins(.bottom, tutorialHintReservedHeight + (isSelecting ? selectionPanelInset : 0),
@@ -176,6 +177,7 @@ struct SavedDrawingsView: View {
                         // A finger scroll can hand the Crown to the scroller: take it back.
                         reclaimCrown()
                     }
+                    .onGalleryFingerScrollEnded(refocusCrown)
                     .galleryInputScrollDiagnostics()
                     .allowsHitTesting(!showsFullscreen && !isTransitioning && allowsTileInput)
                     .accessibilityHidden(showsFullscreen || gridZoom.active)
@@ -228,6 +230,14 @@ struct SavedDrawingsView: View {
                 }
                 GalleryHeaderBackdrop(height: navigationHeight + 24,
                                       zoom: gridZoom, showsFullscreen: showsFullscreen)
+                // The Crown's host is a sibling of the grid, never its ancestor. Around the
+                // whole gallery, a finger scroll moved focus to the ScrollView *inside* the
+                // host: the focus state still read "gallery", `reclaimCrown` never ran, and
+                // the scroller kept the Crown. Now that touch reads as lost focus (nil).
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .modifier(crownInput())
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
@@ -310,7 +320,7 @@ struct SavedDrawingsView: View {
                 if GalleryDebug.isEnabled {
                     WatchGalleryDebugOverlay {
                         WatchGalleryDiagnostics.shared.inputText(zoom: gridZoom,
-                            focus: crownTarget.map { $0 == .grid ? "grid" : "zoom" } ?? "none", dragging: gridZoom.isPanning) + "\n" +
+                            focus: crownTarget == nil ? "none" : "gallery", dragging: gridZoom.isPanning) + "\n" +
                         WatchGalleryDiagnostics.shared.gridText(zoom: gridZoom,
                             urls: drawings.map(\.url), selected: selectedDrawing?.url,
                             focused: focusedDrawing?.url, displayed: displayedBitmap?.url,
@@ -416,9 +426,12 @@ struct SavedDrawingsView: View {
             if let error { controller.errorMessage = error }
         }
         .onChange(of: crownTarget) { _, target in
-            // Focus left both zoom hosts without a sheet or load taking it: the native
-            // scroller would scroll with the Crown, which only zooms here.
-            if target == nil { reclaimCrown() }
+            // Focus left the gallery's Crown host without a sheet or load taking it:
+            // whatever took it must not scroll with the Crown, which only zooms here.
+            if target == nil {
+                MenuGalleryTransitionDiagnostics.shared.mark("crown lost")
+                reclaimCrown()
+            }
         }
         .onChange(of: isLoading) { _, loading in
             // The timelapse page owns the Crown while it is open.
@@ -488,17 +501,30 @@ struct SavedDrawingsView: View {
         }
     }
 
-    private func crownInput(for target: GalleryCrownInput.Target) -> GalleryCrownInput {
-        let owner: GalleryCrownInput.Target = isTransitioning || showsFullscreen ? .presentation : .grid
-        // Selection keeps the Crown too (`updateCrownZoom` ignores it there): a disabled host
-        // left it to the native scroller, which scrolled the grid.
+    /// Re-asserts the Crown after a finger drag of the grid, even when the focus state
+    /// still reads "gallery": the touched scroller may hold the Crown without SwiftUI
+    /// reporting a focus change. Assigning the same value is a no-op, so this clears it
+    /// and focuses again on the next turn.
+    private func refocusCrown() {
+        guard wantsGalleryCrown, !gridZoom.active else { return }
+        MenuGalleryTransitionDiagnostics.shared.mark("crown refocus")
+        crownTarget = nil
+        Task { @MainActor in
+            await Task.yield()
+            guard crownTarget == nil, wantsGalleryCrown else { return }
+            crownFocused = true
+        }
+    }
+
+    /// One host for the grid, the zoom and the photo: focus never moves between hosts,
+    /// so no handoff can drop a turn or leave the Crown to the grid's scroller.
+    /// Selection keeps the Crown too (`updateCrownZoom` ignores it there).
+    private func crownInput() -> GalleryCrownInput {
+        let target = GalleryCrownInput.Target.gallery
         return GalleryCrownInput(target: target,
-            enabled: owner == target && !isLoading && pendingDeletion == nil && tutorial.allowsGalleryZoom,
+            enabled: !isLoading && pendingDeletion == nil && tutorial.allowsGalleryZoom,
             focus: $crownTarget,
             position: Binding(get: { crownPosition }, set: { value in
-                // A disabled host can still deliver a queued event at handoff.
-                let current: GalleryCrownInput.Target = isTransitioning || showsFullscreen ? .presentation : .grid
-                guard current == target else { return }
                 gridStorage.lastCrownInputTarget = target
                 updateCrownZoom(value)
             }),
@@ -518,7 +544,6 @@ struct SavedDrawingsView: View {
     private var galleryWithConfirmations: some View {
         galleryContent
         .disabled(isLoading)
-        .modifier(crownInput(for: .presentation))
         .onChange(of: isTransitioning || showsFullscreen) { _, _ in
             // Transfer ownership only when the presentation changes, never on
             // drag samples or scroll phases (which can interrupt native inertia).
