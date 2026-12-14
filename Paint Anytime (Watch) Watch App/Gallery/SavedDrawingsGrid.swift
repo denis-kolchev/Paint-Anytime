@@ -89,32 +89,32 @@ struct GalleryGridTile: View {
 
     var body: some View {
         GalleryTileSlot(visibility: visibility, buildsBeforeMeasurement: buildsBeforeMeasurement) {
-            Button {
-                onTap(drawing)
-            } label: {
-                GalleryThumbnailView(request: GalleryImageRequest(
-                    url: drawing.url, shortSidePixels: thumbnailPixels, displayScale: displayScale),
-                    side: side,
-                    loadsImage: loadsImages,
-                    visibility: visibility,
-                    isFavorite: drawing.isFavorite,
-                    showsPreviewBeforeMeasurement: buildsBeforeMeasurement,
-                    onDisplayedBitmap: { [gridStorage, id = drawing.id] bitmap in
-                        gridStorage.bitmaps[id] = bitmap
-                    })
-                    .frame(width: side, height: side)
-                    .clipped()
-                    .overlay(alignment: .bottomTrailing) {
-                        if isSelecting {
-                            GallerySelectionMark(isSelected: isSelected, side: side)
-                        }
+            // Not a Button: the grid is not hit-tested, `GalleryScroller` reports taps by
+            // position (`tapGrid`), and a watch Button was the costliest part of building
+            // the rows that enter the prefetch margin while the grid scrolls.
+            GalleryThumbnailView(request: GalleryImageRequest(
+                url: drawing.url, shortSidePixels: thumbnailPixels, displayScale: displayScale),
+                side: side,
+                loadsImage: loadsImages,
+                visibility: visibility,
+                isFavorite: drawing.isFavorite,
+                showsPreviewBeforeMeasurement: buildsBeforeMeasurement,
+                onDisplayedBitmap: { [gridStorage, id = drawing.id] bitmap in
+                    gridStorage.bitmaps[id] = bitmap
+                })
+                .frame(width: side, height: side)
+                .clipped()
+                .overlay(alignment: .bottomTrailing) {
+                    if isSelecting {
+                        GallerySelectionMark(isSelected: isSelected, side: side)
                     }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!allowsOpening)
-            .accessibilityLabel(L10n.text("Open drawing"))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.text("Open drawing"))
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction {
+                    if allowsOpening { onTap(drawing) }
+                }
         }
     }
 }

@@ -45,6 +45,12 @@ final class GalleryGridStorage {
     static let prefetchScreens: CGFloat = 1
     private var viewport: CGSize = .zero
     private var widenTask: Task<Void, Never>?
+    /// Tiles that entered the prefetch margin while the grid scrolls, built a few per frame.
+    /// A row used to build in one frame (5 tiles, 35–50 ms on the watch): a hitch per row.
+    private var pendingTiles: Set<URL> = []
+    private var buildTask: Task<Void, Never>?
+    /// Margin tiles built per frame while scrolling, nearest to the screen first.
+    static let tilesPerFrame = 2
 
     func visibility(for url: URL) -> GalleryThumbnailVisibility {
         if let existing = visibilityByURL[url] { return existing }
@@ -142,15 +148,31 @@ final class GalleryGridStorage {
         let fullMargin = viewport.height * Self.prefetchScreens
         let retainedArea = CGRect(origin: .zero, size: viewport)
             .insetBy(dx: -viewport.width, dy: -min(fullMargin, narrowMargin ?? fullMargin))
+        let screen = CGRect(origin: .zero, size: viewport)
+        // Only a moving grid queues: opening, a zoom's hand-back and the widening margin
+        // still build at once, as they wait for those tiles.
+        let queues = GalleryScrollActivity.isScrolling
         var entered = 0
         defer { GallerySignpostTracker.shared.tilesEntered(entered) }
         for (url, visibility) in visibilityByURL {
-            let nearby = frames[url]?.intersects(retainedArea) == true
-            if visibility.isNearViewport != nearby {
-                visibility.isNearViewport = nearby
-                if nearby { entered += 1 }
-                // Tiles that start (+) or stop (−) building in this update.
-                MenuGalleryTransitionDiagnostics.shared.count(nearby ? "near+" : "near-")
+            let frame = frames[url]
+            let nearby = frame?.intersects(retainedArea) == true
+            if nearby, !visibility.isNearViewport {
+                if queues, let frame, !frame.intersects(screen) {
+                    pendingTiles.insert(url)
+                } else {
+                    pendingTiles.remove(url)
+                    visibility.isNearViewport = true
+                    entered += 1
+                    // Tiles that start (+) or stop (−) building in this update.
+                    MenuGalleryTransitionDiagnostics.shared.count("near+")
+                }
+            } else if !nearby {
+                pendingTiles.remove(url)
+                if visibility.isNearViewport {
+                    visibility.isNearViewport = false
+                    MenuGalleryTransitionDiagnostics.shared.count("near-")
+                }
             }
             if !visibility.isMeasured, frames[url] != nil { visibility.isMeasured = true }
             if !nearby {
@@ -158,9 +180,36 @@ final class GalleryGridStorage {
                 visibility.fallback = nil
             }
         }
+        drainPendingTiles()
+    }
+
+    /// Builds queued margin tiles a few per frame until none are left.
+    private func drainPendingTiles() {
+        guard buildTask == nil, !pendingTiles.isEmpty else { return }
+        buildTask = Task { @MainActor [weak self] in
+            while true {
+                guard let self, !self.pendingTiles.isEmpty else { break }
+                self.buildPendingTiles(Self.tilesPerFrame)
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { break }
+            }
+            self?.buildTask = nil
+        }
+    }
+
+    private func buildPendingTiles(_ count: Int) {
+        let middle = viewport.height / 2
+        func distance(_ url: URL) -> CGFloat { frames[url].map { abs($0.midY - middle) } ?? .infinity }
+        let next = pendingTiles.sorted { distance($0) < distance($1) }.prefix(count)
+        for url in next {
+            pendingTiles.remove(url)
+            visibilityByURL[url]?.isNearViewport = true
+            MenuGalleryTransitionDiagnostics.shared.count("near+")
+        }
+        GallerySignpostTracker.shared.tilesEntered(next.count)
     }
 
     func retain(urls: Set<URL>) {
+        pendingTiles = pendingTiles.filter { urls.contains($0) }
         frames = frames.filter { urls.contains($0.key) }
         bitmaps = bitmaps.filter { urls.contains($0.key) }
         visibilityByURL = visibilityByURL.filter { urls.contains($0.key) }
