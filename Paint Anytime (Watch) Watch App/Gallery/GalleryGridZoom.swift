@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import Observation
 
@@ -79,6 +80,9 @@ final class GalleryGridZoom {
                layout: GalleryImageLayout, cached: [URL: GalleryBitmap], favorites: Set<URL>, crown: Double) {
         guard let index = urls.firstIndex(of: target), viewport.width > 0, viewport.height > topInset + bottomInset else { return }
         reset()
+        GallerySignpostTracker.shared.zoomBegan(base: baseColumns, images: urls.count)
+        let setup = GallerySignposts.signposter.beginInterval("Zoom setup")
+        defer { GallerySignposts.signposter.endInterval("Zoom setup", setup) }
         self.snapshot = urls
         self.favorites = favorites
         self.index = index
@@ -139,6 +143,14 @@ final class GalleryGridZoom {
         let urls = Set(slots.flatMap { $0.images.values }).sorted {
             abs((snapshot.firstIndex(of: $0) ?? 0) - index) < abs((snapshot.firstIndex(of: $1) ?? 0) - index)
         }
+        // Its own id: a pan can start the next load before this one returns.
+        let loadingSignpost = GallerySignposts.signposter.beginInterval("Zoom images",
+            id: GallerySignposts.signposter.makeSignpostID(), "\(urls.count) images")
+        var loaded = 0
+        defer {
+            let count = loaded
+            GallerySignposts.signposter.endInterval("Zoom images", loadingSignpost, "\(count) loaded")
+        }
         for url in urls {
             guard !Task.isCancelled, sessionID == session, loadingID == requestID else { return }
             // Freeze prepared images through the interaction; only missing previews
@@ -161,6 +173,7 @@ final class GalleryGridZoom {
             if let bitmap, let shown {
                 MenuGalleryTransitionDiagnostics.shared.count("zload")
                 if images[url] == nil { imageArrivals[url] = Date() }
+                loaded += 1
                 images[url] = shown
                 bitmaps[url] = bitmap
             } else if url == target, images[url] == nil {
@@ -185,6 +198,7 @@ final class GalleryGridZoom {
         // Logarithmic Crown travel follows the phone's proportional magnification.
         let next = requested * pow(large / small, delta / 2)
         restingPosition = GalleryZoomRules.position(requestedSide: next, width: viewport.width)
+        GallerySignpostTracker.shared.zoomPosition(Double(restingPosition))
     }
 
     func settle(to requested: Int? = nil, reduceMotion: Bool) {
@@ -200,6 +214,8 @@ final class GalleryGridZoom {
         WatchGalleryDiagnostics.shared.settleBegan(destination: columns, duration: reduceMotion ? 0 : timing.duration)
         #endif
         MenuGalleryTransitionDiagnostics.shared.mark("settle→\(columns)", awaitsFrame: true)
+        GallerySignpostTracker.shared.settleBegan(from: Double(position), to: columns,
+            plannedSeconds: reduceMotion ? 0 : timing.duration)
         let endPosition = GalleryZoomRules.position(columns)
         let curve = GalleryZoomSettleCurve(began: Date(), duration: reduceMotion ? 0 : timing.duration,
             startSize: GalleryZoomRules.sizeProgress(position),
@@ -216,19 +232,25 @@ final class GalleryGridZoom {
             WatchGalleryDiagnostics.shared.settleEnded()
             #endif
             MenuGalleryTransitionDiagnostics.shared.mark("landed", awaitsFrame: true)
+            GallerySignpostTracker.shared.settleLanded()
             self.settleCurve = nil
             self.restingPosition = endPosition
+            GallerySignpostTracker.shared.zoomPosition(Double(endPosition))
             self.settledColumns = columns
             self.commitIfReady()
         }
     }
 
     private func interrupt() {
-        if pendingCommit != nil { MenuGalleryTransitionDiagnostics.shared.mark("interrupt") }
+        if pendingCommit != nil {
+            MenuGalleryTransitionDiagnostics.shared.mark("interrupt")
+            GallerySignpostTracker.shared.restoreInterrupted()
+        }
         // Input resumes from the frame on screen, not from the settlement's target.
         if let settleCurve {
             restingPosition = settleCurve.position(at: Date())
             self.settleCurve = nil
+            GallerySignpostTracker.shared.settleInterrupted(at: Double(restingPosition))
         }
         animation?.cancel()
         animation = nil
@@ -339,6 +361,7 @@ final class GalleryGridZoom {
     }
 
     func reset(keepingError: Bool = false) {
+        if active { GallerySignpostTracker.shared.zoomEnded(landed: settledColumns) }
         interrupt()
         sessionID = nil
         nativeGridIsOriginal = true

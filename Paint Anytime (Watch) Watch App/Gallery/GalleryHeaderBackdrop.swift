@@ -39,15 +39,3 @@ struct GalleryHeaderBackdrop: View {
             .accessibilityHidden(true)
     }
 }
-
-extension View {
-    @ViewBuilder
-    func galleryCustomHeaderEdge() -> some View {
-        if #available(watchOS 26.0, *) {
-            // GalleryHeaderBackdrop owns this edge for both presentations.
-            scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            self
-        }
-    }
-}

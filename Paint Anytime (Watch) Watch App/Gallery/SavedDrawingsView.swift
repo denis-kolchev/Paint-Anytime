@@ -33,8 +33,20 @@ struct SavedDrawingsView: View {
     @State private var crownPosition = 0.0
     @State private var selectedDrawing: CanvasExport?
     private var focusedDrawing: CanvasExport? {
-        get { gridStorage.focusedDrawing }
-        nonmutating set { gridStorage.focusedDrawing = newValue }
+        get {
+            if gridStorage.focusIsStale {
+                gridStorage.focusIsStale = false
+                if let id = gridStorage.nearestToCenter(),
+                   let drawing = drawings.first(where: { $0.id == id }) {
+                    gridStorage.focusedDrawing = drawing
+                }
+            }
+            return gridStorage.focusedDrawing
+        }
+        nonmutating set {
+            gridStorage.focusIsStale = false
+            gridStorage.focusedDrawing = newValue
+        }
     }
     @State private var pendingDeletion: CanvasExport?
     // Grid selection mode: tiles toggle membership instead of zooming.
@@ -98,6 +110,7 @@ struct SavedDrawingsView: View {
     @State private var transitionBitmap: GalleryBitmap?
     @State private var displayedBitmap: GalleryBitmap?
     @FocusState private var crownTarget: GalleryCrownInput.Target?
+    @State private var scroller = GalleryScrollModel()
     private var crownFocused: Bool {
         get { crownTarget != nil }
         nonmutating set {
@@ -143,60 +156,49 @@ struct SavedDrawingsView: View {
             let thumbnailPixels = Int(ceil(width * displayScale / 32)) * 32
             ZStack(alignment: .topLeading) {
                 Color.black
-                ScrollViewReader { scrollProxy in
-                    ScrollView {
-                        SavedDrawingsGrid(
-                            drawings: drawings, isLoaded: controller.hasLoaded,
-                            errorMessage: controller.errorMessage,
-                            columns: columnCount, spacing: spacing, side: width,
-                            leadingSlots: leadingSlots, thumbnailPixels: thumbnailPixels,
-                            displayScale: displayScale,
-                            // Not paused during a zoom: flipping it at the zoom's start re-ran every
-                            // built tile in that frame. The hidden grid starts no loads meanwhile
-                            // anyway: nothing scrolls or resizes it until the restore.
-                            loadsImages: !defersThumbnails,
-                            isSelecting: isSelecting, selectedURLs: selectedURLs,
-                            allowsOpening: allowsTileInput,
-                            gridStorage: gridStorage, onTap: tapThumbnail)
-                            .equatable()
-                            .reportLegacyScrollPosition()
+                // Not a ScrollView: a native one takes the Crown on every touch and during its
+                // inertia, and reclaiming it traded focus several times a second, each trade
+                // re-running this whole view (see `GalleryScroller`).
+                GalleryScroller(
+                    model: scroller,
+                    isEnabled: !(gridZoom.active || showsFullscreen),
+                    // The first row starts below the header; rows scroll behind it. The last
+                    // row scrolls fully above the tutorial card and the selection panel.
+                    topInset: contentTopInset,
+                    bottomInset: tutorialHintReservedHeight + (isSelecting ? selectionPanelInset : 0),
+                    coordinateSpace: "drawingGallery",
+                    onActivity: { tutorial.activity() },
+                    onTap: tapGrid
+                ) {
+                    SavedDrawingsGrid(
+                        drawings: drawings, isLoaded: controller.hasLoaded,
+                        errorMessage: controller.errorMessage,
+                        columns: columnCount, spacing: spacing, side: width,
+                        leadingSlots: leadingSlots, thumbnailPixels: thumbnailPixels,
+                        displayScale: displayScale,
+                        // Not paused during a zoom: flipping it at the zoom's start re-ran every
+                        // built tile in that frame. The hidden grid starts no loads meanwhile
+                        // anyway: nothing scrolls or resizes it until the restore.
+                        loadsImages: !defersThumbnails,
+                        isSelecting: isSelecting, selectedURLs: selectedURLs,
+                        allowsOpening: allowsTileInput,
+                        gridStorage: gridStorage, onTap: tapThumbnail)
+                        .equatable()
+                }
+                .allowsHitTesting(!showsFullscreen && !isTransitioning && allowsTileInput)
+                .accessibilityHidden(showsFullscreen || gridZoom.active)
+                .onChange(of: zoomLevel) { previousLevel, level in
+                    if !gridZoom.active, previousLevel != fullscreenLevel, level < fullscreenLevel, let drawing = focusedDrawing {
+                        centerGrid(on: drawing.id, columns: level == 0 ? 5 : 3, width: geometry.size.width,
+                                   viewport: geometry.size)
                     }
-                    // Never the Crown's: the gallery host above zooms with it (`GalleryCrownInput`).
-                    .focusable(false)
-                    // Let photos scroll behind the tutorial card while allowing
-                    // the final row to scroll fully above it.
-                    .contentMargins(.bottom, tutorialHintReservedHeight + (isSelecting ? selectionPanelInset : 0),
-                                    for: .scrollContent)
-                    .contentMargins(.top, contentTopInset, for: .scrollContent)
-                    .scrollIndicators(.hidden)
-                    .galleryCustomHeaderEdge()
-                    .scrollDisabled(gridZoom.active || showsFullscreen)
-                    // Observe native scrolling without competing with its swipe gesture.
-                    .onTutorialScrollActivity {
-                        tutorial.activity()
-                        // A finger scroll can hand the Crown to the scroller: take it back.
-                        reclaimCrown()
-                    }
-                    .onGalleryFingerScrollEnded(refocusCrown)
-                    .galleryInputScrollDiagnostics()
-                    .allowsHitTesting(!showsFullscreen && !isTransitioning && allowsTileInput)
-                    .accessibilityHidden(showsFullscreen || gridZoom.active)
-                    .onChange(of: zoomLevel) { previousLevel, level in
-                        if !gridZoom.active, previousLevel != fullscreenLevel, level < fullscreenLevel, let drawing = focusedDrawing {
-                            withoutAnimation {
-                                scrollProxy.scrollTo(drawing.id, anchor: .center)
-                            }
-                        }
-                    }
-                    .onChange(of: galleryScrollTarget) { _, id in
-                        guard !gridZoom.active, showsFullscreen, let id else { return }
-                        withoutAnimation { scrollProxy.scrollTo(id, anchor: .center) }
-                    }
-                    .task(id: gridZoom.pendingCommit?.id) {
-                        await restoreGridZoom(using: scrollProxy, size: geometry.size, navigationHeight: navigationHeight)
-
-                    }
-
+                }
+                .onChange(of: galleryScrollTarget) { _, id in
+                    guard !gridZoom.active, showsFullscreen, let id else { return }
+                    centerGrid(on: id, columns: columnCount, width: geometry.size.width, viewport: geometry.size)
+                }
+                .task(id: gridZoom.pendingCommit?.id) {
+                    await restoreGridZoom(size: geometry.size, navigationHeight: navigationHeight)
                 }
                 // Keep native layout mounted underneath the captured zoom slots.
                 .opacity(gridZoom.active || showsFullscreen ? 0 : 1)
@@ -230,10 +232,7 @@ struct SavedDrawingsView: View {
                 }
                 GalleryHeaderBackdrop(height: navigationHeight + 24,
                                       zoom: gridZoom, showsFullscreen: showsFullscreen)
-                // The Crown's host is a sibling of the grid, never its ancestor. Around the
-                // whole gallery, a finger scroll moved focus to the ScrollView *inside* the
-                // host: the focus state still read "gallery", `reclaimCrown` never ran, and
-                // the scroller kept the Crown. Now that touch reads as lost focus (nil).
+                // The Crown's only host: the grid has no focusable scroller to take it.
                 Color.clear
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -373,6 +372,10 @@ struct SavedDrawingsView: View {
                 if let message { controller.errorMessage = message }
             }
             .onPreferenceChange(GalleryThumbnailFramesKey.self) { frames in
+                let framesStarted = ProcessInfo.processInfo.systemUptime
+                defer {
+                    GallerySignpostTracker.shared.gridFramesReported(ms: (ProcessInfo.processInfo.systemUptime - framesStarted) * 1000)
+                }
                 let prefStarted = MenuGalleryTransitionDiagnostics.shared.clock()
                 defer { MenuGalleryTransitionDiagnostics.shared.measure("pref", since: prefStarted) }
                 #if DEBUG
@@ -400,13 +403,10 @@ struct SavedDrawingsView: View {
                         transitionState?.markGalleryReady()
                     }
                 }
-                if !showsFullscreen && !isTransitioning,
-                   let nearest = frames.filter({ $0.value.maxY > navigationHeight && $0.value.minY < geometry.size.height })
-                    .min(by: {
-                        hypot($0.value.midX - geometry.size.width / 2, $0.value.midY - geometry.size.height / 2)
-                            < hypot($1.value.midX - geometry.size.width / 2, $1.value.midY - geometry.size.height / 2)
-                    }) {
-                    focusedDrawing = drawings.first { $0.id == nearest.key }
+                // The centered tile is found when a zoom needs it, not on every scroll frame.
+                if !showsFullscreen && !isTransitioning {
+                    gridStorage.focusTop = navigationHeight
+                    gridStorage.focusIsStale = true
                 }
             }
         }
@@ -426,6 +426,7 @@ struct SavedDrawingsView: View {
             if let error { controller.errorMessage = error }
         }
         .onChange(of: crownTarget) { _, target in
+            GallerySignpostTracker.shared.crownFocus(target != nil)
             // Focus left the gallery's Crown host without a sheet or load taking it:
             // whatever took it must not scroll with the Crown, which only zooms here.
             if target == nil {
@@ -491,7 +492,8 @@ struct SavedDrawingsView: View {
     }
 
     /// Returns the Crown to the zoom host, after the update that lost it, if nothing else
-    /// should have it. Writes nothing while a host already holds it.
+    /// should have it. Writes nothing while a host already holds it. The grid has no native
+    /// scroller to take it, so this only follows sheets, alerts and the timelapse closing.
     private func reclaimCrown() {
         guard crownTarget == nil, wantsGalleryCrown else { return }
         Task { @MainActor in
@@ -501,19 +503,19 @@ struct SavedDrawingsView: View {
         }
     }
 
-    /// Re-asserts the Crown after a finger drag of the grid, even when the focus state
-    /// still reads "gallery": the touched scroller may hold the Crown without SwiftUI
-    /// reporting a focus change. Assigning the same value is a no-op, so this clears it
-    /// and focuses again on the next turn.
-    private func refocusCrown() {
-        guard wantsGalleryCrown, !gridZoom.active else { return }
-        MenuGalleryTransitionDiagnostics.shared.mark("crown refocus")
-        crownTarget = nil
-        Task { @MainActor in
-            await Task.yield()
-            guard crownTarget == nil, wantsGalleryCrown else { return }
-            crownFocused = true
-        }
+    /// Centers a tile of the grid laid out with `columns` (the layout may not have changed yet).
+    private func centerGrid(on id: URL, columns: Int, width: CGFloat, viewport: CGSize) {
+        guard let index = drawings.firstIndex(where: { $0.id == id }) else { return }
+        let side = GalleryZoomRules.side(columns, width: width)
+        let y = CGFloat((index + leadingSlots) / columns) * (side + GalleryZoomRules.spacing)
+        scroller.scroll(contentY: y + side / 2, toViewportY: viewport.height / 2)
+    }
+
+    /// The scroller's tap: the tile under the finger, as its button would have reported it.
+    private func tapGrid(at point: CGPoint) {
+        guard let id = thumbnailFrames.first(where: { $0.value.contains(point) })?.key,
+              let drawing = drawings.first(where: { $0.id == id }) else { return }
+        tapThumbnail(drawing)
     }
 
     /// One host for the grid, the zoom and the photo: focus never moves between hosts,
@@ -595,6 +597,7 @@ struct SavedDrawingsView: View {
     var body: some View {
         // Debug HUD counters (Debug info on screen); free when not recording.
         let _ = MenuGalleryTransitionDiagnostics.shared.count("gal")
+        let _ = GallerySignpostTracker.shared.galleryBody()
         galleryWithConfirmations
         .fullScreenCover(isPresented: $confirmsSelectionDeletion, onDismiss: {
             crownFocused = tutorial.allowsGalleryZoom
@@ -897,9 +900,10 @@ struct SavedDrawingsView: View {
     }
 
     @MainActor
-    private func restoreGridZoom(using proxy: ScrollViewProxy, size: CGSize, navigationHeight: CGFloat) async {
+    private func restoreGridZoom(size: CGSize, navigationHeight: CGFloat) async {
         guard let commit = gridZoom.pendingCommit else { return }
         MenuGalleryTransitionDiagnostics.shared.mark("restore", awaitsFrame: true)
+        GallerySignpostTracker.shared.restoreBegan(columns: commit.columns, shortcut: commit.anchorY == -1)
         #if DEBUG
         if GalleryDebug.isEnabled {
             WatchGalleryDiagnostics.shared.restoreAt = ProcessInfo.processInfo.systemUptime
@@ -915,6 +919,7 @@ struct SavedDrawingsView: View {
             }
             let alreadyDisplayed = showsFullscreen && selectedDrawing?.url == drawing.url && displayedBitmap != nil
             MenuGalleryTransitionDiagnostics.shared.mark(alreadyDisplayed ? "pager kept" : "pager", awaitsFrame: true)
+            GallerySignpostTracker.shared.restoreFinished(alreadyDisplayed ? "pager kept" : "pager image")
             withoutAnimation {
                 returnGridLevel = gridZoom.baseColumns == 5 ? 0 : 1
                 focusedDrawing = drawing
@@ -950,21 +955,33 @@ struct SavedDrawingsView: View {
             completeGridZoom()
             return
         }
-        var anchorY = commit.anchorY
+        // The tile's row in the new layout: the grid is placed exactly, no anchor search.
+        let restoredSide = GalleryZoomRules.side(commit.columns, width: size.width)
+        let restoredY = drawings.firstIndex(where: { $0.id == commit.target }).map {
+            CGFloat(($0 + commit.leading) / commit.columns) * (restoredSide + GalleryZoomRules.spacing)
+        }
         var attempt = 0
         while !Task.isCancelled {
             guard !Task.isCancelled, gridZoom.pendingCommit?.id == commit.id else { return }
-            withoutAnimation { proxy.scrollTo(commit.target, anchor: UnitPoint(x: 0.5, y: attempt < 4 ? anchorY : 0.5)) }
+            // Repeated until the new height is measured: the first try may clamp to the old one.
+            if let restoredY { scroller.scroll(contentY: restoredY, toViewportY: commit.viewportTop) }
             attempt += 1
+            GallerySignpostTracker.shared.restoreAttempt()
             MenuGalleryTransitionDiagnostics.shared.count("try")
             #if DEBUG
             if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.restoreAttempts = attempt }
             #endif
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-            guard gridZoom.pendingCommit?.id == commit.id,
-                  let frame = thumbnailFrames[commit.target] else { continue }
+            guard gridZoom.pendingCommit?.id == commit.id else { continue }
+            guard let frame = thumbnailFrames[commit.target] else {
+                GallerySignpostTracker.shared.restoreWaited(for: "no frame")
+                continue
+            }
             let side = GalleryZoomRules.side(commit.columns, width: size.width)
-            guard abs(frame.width - side) < 1 else { continue }
+            guard abs(frame.width - side) < 1 else {
+                GallerySignpostTracker.shared.restoreWaited(for: "old size")
+                continue
+            }
             let visible = thumbnailFrames.filter {
                 $0.value.maxY > 0 && $0.value.minY < size.height
             }
@@ -977,13 +994,15 @@ struct SavedDrawingsView: View {
             #endif
             if abs(frame.minY - commit.viewportTop) < 1, prepared {
                 MenuGalleryTransitionDiagnostics.shared.mark("aligned \(attempt)")
+                GallerySignpostTracker.shared.restoreFinished("aligned")
                 completeGridZoom()
                 return
             }
-            // Compensate for the system scroll view's inset handling.
-            anchorY += (commit.viewportTop - frame.minY) / max(1, size.height - side)
+            GallerySignpostTracker.shared.restoreWaited(for: abs(frame.minY - commit.viewportTop) >= 1
+                ? (prepared ? "offset" : "offset+images") : "images")
             if attempt >= 4, prepared, frame.maxY > navigationHeight, frame.minY < size.height {
                 MenuGalleryTransitionDiagnostics.shared.mark("visible \(attempt)")
+                GallerySignpostTracker.shared.restoreFinished("visible, not aligned")
                 completeGridZoom()
                 return
             }
@@ -992,6 +1011,8 @@ struct SavedDrawingsView: View {
 
     private func beginGridZoom(target: CanvasExport) {
         guard !gridZoom.active else { return }
+        // A zoom during inertia starts from the tiles on screen now.
+        scroller.stop()
         // Debug HUD (Debug info on screen): this zoom's events and its frames over 25 ms.
         MenuGalleryTransitionDiagnostics.shared.begin(origin: "begin",
             title: "ZOOM from \(showsFullscreen ? 1 : columnCount)c")
@@ -1028,7 +1049,11 @@ struct SavedDrawingsView: View {
             WatchGalleryDiagnostics.shared.crown(value, result: reason)
         }
         #endif
-        guard !isLoading, pendingDeletion == nil, !isSelecting, tutorial.allowsGalleryZoom else { return }
+        guard !isLoading, pendingDeletion == nil, !isSelecting, tutorial.allowsGalleryZoom else {
+            let reason = isLoading ? "loading" : pendingDeletion != nil ? "delete" : isSelecting ? "selecting" : "tutorial"
+            GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position), route: "ignored:" + reason)
+            return
+        }
         tutorial.activity()
         // On the settled photo, turning in (or any turn while zoomed) zooms the photo;
         // turning out from the fitted photo still zooms out to the grid.
@@ -1044,6 +1069,7 @@ struct SavedDrawingsView: View {
                     WKInterfaceDevice.current().play(.click)
                 }
                 withoutAnimation { photoZoom = zoom }
+                GallerySignpostTracker.shared.crownTick(position: 2, route: "photo")
                 return
             }
         }
@@ -1053,6 +1079,7 @@ struct SavedDrawingsView: View {
         }
         gridZoom.updateCrown(value)
         crownPosition = value
+        GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position), route: "grid")
     }
 
     private func settleCrownZoom() {
@@ -1060,6 +1087,7 @@ struct SavedDrawingsView: View {
         if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.crownIdleEvents += 1 }
         #endif
         crownTurnZoomsPhoto = false
+        GallerySignpostTracker.shared.crownIdle(position: Double(gridZoom.position))
         gridZoom.settle(reduceMotion: reduceMotion)
     }
 
@@ -1094,6 +1122,7 @@ struct SavedDrawingsView: View {
         WatchGalleryDiagnostics.shared.zoomCompleted()
         #endif
         MenuGalleryTransitionDiagnostics.shared.mark("hand-off", awaitsFrame: true)
+        GallerySignpostTracker.shared.handOff()
         let session = gridZoom.sessionID
         gridZoom.reset()
         crownPosition = Double(zoomLevel)

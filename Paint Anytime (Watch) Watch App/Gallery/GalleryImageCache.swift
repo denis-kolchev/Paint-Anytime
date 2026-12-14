@@ -221,6 +221,10 @@ actor GalleryImageCache {
             return cached
         }
 
+        let decodeSignpost = GallerySignposts.beginDecode(
+            kind: request.shortSidePixels != nil ? "thumb" : request.fitPixels != nil ? "page" : "original",
+            pixels: request.shortSidePixels ?? request.fitPixels ?? 0)
+        defer { decodeSignpost.end() }
         guard let source = CGImageSourceCreateWithURL(request.url as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -453,7 +457,8 @@ struct GalleryThumbnailView: View {
         // The sharp thumbnail fades in over the low-resolution snapshot. Each layer is
         // cropped to the tile itself, so an oversized aspect-fill image never sizes the
         // crossfade and both layers always show the same part of the drawing.
-        GalleryLowResCrossfade(showsSharp: displayed != nil) {
+        GalleryLowResCrossfade(showsSharp: displayed != nil,
+                               fadesIn: { !GalleryScrollActivity.isScrolling }) {
             if let displayed {
                 Image(decorative: displayed.image, scale: 1)
                     .resizable()
@@ -509,6 +514,7 @@ struct GalleryThumbnailView: View {
             MenuGalleryTransitionDiagnostics.shared.loadFinished()
             if let loaded { GalleryPreviewStore.shared.record(loaded) }
             bitmap = shown
+            GallerySignpostTracker.shared.tileImageArrived()
             if let bitmap {
                 visibility.fallback = bitmap
                 onDisplayedBitmap(bitmap)

@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// The phone's slot compositor, using CGImage on watch instead of UIKit images.
@@ -31,6 +32,15 @@ struct GalleryGridZoomOverlay: View {
             Canvas { context, size in
                 let drawStarted = MenuGalleryTransitionDiagnostics.shared.clock()
                 defer { MenuGalleryTransitionDiagnostics.shared.measure("draw", since: drawStarted) }
+                // One interval per drawn frame: gaps between them in Instruments are dropped frames.
+                let frameSignpost = GallerySignposts.signposter.beginInterval("Zoom draw", id: .exclusive,
+                    "pos \(Double(position), format: .fixed(precision: 3))")
+                let frameBegan = ProcessInfo.processInfo.systemUptime
+                defer {
+                    GallerySignposts.signposter.endInterval("Zoom draw", frameSignpost)
+                    GallerySignpostTracker.shared.zoomFrame(began: frameBegan,
+                        ended: ProcessInfo.processInfo.systemUptime)
+                }
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
                 let anchor = zoom.elasticAnchor
                 let visible = CGRect(x: anchor.x - anchor.x / scale,

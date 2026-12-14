@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// Whether the grid is moving, read when a tile's sharp image arrives (never in body):
+/// tiles that get their image mid-scroll show it at once instead of starting a fade.
+enum GalleryScrollActivity {
+    static var isScrolling = false
+}
+
 /// Scroll snapshots are consumed by gestures and handoff tasks, not by body.
 /// Updating them must not invalidate the whole gallery on every scroll frame.
 @MainActor
@@ -8,6 +14,22 @@ final class GalleryGridStorage {
     var bitmaps: [URL: GalleryBitmap] = [:]
     var focusedDrawing: CanvasExport?
     var lastCrownInputTarget: GalleryCrownInput.Target?
+    /// The grid moved since `focusedDrawing` was last computed; the next read recomputes it.
+    var focusIsStale = false
+    /// The header's bottom edge: tiles above it do not count as centered.
+    var focusTop: CGFloat = 0
+
+    /// The tile nearest the viewport's center among those below the header, from the last
+    /// reported frames. Computed when read (zoom start), not on every scroll frame.
+    func nearestToCenter() -> URL? {
+        let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+        var best: (url: URL, distance: CGFloat)?
+        for (url, frame) in frames where frame.maxY > focusTop && frame.minY < viewport.height {
+            let distance = hypot(frame.midX - center.x, frame.midY - center.y)
+            if best == nil || distance < best!.distance { best = (url, distance) }
+        }
+        return best?.url
+    }
     private var visibilityByURL: [URL: GalleryThumbnailVisibility] = [:]
     /// Prewarm under the ⋯ menu: new tiles start held and are built a few per frame,
     /// not in one main-thread block, so the open menu keeps taking taps.
@@ -120,10 +142,13 @@ final class GalleryGridStorage {
         let fullMargin = viewport.height * Self.prefetchScreens
         let retainedArea = CGRect(origin: .zero, size: viewport)
             .insetBy(dx: -viewport.width, dy: -min(fullMargin, narrowMargin ?? fullMargin))
+        var entered = 0
+        defer { GallerySignpostTracker.shared.tilesEntered(entered) }
         for (url, visibility) in visibilityByURL {
             let nearby = frames[url]?.intersects(retainedArea) == true
             if visibility.isNearViewport != nearby {
                 visibility.isNearViewport = nearby
+                if nearby { entered += 1 }
                 // Tiles that start (+) or stop (−) building in this update.
                 MenuGalleryTransitionDiagnostics.shared.count(nearby ? "near+" : "near-")
             }

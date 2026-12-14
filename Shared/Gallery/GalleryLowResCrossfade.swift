@@ -10,14 +10,19 @@ struct GalleryLowResCrossfade<Sharp: View, LowRes: View>: View {
     let showsSharp: Bool
     @ViewBuilder let sharp: () -> Sharp
     @ViewBuilder let lowRes: () -> LowRes
+    /// Asked when the sharp image arrives; false shows it at once without a fade
+    /// (the watch grid while it scrolls, where dozens of fades ran on the main thread).
+    let fadesIn: () -> Bool
     /// Opacity target of the sharp layer.
     @State private var revealed: Bool
     /// Keeps the stand-in under the sharp layer until the fade completes.
     @State private var fading = false
 
-    init(showsSharp: Bool, @ViewBuilder sharp: @escaping () -> Sharp,
+    init(showsSharp: Bool, fadesIn: @escaping () -> Bool = { true },
+         @ViewBuilder sharp: @escaping () -> Sharp,
          @ViewBuilder lowRes: @escaping () -> LowRes) {
         self.showsSharp = showsSharp
+        self.fadesIn = fadesIn
         self.sharp = sharp
         self.lowRes = lowRes
         _revealed = State(initialValue: showsSharp)
@@ -36,6 +41,11 @@ struct GalleryLowResCrossfade<Sharp: View, LowRes: View>: View {
         .onChange(of: showsSharp) { _, sharp in
             guard sharp else {
                 revealed = false
+                fading = false
+                return
+            }
+            guard fadesIn() else {
+                revealed = true
                 fading = false
                 return
             }

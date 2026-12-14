@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// The gallery's one Crown host: a sibling layer of the grid, never on its ScrollView
-/// or around it. The Crown only zooms the gallery; it never scrolls the grid.
-/// On the ScrollView itself the native scroller received the same rotation: it
-/// scrolled whenever the zoom ignored the turn (past 5 columns, while selecting).
+/// The gallery's one Crown host: a layer over the grid. The Crown only zooms the gallery;
+/// it never scrolls the grid, which has no native scroller to take it (`GalleryScroller`).
 struct GalleryCrownInput: ViewModifier {
     enum Target: Hashable { case gallery }
 
@@ -24,20 +22,5 @@ struct GalleryCrownInput: ViewModifier {
                                   sensitivity: .low, isContinuous: false,
                                   isHapticFeedbackEnabled: false,
                                   onChange: onChange, onIdle: onIdle)
-    }
-}
-
-extension View {
-    /// Runs `action` when a finger drag of this scroll view ends (into inertia or rest).
-    /// watchOS 10 has no scroll phases; there `reclaimCrown` on scroll activity remains.
-    @ViewBuilder
-    func onGalleryFingerScrollEnded(_ action: @escaping () -> Void) -> some View {
-        if #available(watchOS 11.0, *) {
-            onScrollPhaseChange { old, new in
-                if old == .interacting, new != .interacting { action() }
-            }
-        } else {
-            self
-        }
     }
 }
