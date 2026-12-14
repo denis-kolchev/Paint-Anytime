@@ -26,7 +26,6 @@ struct SavedDrawingsToolbar: ToolbarContent {
     let onBack: () -> Void
 
     var body: some ToolbarContent {
-        let _ = MenuGalleryTransitionDiagnostics.shared.count("toolbar")
         if hostsMorphButton {
             ToolbarItemGroup(placement: .bottomBar) {
                 // Transparent (the glass is `GalleryMorphActions`): only input is switched.
@@ -131,7 +130,6 @@ struct GalleryTrailingCircle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let _ = MenuGalleryTransitionDiagnostics.shared.count("morph")
         let diameter = GalleryMorphState.buttonDiameter
         // As `GalleryEditActions` places its collapsed circle.
         let anchor = state.toolbarFrame.flatMap { frame -> CGPoint? in

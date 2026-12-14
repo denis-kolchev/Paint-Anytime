@@ -130,11 +130,8 @@ enum CanvasExportStore {
         backgroundQueue.async {
             widgetRefreshQueued.withLock { $0 = false }
             autoreleasepool {
-                do {
-                    try GalleryWidgetStore.publish(widgetDrawings().map { ($0.url, $0.isFavorite) })
-                } catch {
-                    NSLog("Widget refresh failed: %@", error.localizedDescription)
-                }
+                // A failed refresh keeps the widget's last drawings until the next save.
+                try? GalleryWidgetStore.publish(widgetDrawings().map { ($0.url, $0.isFavorite) })
             }
         }
     }

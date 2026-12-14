@@ -26,7 +26,7 @@ enum SimulatorGallerySeed {
             }
             try Data().write(to: marker, options: .atomic)
         } catch {
-            NSLog("Simulator gallery sample import failed: %@", error.localizedDescription)
+            // The samples are a simulator convenience: a failed import leaves the gallery as is.
         }
     }
 }

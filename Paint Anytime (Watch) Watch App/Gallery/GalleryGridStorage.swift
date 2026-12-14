@@ -50,8 +50,6 @@ final class GalleryGridStorage {
     private(set) var arrivals: [URL: Date] = [:]
     let canvas = GalleryGridCanvasState()
     var focusedDrawing: CanvasExport?
-    /// Timing log: how `focusedDrawing` was last set (center, tap, restore, page…).
-    var focusSource = "none"
     /// The Crown's inertia after a snap back from 7×7: its small outward steps are dropped
     /// until the Crown rests or turns for real, so the tail neither holds 7×7 nor starts
     /// a new zoom after the hand-off.
@@ -134,11 +132,7 @@ final class GalleryGridStorage {
         releaseTask = nil
     }
 
-    /// Timing log: when the tile frames were last reported (system uptime).
-    private(set) var framesUpdatedAt = 0.0
-
     func update(frames: [URL: CGRect], viewport: CGSize) {
-        framesUpdatedAt = ProcessInfo.processInfo.systemUptime
         self.frames = frames
         self.viewport = viewport
         applyVisibility()

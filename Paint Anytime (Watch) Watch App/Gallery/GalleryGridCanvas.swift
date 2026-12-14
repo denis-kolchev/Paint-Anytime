@@ -28,11 +28,8 @@ struct GalleryGridCanvas: View {
     @State private var settledArrival: Date?
 
     nonisolated private enum Symbol: Hashable { case favorite, selected, unselected }
-    /// What a tile showed, for the black-flash probe.
-    nonisolated private enum TileKind: Hashable { case sharp, preview, gray }
 
     var body: some View {
-        let _ = MenuGalleryTransitionDiagnostics.shared.count("canvas")
         let state = storage.canvas
         // Read so each arrived image redraws the grid.
         let _ = state.revision
@@ -44,16 +41,6 @@ struct GalleryGridCanvas: View {
             let fallbacks = storage.fallbacks
             let arrivals = storage.arrivals
             Canvas { context, size in
-                // Black-flash probe: tiles drawn in the frames after a zoom hands back to the
-                // grid. Read at draw time: the probe is not observed, so the body may not rerun.
-                var drawn = [TileKind: Int]()
-                defer {
-                    if GalleryHandOffProbe.shared.watchesAfterHandOff {
-                        GalleryHandOffProbe.shared.gridDrawn(offset: Double(offset),
-                            tiles: drawn.values.reduce(0, +), sharp: drawn[.sharp] ?? 0,
-                            preview: drawn[.preview] ?? 0, gray: drawn[.gray] ?? 0)
-                    }
-                }
                 let stride = side + spacing
                 guard columns > 0, stride > 0, !drawings.isEmpty else { return }
                 let gridTop = topInset - offset
@@ -68,9 +55,8 @@ struct GalleryGridCanvas: View {
                         let drawing = drawings[index]
                         let rect = CGRect(x: CGFloat(column) * stride, y: gridTop + CGFloat(row) * stride,
                                           width: side, height: side)
-                        let kind = drawTile(drawing, in: rect, sharp: bitmaps[drawing.url] ?? fallbacks[drawing.url],
-                                            arrived: arrivals[drawing.url], now: now, context: context)
-                        drawn[kind, default: 0] += 1
+                        drawTile(drawing, in: rect, sharp: bitmaps[drawing.url] ?? fallbacks[drawing.url],
+                                 arrived: arrivals[drawing.url], now: now, context: context)
                     }
                 }
             } symbols: {
@@ -93,23 +79,19 @@ struct GalleryGridCanvas: View {
 
     /// The sharp image over its preview while it fades in; the preview with its heart
     /// until then; a gray cell without either.
-    @discardableResult
     private func drawTile(_ drawing: CanvasExport, in rect: CGRect, sharp: GalleryBitmap?, arrived: Date?,
-                          now: Date, context: GraphicsContext) -> TileKind {
-        var kind = TileKind.sharp
+                          now: Date, context: GraphicsContext) {
         let opacity = sharp == nil ? 0
             : arrived.map { GalleryLowResFade.opacity(elapsed: now.timeIntervalSince($0)) } ?? 1
         if opacity < 1 {
             if let preview = GalleryPreviewStore.shared.slot(for: drawing.url).preview?.image {
                 draw(preview, in: rect, context: context)
-                if sharp == nil { kind = .preview }
                 // A decorated favorite tile has its heart baked in; the preview does not.
                 if drawing.isFavorite, let badge = context.resolveSymbol(id: Symbol.favorite) {
                     context.draw(badge, in: rect)
                 }
             } else {
                 context.fill(Path(rect), with: .color(.white.opacity(0.12)))
-                if sharp == nil { kind = .gray }
             }
         }
         if let sharp, opacity > 0 {
@@ -121,7 +103,6 @@ struct GalleryGridCanvas: View {
             id: selectedURLs.contains(drawing.url) ? Symbol.selected : Symbol.unselected) {
             context.draw(mark, in: rect)
         }
-        return kind
     }
 
     /// Aspect-fill, cropped to the tile, as the tile views' `scaledToFill().clipped()`.

@@ -32,15 +32,6 @@ nonisolated enum MemoryHeadroom {
         #endif
     }
 
-    /// "mem 85 MB, peak 140, free 210": footprint, its peak since launch and the room
-    /// left before the limit. For the gallery's `GAL` lines.
-    static func summary() -> String {
-        let info = vmInfo()
-        let mb = { (bytes: UInt64) in Int((Double(bytes) / 1_048_576).rounded()) }
-        let free = available.map { "\(mb(UInt64($0)))" } ?? "?"
-        return "mem \(mb(info?.phys_footprint ?? 0)) MB, peak \(mb(UInt64(max(0, info?.ledger_phys_footprint_peak ?? 0)))), free \(free)"
-    }
-
     /// What the system counts against the limit, as Xcode's memory gauge shows it.
     private static func physicalFootprint() -> UInt64 {
         vmInfo()?.phys_footprint ?? 0

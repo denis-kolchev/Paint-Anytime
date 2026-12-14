@@ -1,7 +1,6 @@
 import SwiftUI
 import Dispatch
 import ImageIO
-import os
 import WatchKit
 
 // These values cross from the decoding actor to the UI. CGImage is immutable.
@@ -196,16 +195,9 @@ actor GalleryImageCache {
     /// again). Critical: grid thumbnails too; tiles on screen keep their own images,
     /// and the disk cache brings the rest back without a PNG decode.
     func relieveMemoryPressure(critical: Bool) {
-        let before = MemoryHeadroom.summary()
         originals.removeAllObjects()
         GalleryPageImageCache.shared.removeAll()
         if critical { thumbnails.removeAll() }
-        MemoryHeadroom.log(critical ? "gallery-pressure-critical" : "gallery-pressure-warning")
-        guard GallerySignposts.logsTiming else { return }
-        let level = critical ? "critical" : "warning"
-        let after = MemoryHeadroom.summary()
-        GallerySignposts.timingLog.notice(
-            "GAL memory \(level, privacy: .public): before \(before, privacy: .public) → after \(after, privacy: .public)")
     }
 
     func load(_ request: GalleryImageRequest) -> GalleryBitmap? {
@@ -263,13 +255,11 @@ actor GalleryImageCache {
 
         // A tile decoded on an earlier visit: a file read and a decompress, no PNG decode.
         if let version, GalleryThumbnailDiskCache.caches(request) {
-            let started = ProcessInfo.processInfo.systemUptime
             if let entry = GalleryThumbnailDiskCache.read(request, version: version) {
                 let bitmap = GalleryBitmap(request: request, image: entry.image, originalSize: entry.originalSize,
                     isFullResolution: max(entry.image.width, entry.image.height)
                         >= Int(max(entry.originalPixels.width, entry.originalPixels.height)))
                 thumbnails.store(bitmap)
-                GallerySignposts.thumbStats.record(.disk, ms: (ProcessInfo.processInfo.systemUptime - started) * 1000)
                 #if DEBUG
                 debugHit = true
                 #endif
@@ -277,11 +267,6 @@ actor GalleryImageCache {
             }
         }
 
-        let decodeStarted = ProcessInfo.processInfo.systemUptime
-        let decodeSignpost = GallerySignposts.beginDecode(
-            kind: request.shortSidePixels != nil ? "thumb" : request.fitPixels != nil ? "page" : "original",
-            pixels: request.shortSidePixels ?? request.fitPixels ?? 0)
-        defer { decodeSignpost.end() }
         guard let source = CGImageSourceCreateWithURL(request.url as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -321,9 +306,6 @@ actor GalleryImageCache {
         let stored = version.flatMap {
             GalleryThumbnailDiskCache.write(image, for: request, version: $0,
                 originalPixels: CGSize(width: width.doubleValue, height: height.doubleValue), originalSize: size)
-        }
-        if request.shortSidePixels != nil {
-            GallerySignposts.thumbStats.record(.png, ms: (ProcessInfo.processInfo.systemUptime - decodeStarted) * 1000)
         }
         let bitmap = GalleryBitmap(request: request, image: stored ?? image, originalSize: size,
             isFullResolution: Double(max(image.width, image.height)) >= longestPixels)
@@ -543,19 +525,12 @@ struct GalleryFullscreenPage: View {
         // The persistent low-resolution preview keeps a page from ever showing black.
         let lowResBitmap = GalleryPreviewStore.shared.slot(for: url).bitmap(for: url)
         let displayedBitmap = sharpBitmap ?? lowResBitmap
-        // Black-flash probe: which image the selected page shows in this update.
-        let _ = isSelected && GalleryHandOffProbe.shared.isRecording ? GalleryHandOffProbe.shared.page(
-            source: original != nil ? "original" : page != nil ? "page" : cachedPage != nil ? "cache"
-                : fallback != nil ? "transition" : lowResBitmap != nil ? "lowres" : "none",
-            pixels: GalleryHandOffProbe.pixels(displayedBitmap)) : ()
         // Crown zoom past the screen needs the file's own pixels, unless the
         // screen-sized image already holds all of them.
         let needsOriginal = isSelected && zoom.isZoomed && cachedPage?.isFullResolution != true
         let originalRequest = needsOriginal
             ? GalleryImageRequest(url: url, shortSidePixels: nil, displayScale: displayScale) : nil
         GeometryReader { pageGeometry in
-            let _ = isSelected && GalleryHandOffProbe.shared.isRecording
-                ? GalleryHandOffProbe.shared.page(yFix: canvasOriginY - pageGeometry.frame(in: .global).minY) : ()
             ZStack(alignment: .topLeading) {
                 Color.black
                 // The sharp image fades in over the low-resolution preview.
@@ -604,9 +579,7 @@ struct GalleryFullscreenPage: View {
             guard !Task.isCancelled else { return }
             original = loaded
         }
-        .onAppear { if isSelected { GalleryHandOffProbe.shared.page(appeared: true) } }
         .onDisappear {
-            if isSelected { GalleryHandOffProbe.shared.page(appeared: false) }
             page = nil; original = nil
         }
     }

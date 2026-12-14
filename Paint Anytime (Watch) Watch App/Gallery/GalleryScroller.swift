@@ -52,7 +52,6 @@ final class GalleryScrollModel {
     func scroll(to target: CGFloat) {
         cancelMotion()
         offset = clamped(target)
-        GallerySignpostTracker.shared.scrollJumped(to: Double(offset))
     }
 
     /// Freezes inertia where it is on screen: at the last drawn frame, whose tile frames
@@ -176,11 +175,10 @@ final class GalleryScrollModel {
     }
 
     /// The phase the native scroller used to report: for the tiles' fades
-    /// (`GalleryScrollActivity`), the timing log and the Debug HUD.
+    /// (`GalleryScrollActivity`) and the Debug HUD.
     private func reportPhase() {
         let phase = dragOrigin != nil ? "drag" : motion != nil ? "inertia" : "idle"
         GalleryScrollActivity.isScrolling = phase != "idle"
-        GallerySignpostTracker.shared.scrollPhase(idle: phase == "idle", finger: phase == "drag", label: phase)
         #if DEBUG
         if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.scrollPhase = phase }
         #endif
@@ -301,8 +299,6 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
             TimelineView(.animation(minimumInterval: nil, paused: model.motion == nil)) { context in
                 let shown = model.displayedOffset(at: context.date.timeIntervalSinceReferenceDate)
                 let _ = model.drew(shown)
-                // Timing log: one call per drawn position, so gaps between them are dropped frames.
-                let _ = GallerySignpostTracker.shared.scrollFrame(offset: Double(shown))
                 ZStack(alignment: .top) {
                     pinned(shown)
                         .frame(width: geometry.size.width, height: geometry.size.height)
@@ -348,21 +344,15 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpace))
             .onChanged { value in
                 guard isEnabled else { return }
-                GalleryTapProbe.shared.touchChanged(value.time)
                 model.dragChanged(translation: value.translation.height)
                 if abs(value.translation.height) > GalleryScrollModel.tapSlop { onActivity() }
             }
             .onEnded { value in
                 guard isEnabled else {
-                    GalleryTapProbe.shared.touchCancelled()
                     model.cancelDrag()
                     return
                 }
-                let isTap = model.dragEnded(velocity: value.velocity.height)
-                // Timing log (`GAL tap`): how long the finger was down, and a still touch
-                // that only stopped the grid's inertia.
-                GalleryTapProbe.shared.touchEnded(value.time, moved: value.translation.height, isTap: isTap)
-                if isTap {
+                if model.dragEnded(velocity: value.velocity.height) {
                     onTap(value.location)
                 } else {
                     onActivity()

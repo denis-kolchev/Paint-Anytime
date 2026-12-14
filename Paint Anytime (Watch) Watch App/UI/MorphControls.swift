@@ -78,8 +78,8 @@ final class GalleryMorphState {
     var isExpanded = false
     var toolbarFrame: CGRect?
     var backButtonFrame: CGRect?
-    /// While the gallery fades out, its toolbar slots share the bar with the canvas's own
-    /// items and move away; the circles drawn at their frames stay where they were.
+    /// While the gallery fades out, its toolbar slots collapse to the bar's top-leading
+    /// corner; the circles drawn at their frames stay where they were (set by the gallery).
     @ObservationIgnored var freezesFrames = false
     // Visible glass size is independent of the native toolbar's layout slot.
     static let buttonDiameter: CGFloat = 36

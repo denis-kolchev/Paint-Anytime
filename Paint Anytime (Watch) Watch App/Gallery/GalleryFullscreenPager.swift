@@ -28,7 +28,6 @@ struct GalleryFullscreenPager: View {
     var body: some View {
         let _ = MenuGalleryTransitionDiagnostics.shared.count("pager")
         let selectedIndex = drawings.firstIndex(where: { $0.id == selectedID }) ?? 0
-        let _ = GalleryHandOffProbe.shared.pagerBody(selectedIndex: selectedIndex, pages: drawings.count)
         TabView(selection: Binding<URL?>(get: { selectedID }, set: onSelect)) {
             ForEach(Array(drawings.enumerated()), id: \.element.id) { index, drawing in
                 GalleryFullscreenPage(url: drawing.url, size: size, canvasOriginY: canvasOriginY,
@@ -62,8 +61,6 @@ struct GalleryFullscreenPager: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .onAppear { GalleryHandOffProbe.shared.pager(appeared: true) }
-        .onDisappear { GalleryHandOffProbe.shared.pager(appeared: false) }
         .ignoresSafeArea(.container, edges: respectsSafeArea ? [] : .all)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .position(x: size.width / 2, y: size.height / 2)

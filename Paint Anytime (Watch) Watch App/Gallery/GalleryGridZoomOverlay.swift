@@ -1,4 +1,3 @@
-import os
 import SwiftUI
 import WatchKit
 
@@ -19,26 +18,20 @@ final class GalleryZoomClick {
         requestedAt = time
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallback) { [weak self] in
             guard let self, self.requestedAt == time else { return }
-            self.play(after: "no frame")
+            self.play()
         }
     }
 
     /// The overlay drew a frame: the click follows on the next main-queue turn, after it.
     func frameDrawn() {
         guard requestedAt != nil else { return }
-        DispatchQueue.main.async { [weak self] in self?.play(after: "first frame") }
+        DispatchQueue.main.async { [weak self] in self?.play() }
     }
 
-    private func play(after reason: String) {
-        guard let requestedAt else { return }
-        self.requestedAt = nil
-        let started = ProcessInfo.processInfo.systemUptime
+    private func play() {
+        guard requestedAt != nil else { return }
+        requestedAt = nil
         WKInterfaceDevice.current().play(.click)
-        let now = ProcessInfo.processInfo.systemUptime
-        GalleryTapProbe.shared.click(after: reason, waitMS: (started - requestedAt) * 1000,
-                                     tookMS: (now - started) * 1000)
-        GalleryHandOffProbe.shared.note("haptic click after \(reason) +\(Int(((started - requestedAt) * 1000).rounded()))ms"
-            + ", took \(Int(((now - started) * 1000).rounded()))ms")
     }
 }
 
@@ -60,8 +53,6 @@ struct GalleryGridZoomOverlay: View {
         // Read here so Crown steps, a new settlement and pans redraw while the timeline
         // is paused; during a settlement these change only at its start and end.
         let _ = (zoom.position, zoom.offsetY)
-        // Black-flash probe: what this frame drew for the zoom's photo.
-        let probeTarget = GalleryHandOffProbe.shared.isRecording ? zoom.target : nil
         TimelineView(.animation(paused: !zoom.isSettling && !fading)) { timeline in
             let now = timeline.date
             let position = zoom.position(at: now)
@@ -75,24 +66,8 @@ struct GalleryGridZoomOverlay: View {
             Canvas { context, size in
                 let drawStarted = MenuGalleryTransitionDiagnostics.shared.clock()
                 defer { MenuGalleryTransitionDiagnostics.shared.measure("draw", since: drawStarted) }
-                // One interval per drawn frame: gaps between them in Instruments are dropped frames.
-                let frameSignpost = GallerySignposts.signposter.beginInterval("Zoom draw", id: .exclusive,
-                    "pos \(Double(position), format: .fixed(precision: 3))")
-                let frameBegan = ProcessInfo.processInfo.systemUptime
-                defer {
-                    GallerySignposts.signposter.endInterval("Zoom draw", frameSignpost)
-                    GallerySignpostTracker.shared.zoomFrame(began: frameBegan,
-                        ended: ProcessInfo.processInfo.systemUptime)
-                    GalleryZoomClick.shared.frameDrawn()
-                }
+                defer { GalleryZoomClick.shared.frameDrawn() }
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-                var targetDrawn: String?
-                defer {
-                    if probeTarget != nil {
-                        GalleryHandOffProbe.shared.overlayFrame(position: Double(position),
-                                                                target: targetDrawn ?? "offscreen")
-                    }
-                }
                 let anchor = zoom.elasticAnchor
                 let visible = CGRect(x: anchor.x - anchor.x / scale,
                     y: anchor.y - (anchor.y + offsetY + zoom.topInset) / scale,
@@ -133,8 +108,7 @@ struct GalleryGridZoomOverlay: View {
                     slotContext.opacity = opacity
                     slotContext.fill(Path(rect), with: .color(.black))
                     if let url = slot.images[from] {
-                        let drawn = drawArtwork(url, in: rect, now: now, context: slotContext)
-                        if url == probeTarget { targetDrawn = drawn }
+                        drawArtwork(url, in: rect, now: now, context: slotContext)
                     }
                     if !slot.preservesSource(from: from, to: to), slot.images[to] != slot.images[from] {
                         var destination = slotContext
@@ -142,8 +116,7 @@ struct GalleryGridZoomOverlay: View {
                         destination.drawLayer { layer in
                             layer.fill(Path(rect), with: .color(.black))
                             if let url = slot.images[to] {
-                                let drawn = drawArtwork(url, in: rect, now: now, context: layer)
-                                if url == probeTarget { targetDrawn = "\(drawn) (blended in)" }
+                                drawArtwork(url, in: rect, now: now, context: layer)
                             }
                         }
                     }
@@ -175,26 +148,19 @@ struct GalleryGridZoomOverlay: View {
     }
 
     /// Tiles still decoding draw their low-resolution preview instead of a black
-    /// cell; a sharp image that arrives later fades in over it. Returns what it drew,
-    /// for the black-flash probe: sharp, fading, lowres, none, "fade/no lowres".
-    @discardableResult
-    private func drawArtwork(_ url: URL, in rect: CGRect, now: Date, context: GraphicsContext) -> String {
+    /// cell; a sharp image that arrives later fades in over it.
+    private func drawArtwork(_ url: URL, in rect: CGRect, now: Date, context: GraphicsContext) {
         let sharp = zoom.images[url]
         let opacity = sharp == nil ? 0
             : zoom.imageArrivals[url].map { GalleryLowResFade.opacity(elapsed: now.timeIntervalSince($0)) } ?? 1
-        var drewLowRes = false
         if opacity < 1, let lowRes = GalleryPreviewStore.shared.slot(for: url).preview?.image {
             draw(lowRes, in: rect, context: context)
-            drewLowRes = true
         }
         if let sharp, opacity > 0 {
             var faded = context
             faded.opacity *= opacity
             draw(sharp, in: rect, context: faded)
         }
-        if opacity >= 1 { return "sharp \(sharp.map { "\($0.width)×\($0.height)" } ?? "")" }
-        if opacity > 0 { return drewLowRes ? "fading" : "fade/no lowres" }
-        return drewLowRes ? "lowres" : "none"
     }
 
     private func draw(_ bitmap: CGImage, in rect: CGRect, context: GraphicsContext) {

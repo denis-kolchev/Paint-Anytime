@@ -3,7 +3,6 @@ import WatchKit
 
 struct SavedDrawingsView: View {
     @Environment(\.tutorialHintReservedHeight) private var tutorialHintReservedHeight
-    @Environment(\.galleryIsHidden) private var galleryIsHidden
     @ObservedObject var tutorial = TutorialSession.inactive
     var galleryFolder: URL? = nil
     var initialArtworkFilename: String? = nil
@@ -40,7 +39,6 @@ struct SavedDrawingsView: View {
                 if let id = gridStorage.nearestToCenter(),
                    let drawing = drawings.first(where: { $0.id == id }) {
                     gridStorage.focusedDrawing = drawing
-                    gridStorage.focusSource = "center"
                 }
             }
             return gridStorage.focusedDrawing
@@ -48,7 +46,6 @@ struct SavedDrawingsView: View {
         nonmutating set {
             gridStorage.focusIsStale = false
             gridStorage.focusedDrawing = newValue
-            gridStorage.focusSource = "assigned"
         }
     }
     @State private var pendingDeletion: CanvasExport?
@@ -444,6 +441,7 @@ struct SavedDrawingsView: View {
             guard let drawing = drawingToEdit else { return }
             defer { drawingToEdit = nil }
             guard let document = await controller.loadDocument(for: drawing), !Task.isCancelled else { return }
+            freezeToolbarFrames()
             onEditDrawing(document)
         }
         .task(id: drawingForTimelapse?.id) {
@@ -453,10 +451,11 @@ struct SavedDrawingsView: View {
             timelapse = GalleryTimelapse(id: drawing.id, document: document)
         }
         .onChange(of: preparationError) { _, error in
+            // The drawing did not open: the gallery stays, and so do its live toolbar frames.
+            if error != nil { unfreezeToolbarFrames() }
             if let error { controller.errorMessage = error }
         }
         .onChange(of: crownTarget) { _, target in
-            GallerySignpostTracker.shared.crownFocus(target != nil)
             // Focus left the gallery's Crown host without a sheet or load taking it:
             // whatever took it must not scroll with the Crown, which only zooms here.
             if target == nil {
@@ -544,10 +543,7 @@ struct SavedDrawingsView: View {
     /// The scroller's tap: the tile under the finger, as its button would have reported it.
     private func tapGrid(at point: CGPoint) {
         guard let id = thumbnailFrames.first(where: { $0.value.contains(point) })?.key,
-              let drawing = drawings.first(where: { $0.id == id }) else {
-            GalleryTapProbe.shared.tap(source: "grid", result: "miss (no tile)")
-            return
-        }
+              let drawing = drawings.first(where: { $0.id == id }) else { return }
         tapThumbnail(drawing)
     }
 
@@ -756,25 +752,6 @@ struct SavedDrawingsView: View {
             guard pagerBackdrop != nil, !isTransitioning else { return }
             do { try await Task.sleep(for: .milliseconds(Self.pagerBackdropHoldMS)) } catch { return }
             withoutAnimation { pagerBackdrop = nil }
-            GalleryHandOffProbe.shared.note("pager backdrop off")
-        }
-        // Closing: the canvas's toolbar items join the bar while the gallery fades out, and the
-        // gallery's slots slid to the leading corner, the Select circle with them (2026-12-15).
-        // Their last frames hold until the gallery is gone. In this update the bar has not
-        // been laid out again yet, so the frozen frames are the ones the gallery was using.
-        .onChange(of: galleryIsHidden, initial: true) { _, hidden in
-            morphState.freezesFrames = hidden
-            editMorphState.freezesFrames = hidden
-        }
-        // Black-flash probe, toolbar part: when the top-trailing circle changes hands and symbol.
-        .onChange(of: trailingShowsEdit) { _, edit in
-            GalleryHandOffProbe.shared.note("button symbol → \(edit ? "pencil" : "select")")
-        }
-        .onChange(of: showsTrailingCircle) { _, shown in
-            GalleryHandOffProbe.shared.note("select circle \(shown ? "on" : "off")")
-        }
-        .onChange(of: showsEditActions) { _, shown in
-            GalleryHandOffProbe.shared.note("edit circle \(shown ? "on" : "off")")
         }
         .onChange(of: isTransitioning) { _, transitioning in
             if transitioning { collapseMorphs() }
@@ -842,12 +819,10 @@ struct SavedDrawingsView: View {
 
     private func tapThumbnail(_ drawing: CanvasExport) {
         if isSelecting {
-            GalleryTapProbe.shared.tap(source: "grid", result: "select")
             toggleSelection(drawing)
             return
         }
         guard tutorial.allowsGalleryZoom else {
-            GalleryTapProbe.shared.tap(source: "grid", result: "blocked (tutorial)")
             #if DEBUG
             WatchGalleryDiagnostics.shared.tap(drawing.url, source: "grid", result: "tutorial")
             #endif
@@ -856,11 +831,8 @@ struct SavedDrawingsView: View {
         #if DEBUG
         WatchGalleryDiagnostics.shared.tap(drawing.url, source: "grid", result: zoomLevel == 0 ? "zoom 3c" : "open")
         #endif
-        GalleryTapProbe.shared.tap(source: "grid",
-            result: (zoomLevel == 0 ? "zoom→3c" : "open") + " #\(drawings.firstIndex { $0.id == drawing.id } ?? -1)")
         tutorial.activity()
         focusedDrawing = drawing
-        gridStorage.focusSource = "tap"
         if zoomLevel == 0 { setZoom(1) }
         else { open(drawing) }
     }
@@ -871,11 +843,6 @@ struct SavedDrawingsView: View {
     private func tapDuringZoom(at point: CGPoint) {
         let url = gridZoom.url(at: point)
         func record(_ result: String) {
-            let phase = gridZoom.isSettling ? "settle→\(gridZoom.heading)c"
-                : gridZoom.pendingCommit.map { "restore \($0.columns)c" } ?? "input"
-            GalleryTapProbe.shared.tap(source: "overlay \(phase) pos \((Double(gridZoom.position) * 100).rounded() / 100)",
-                                       result: result)
-            GallerySignpostTracker.shared.note("tap \(result) during \(gridZoom.isSettling ? "settle" : gridZoom.pendingCommit != nil ? "restore" : "input")")
             #if DEBUG
             WatchGalleryDiagnostics.shared.tap(url, source: "zoom \(gridZoom.debugPhase)", result: result)
             #endif
@@ -893,15 +860,10 @@ struct SavedDrawingsView: View {
             let destination = gridZoom.heading == 5 ? 3 : 1
             if destination == 1, gridZoom.baseColumns == 5 { gridZoom.passesThreeColumns = true }
             // The newer tap supersedes one waiting for the old destination, as Back does.
-            if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "tap retarget") }
             queuedTap = nil
             record("retarget→\(destination)c")
-            let started = ProcessInfo.processInfo.systemUptime
-            gridStorage.focusSource = "tap retarget"
             gridZoom.settle(to: destination, reduceMotion: reduceMotion)
             playZoomClick()
-            GalleryTapProbe.shared.zoomStarted("retarget→\(destination)c",
-                syncMS: (ProcessInfo.processInfo.systemUptime - started) * 1000)
             return
         }
         queuedTap = (url, gridZoom.sessionID)
@@ -914,14 +876,12 @@ struct SavedDrawingsView: View {
         let url = tap.url
         // A tap from a zoom that was reset (size change, error) must not fire later.
         guard tap.session == session, !isTransitioning else {
-            GalleryTapProbe.shared.replayed(result: "dropped")
             #if DEBUG
             WatchGalleryDiagnostics.shared.replayed(result: "dropped")
             #endif
             return
         }
         guard let url else {
-            GalleryTapProbe.shared.replayed(result: "back")
             #if DEBUG
             WatchGalleryDiagnostics.shared.replayed(result: "back")
             #endif
@@ -929,18 +889,15 @@ struct SavedDrawingsView: View {
             return
         }
         guard !showsFullscreen, let drawing = drawings.first(where: { $0.url == url }) else {
-            GalleryTapProbe.shared.replayed(result: "dropped")
             #if DEBUG
             WatchGalleryDiagnostics.shared.replayed(result: "dropped")
             #endif
             return
         }
-        GalleryTapProbe.shared.replayed(result: zoomLevel == 0 ? "zoom→3c" : "open")
         #if DEBUG
         WatchGalleryDiagnostics.shared.replayed(result: zoomLevel == 0 ? "zoom 3c" : "open")
         #endif
         focusedDrawing = drawing
-        gridStorage.focusSource = "queued tap"
         if zoomLevel == 0 { setZoom(1) }
         else { open(drawing) }
     }
@@ -956,8 +913,6 @@ struct SavedDrawingsView: View {
             return
         }
         guard !isTransitioning else { return backDuringZoom() }
-        GalleryTapProbe.shared.back(result: isSelecting ? "end select" : showsFullscreen
-            ? "→\(returnGridLevel == 0 ? 5 : 3)c" : zoomLevel > 0 ? "→5c" : "close")
         #if DEBUG
         WatchGalleryDiagnostics.shared.back(result: isSelecting ? "end select" : showsFullscreen
             ? "→\(returnGridLevel == 0 ? 5 : 3)c" : zoomLevel > 0 ? "→5c" : "close")
@@ -965,7 +920,10 @@ struct SavedDrawingsView: View {
         if isSelecting { setSelecting(false); return }
         if showsFullscreen { setZoom(returnGridLevel) }
         else if zoomLevel > 0 { setZoom(zoomLevel - 1) }
-        else { onClose() }
+        else {
+            freezeToolbarFrames()
+            onClose()
+        }
     }
 
     /// Back while the compositor owns input. The zoom target does not matter for
@@ -981,23 +939,17 @@ struct SavedDrawingsView: View {
             destination = base == 1 ? (returnGridLevel == 0 ? 5 : 3) : gridZoom.passesThreeColumns ? 3 : base
         case 3: destination = 5
         default:
-            GalleryTapProbe.shared.queueCleared(reason: "Back (queued close)")
-            GalleryTapProbe.shared.back(result: "queued close during zoom")
             queuedTap = (nil, gridZoom.sessionID)
-            GallerySignpostTracker.shared.note("back queued close")
             #if DEBUG
             WatchGalleryDiagnostics.shared.back(result: "queued close (\(gridZoom.debugPhase))")
             #endif
             return
         }
         // A newer Back supersedes a tile tap waiting for the old destination.
-        if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "Back") }
         queuedTap = nil
-        GalleryTapProbe.shared.back(result: "retarget \(heading)c→\(destination)c during zoom")
         #if DEBUG
         WatchGalleryDiagnostics.shared.back(result: "retarget \(heading)c→\(destination)c (\(gridZoom.debugPhase))")
         #endif
-        GallerySignpostTracker.shared.note("back retarget \(heading)c→\(destination)c")
         gridZoom.settle(to: destination, reduceMotion: reduceMotion)
         playZoomClick()
     }
@@ -1006,7 +958,6 @@ struct SavedDrawingsView: View {
     private func restoreGridZoom(size: CGSize, navigationHeight: CGFloat) async {
         guard let commit = gridZoom.pendingCommit else { return }
         MenuGalleryTransitionDiagnostics.shared.mark("restore", awaitsFrame: true)
-        GallerySignpostTracker.shared.restoreBegan(columns: commit.columns, shortcut: commit.anchorY == -1)
         #if DEBUG
         if GalleryDebug.isEnabled {
             WatchGalleryDiagnostics.shared.restoreAt = ProcessInfo.processInfo.systemUptime
@@ -1022,24 +973,11 @@ struct SavedDrawingsView: View {
             }
             let alreadyDisplayed = showsFullscreen && selectedDrawing?.url == drawing.url && displayedBitmap != nil
             MenuGalleryTransitionDiagnostics.shared.mark(alreadyDisplayed ? "pager kept" : "pager", awaitsFrame: true)
-            GallerySignpostTracker.shared.restoreFinished(alreadyDisplayed ? "pager kept" : "pager image")
-            if GalleryHandOffProbe.shared.isRecording {
-                let px = GalleryHandOffProbe.pixels
-                let pageCache = GalleryPageImageCache.shared.bitmap(for: .page(url: drawing.url, viewport: size,
-                                                                               displayScale: displayScale))
-                let preview = GalleryPreviewStore.shared.slot(for: drawing.url).preview != nil
-                GalleryHandOffProbe.shared.restore(columns: 1, details:
-                    "transition \(px(gridZoom.bitmaps[drawing.url])), zoom loads \(gridZoom.loadingComplete ? "done" : "RUNNING")"
-                    + ", page cache \(px(pageCache)), preview \(preview ? "yes" : "NO")"
-                    + (alreadyDisplayed ? ", pager kept (displayed \(px(displayedBitmap)))"
-                        : (showsFullscreen ? ", pager shown, other page" : ", pager created now") + ", photo backdrop on"))
-            }
             withoutAnimation {
                 // A double tap from 5 columns opens the photo in one session; Back still
                 // returns through 3 columns, as it did when each tap was its own zoom.
                 returnGridLevel = gridZoom.baseColumns == 5 && !gridZoom.passesThreeColumns ? 0 : 1
                 focusedDrawing = drawing
-                gridStorage.focusSource = "pager"
                 selectedDrawing = drawing
                 transitionBitmap = gridZoom.bitmaps[drawing.url]
                 pagerBackdrop = alreadyDisplayed ? nil : gridZoom.bitmaps[drawing.url]
@@ -1054,7 +992,6 @@ struct SavedDrawingsView: View {
             // (`pageDrawn`). Should that report never come, the photo is shown anyway.
             do { try await Task.sleep(for: .milliseconds(Self.pageDrawTimeoutMS)) } catch { return }
             guard gridZoom.pendingCommit?.id == commit.id else { return }
-            GalleryHandOffProbe.shared.note("⚠︎PAGE DRAW TIMEOUT \(Self.pageDrawTimeoutMS)ms")
             completeGridZoom()
             return
         }
@@ -1063,11 +1000,6 @@ struct SavedDrawingsView: View {
         // finger would, so it does not wait for the new rows' images (device log: a restore
         // after a pan waited 141 ms on them while the next flicks kept restarting it).
         let onlyScrolls = !showsFullscreen && commit.columns == columnCount && commit.leading == leadingSlots
-        if GalleryHandOffProbe.shared.isRecording {
-            GalleryHandOffProbe.shared.restore(columns: commit.columns, details:
-                (commit.anchorY == -1 ? "original grid kept" : onlyScrolls ? "only scrolls" : "relayout")
-                + (showsFullscreen ? ", pager removed now" : "") + ", grid offset \(Int(scroller.currentOffset.rounded()))")
-        }
         if commit.anchorY != -1 {
             gridZoom.nativeLayoutWillChange()
         }
@@ -1085,9 +1017,7 @@ struct SavedDrawingsView: View {
             leadingSlots = commit.leading
             if let target = gridZoom.target {
                 focusedDrawing = drawings.first { $0.url == target }
-                // The zoom's own target, not the committed (centered) tile: after a pan
-                // they differ. The hand-off line checks it against the center.
-                gridStorage.focusSource = "restore"
+                // The zoom's own target, not the committed (centered) tile: after a pan they differ.
             }
         }
         if commit.anchorY == -1 {
@@ -1105,7 +1035,6 @@ struct SavedDrawingsView: View {
             // Repeated until the new height is measured: the first try may clamp to the old one.
             if let restoredY { scroller.scroll(contentY: restoredY, toViewportY: commit.viewportTop) }
             attempt += 1
-            GallerySignpostTracker.shared.restoreAttempt()
             MenuGalleryTransitionDiagnostics.shared.count("try")
             #if DEBUG
             if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.restoreAttempts = attempt }
@@ -1113,12 +1042,10 @@ struct SavedDrawingsView: View {
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
             guard gridZoom.pendingCommit?.id == commit.id else { continue }
             guard let frame = thumbnailFrames[commit.target] else {
-                GallerySignpostTracker.shared.restoreWaited(for: "no frame")
                 continue
             }
             let side = GalleryZoomRules.side(commit.columns, width: size.width)
             guard abs(frame.width - side) < 1 else {
-                GallerySignpostTracker.shared.restoreWaited(for: "old size")
                 continue
             }
             let visible = thumbnailFrames.filter {
@@ -1134,15 +1061,11 @@ struct SavedDrawingsView: View {
             #endif
             if abs(frame.minY - commit.viewportTop) < 1, prepared {
                 MenuGalleryTransitionDiagnostics.shared.mark("aligned \(attempt)")
-                GallerySignpostTracker.shared.restoreFinished("aligned")
                 completeGridZoom()
                 return
             }
-            GallerySignpostTracker.shared.restoreWaited(for: abs(frame.minY - commit.viewportTop) >= 1
-                ? (prepared ? "offset" : "offset+images") : "images")
             if attempt >= 4, prepared, frame.maxY > navigationHeight, frame.minY < size.height {
                 MenuGalleryTransitionDiagnostics.shared.mark("visible \(attempt)")
-                GallerySignpostTracker.shared.restoreFinished("visible, not aligned")
                 completeGridZoom()
                 return
             }
@@ -1151,17 +1074,6 @@ struct SavedDrawingsView: View {
 
     private func beginGridZoom(target: CanvasExport) {
         guard !gridZoom.active else { return }
-        // Timing log: whether the grid was still moving, and how old the tile frames the
-        // zoom captures are (they lag the grid drawn during inertia).
-        let scrollNote: String
-        if GallerySignposts.logsTiming {
-            let state = scroller.isDragging ? "drag" : scroller.motion != nil ? "inertia" : "idle"
-            let before = scroller.currentOffset
-            let age = (ProcessInfo.processInfo.systemUptime - gridStorage.framesUpdatedAt) * 1000
-            scrollNote = "scroll \(state) at \(Int(before.rounded())), frames \(Int(age.rounded()))ms old"
-        } else {
-            scrollNote = ""
-        }
         // A zoom during inertia starts from the tiles on screen now.
         // A zoom during an edge's bounce: the grid returns inside its range now, so the zoom
         // starts from the tiles where the grid will be, not where the bounce drew them (device
@@ -1184,16 +1096,6 @@ struct SavedDrawingsView: View {
             sourceFrame: frame, viewport: galleryViewport, topInset: galleryTopInset,
             bottomInset: tutorialHintReservedHeight + 12, layout: imageLayout,
             cached: cached, favorites: Set(drawings.filter(\.isFavorite).map(\.url)), crown: crownPosition)
-        if GallerySignposts.logsTiming, gridZoom.active, let index = drawings.firstIndex(where: { $0.id == target.id }) {
-            let source = selectedDrawing?.id == target.id ? "selected"
-                : gridStorage.focusedDrawing?.id == target.id ? "focus:\(gridStorage.focusSource)" : "other"
-            let nearest = showsFullscreen ? nil : gridStorage.nearestToCenter()
-                .flatMap { id in drawings.firstIndex { $0.id == id } }
-            GallerySignpostTracker.shared.zoomTarget(index: index, source: source,
-                frame: frame,
-                viewportHeight: galleryViewport.height, nearestIndex: nearest, focal: gridZoom.focalText,
-                scroll: scrollNote + (abs(edgeJump) >= 0.5 ? ", edge bounce cut \(Int(edgeJump.rounded()))pt" : ""))
-        }
         resetPhotoZoom()
         isCleanViewing = false
         collapseMorphs()
@@ -1201,12 +1103,9 @@ struct SavedDrawingsView: View {
 
     private func setZoom(_ level: Int) {
         guard !isTransitioning, let target = selectedDrawing ?? focusedDrawing ?? drawings.first else { return }
-        let started = ProcessInfo.processInfo.systemUptime
         beginGridZoom(target: target)
         gridZoom.settle(to: level == 0 ? 5 : 3, reduceMotion: reduceMotion)
         playZoomClick()
-        GalleryTapProbe.shared.zoomStarted("zoom→\(level == 0 ? 5 : 3)c",
-            syncMS: (ProcessInfo.processInfo.systemUptime - started) * 1000)
     }
 
     private func updateCrownZoom(_ value: Double) {
@@ -1217,11 +1116,7 @@ struct SavedDrawingsView: View {
             WatchGalleryDiagnostics.shared.crown(value, result: reason)
         }
         #endif
-        guard !isLoading, pendingDeletion == nil, !isSelecting, tutorial.allowsGalleryZoom else {
-            let reason = isLoading ? "loading" : pendingDeletion != nil ? "delete" : isSelecting ? "selecting" : "tutorial"
-            GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position), route: "ignored:" + reason)
-            return
-        }
+        guard !isLoading, pendingDeletion == nil, !isSelecting, tutorial.allowsGalleryZoom else { return }
         tutorial.activity()
         // On the settled photo, turning in (or any turn while zoomed) zooms the photo;
         // turning out from the fitted photo still zooms out to the grid.
@@ -1237,7 +1132,6 @@ struct SavedDrawingsView: View {
                     WKInterfaceDevice.current().play(.click)
                 }
                 withoutAnimation { photoZoom = zoom }
-                GallerySignpostTracker.shared.crownTick(position: 2, route: "photo")
                 return
             }
         }
@@ -1253,12 +1147,9 @@ struct SavedDrawingsView: View {
             if delta <= 0, -delta < Self.crownResumeStep {
                 crownPosition = value
                 if gridZoom.active { gridZoom.absorbCrown(value) }
-                GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position),
-                    route: "ignored:inertia", delta: delta)
                 return
             }
             gridStorage.swallowsCrownInertia = false
-            GallerySignpostTracker.shared.note("crown turns again (Δ \((delta * 1000).rounded() / 1000))")
         }
         // After the inertia check: a step of the tail must not open a zoom. It used to, after
         // every hand-off, and that zoom had no destination: it stayed at 5 columns with the
@@ -1271,16 +1162,11 @@ struct SavedDrawingsView: View {
             gridStorage.swallowsCrownInertia = true
             crownPosition = value
             gridZoom.absorbCrown(value)
-            GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position),
-                route: "ignored:inertia", delta: delta)
-            GallerySignpostTracker.shared.note("crown inertia (Δ \((delta * 1000).rounded() / 1000)) → snap back")
             gridZoom.settle(to: 5, reduceMotion: reduceMotion)
             return
         }
         gridZoom.updateCrown(value)
         crownPosition = value
-        GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position), route: "grid",
-            delta: delta, focal: gridZoom.focalText, panned: gridZoom.offsetY != 0)
     }
 
     private func settleCrownZoom() {
@@ -1288,7 +1174,6 @@ struct SavedDrawingsView: View {
         if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.crownIdleEvents += 1 }
         #endif
         crownTurnZoomsPhoto = false
-        GallerySignpostTracker.shared.crownIdle(position: Double(gridZoom.position))
         // The snap back already settles (or has handed back): settling again would restart
         // it with the slow return-to-base timing.
         if gridStorage.swallowsCrownInertia {
@@ -1298,7 +1183,6 @@ struct SavedDrawingsView: View {
                 crownPosition = Double(zoomLevel)
             } else if !gridZoom.hasDestination {
                 // A zoom with nowhere to go keeps the grid's scroller off: never leave one.
-                GallerySignpostTracker.shared.note("idle settles a zoom left without destination")
                 gridZoom.settle(reduceMotion: reduceMotion)
             }
             return
@@ -1352,28 +1236,6 @@ struct SavedDrawingsView: View {
         if !showsFullscreen, gridZoom.offsetY != 0 {
             gridStorage.focusIsStale = true
         }
-        if GallerySignposts.logsTiming {
-            func index(_ id: URL?) -> Int? { id.flatMap { id in drawings.firstIndex { $0.id == id } } }
-            let start = GallerySignpostTracker.shared.zoomTargetIndex
-                .flatMap { drawings.indices.contains($0) ? thumbnailFrames[drawings[$0].id] : nil }
-            // Read through `focusedDrawing`: a stale focus is recomputed from the center here.
-            let focus = focusedDrawing
-            let focusFrame = focus.flatMap { thumbnailFrames[$0.id] }
-            let onScreen: Bool? = showsFullscreen ? nil : focusFrame.map {
-                $0.maxY > gridStorage.focusTop && $0.minY < galleryViewport.height
-            } ?? false
-            GallerySignpostTracker.shared.handOff(focusIndex: index(focus?.id),
-                focusSource: gridStorage.focusSource, focusOnScreen: onScreen,
-                centerIndex: showsFullscreen ? nil : index(gridStorage.nearestToCenter()),
-                columns: showsFullscreen ? 1 : columnCount, targetFrame: start)
-        } else {
-            GallerySignpostTracker.shared.handOff(focusIndex: nil, centerIndex: nil, columns: 1)
-        }
-        if GalleryHandOffProbe.shared.isRecording {
-            GalleryHandOffProbe.shared.handOff(showsFullscreen
-                ? "to pager, displayed \(GalleryHandOffProbe.pixels(displayedBitmap))"
-                : "to grid \(columnCount)c at offset \(Int(scroller.currentOffset.rounded()))")
-        }
         let session = gridZoom.sessionID
         // The overlay has no inertia: a flick released just before the hand-off goes on in the grid.
         let release = showsFullscreen ? nil : gridZoom.panRelease
@@ -1381,7 +1243,6 @@ struct SavedDrawingsView: View {
         if let release, ProcessInfo.processInfo.systemUptime - release.at < Self.flingHandOffWindow,
            abs(release.velocity) > 50 {
             scroller.fling(velocity: release.velocity)
-            GallerySignpostTracker.shared.note("flick handed to grid \(Int(release.velocity.rounded())) pt/s")
         }
         // Not while the Crown's inertia still runs (a snap back from 7×7 hands off before it
         // ends): the Crown keeps its own value then, so the next step arrived as a jump of
@@ -1395,13 +1256,10 @@ struct SavedDrawingsView: View {
 
     private func open(_ drawing: CanvasExport) {
         guard !isTransitioning else { return }
-        let started = ProcessInfo.processInfo.systemUptime
         focusedDrawing = drawing
         beginGridZoom(target: drawing)
         gridZoom.settle(to: 1, reduceMotion: reduceMotion)
         playZoomClick()
-        GalleryTapProbe.shared.zoomStarted("open→1c",
-            syncMS: (ProcessInfo.processInfo.systemUptime - started) * 1000)
     }
 
     /// The click of a zoom started by a tap or Back, after the overlay's first frame
@@ -1411,7 +1269,6 @@ struct SavedDrawingsView: View {
     }
 
     private func returnToGrid() {
-        if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "return to grid") }
         queuedTap = nil
         pagerBackdrop = nil
         gridZoom.reset()
@@ -1444,7 +1301,6 @@ struct SavedDrawingsView: View {
         guard drawing.id == selectedDrawing?.id else { return }
         if gridZoom.pendingCommit?.columns == 1 {
             // Not the hand-off yet: the page was only built, not drawn (`pageDrawn`).
-            GalleryHandOffProbe.shared.note("page reports displayed \(GalleryHandOffProbe.pixels(bitmap))")
             displayedBitmap = bitmap
         } else if !isTransitioning {
             displayedBitmap = bitmap
@@ -1454,7 +1310,6 @@ struct SavedDrawingsView: View {
     /// The selected page's image is in a rendered frame: the zoom overlay can leave.
     private func pageDrawn(_ drawing: CanvasExport, bitmap: GalleryBitmap) {
         guard drawing.id == selectedDrawing?.id, gridZoom.pendingCommit?.columns == 1 else { return }
-        GalleryHandOffProbe.shared.note("page drawn \(GalleryHandOffProbe.pixels(bitmap))")
         displayedBitmap = bitmap
         completeGridZoom()
     }
@@ -1488,7 +1343,6 @@ struct SavedDrawingsView: View {
     private func setPageVisibility(_ id: URL, _ visibility: Double?) {
         // Geometry supplies the animation progress, so do not ease these updates.
         // Skip unchanged values: a write still notifies the favorite morph.
-        if id == selectedDrawing?.id { GalleryHandOffProbe.shared.page(visibility: visibility) }
         guard pageVisibility.values[id] != visibility else { return }
         withoutAnimation { pageVisibility.values[id] = visibility }
     }
@@ -1522,6 +1376,21 @@ struct SavedDrawingsView: View {
     /// The canvas size a project without one falls back to: the watch screen.
     private var timelapseViewport: CGSize {
         galleryViewport.width > 0 ? galleryViewport : WKInterfaceDevice.current().screenBounds.size
+    }
+
+    /// The gallery is about to leave. While it fades out, the canvas's toolbar items join the
+    /// bar and the gallery's slots collapse to its top-leading corner (device log 2026-12-15:
+    /// every slot at (2,2) 150 ms after Back); the Select circle followed them there. The
+    /// frames hold from here instead. It has to happen in the gallery, before the host hides
+    /// it: a view being removed no longer receives the host's environment.
+    private func freezeToolbarFrames() {
+        morphState.freezesFrames = true
+        editMorphState.freezesFrames = true
+    }
+
+    private func unfreezeToolbarFrames() {
+        morphState.freezesFrames = false
+        editMorphState.freezesFrames = false
     }
 
     private func editDrawing(_ drawing: CanvasExport) {
