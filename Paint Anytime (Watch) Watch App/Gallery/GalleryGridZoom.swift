@@ -81,6 +81,19 @@ final class GalleryGridZoom {
 
     func presentationOffsetY(position: CGFloat) -> CGFloat { offsetY * min(1, max(0, 2 - position)) }
 
+    /// Where in the 3 → 1 stage the photos around the focal one start to fade.
+    private static let neighborFadeStart: CGFloat = 0.4
+
+    /// The pager shows the fitted photo alone on black. A photo narrower or wider than the
+    /// screen leaves its neighbors in view at the 1:1 end of the zoom, and the hand-off to
+    /// the pager dropped them in one frame; they fade out over the end of the zoom instead
+    /// (and back in when zooming out of 1:1).
+    func slotOpacity(_ slot: GalleryZoomSlot, position: CGFloat) -> Double {
+        guard position > 1, let target, slot.images[1] != target else { return 1 }
+        let progress = min(1, max(0, (min(2, position) - 1 - Self.neighborFadeStart) / (1 - Self.neighborFadeStart)))
+        return Double(1 - progress * progress * (3 - 2 * progress))
+    }
+
     /// Timing log: the screen point the zoom scales around, and how far a pan moved it
     /// from where the session started.
     var focalText: String {
@@ -297,7 +310,8 @@ final class GalleryGridZoom {
                               y: start.minY + (end.minY - start.minY) * progress,
                               width: start.width + (end.width - start.width) * progress,
                               height: start.height + (end.height - start.height) * progress)
-            guard rect.contains(local) else { continue }
+            // A neighbor faded out at the 1:1 end of the zoom is not under the tap.
+            guard rect.contains(local), slotOpacity(slot, position: position) >= 0.5 else { continue }
             let shown = progress < 0.5 || slot.preservesSource(from: from, to: to) ? slot.images[from] : slot.images[to]
             return shown ?? slot.images[from] ?? slot.images[to]
         }

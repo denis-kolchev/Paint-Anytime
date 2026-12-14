@@ -1,5 +1,44 @@
 import os
 import SwiftUI
+import WatchKit
+
+/// The click of a zoom started by a tap or Back, played once the zoom overlay has drawn a
+/// frame. Played right after the zoom began, the synchronous haptic call sat in that update,
+/// and the tap zoom's first frame came 160–230 ms late (device log 2026-12-14; a Crown zoom,
+/// which has no click, drew after 33–48 ms).
+@MainActor
+final class GalleryZoomClick {
+    static let shared = GalleryZoomClick()
+    /// If no overlay frame is drawn by then (the zoom ended at once), click anyway. Longer
+    /// than the late first frames seen, so the fallback does not race the frame it waits for.
+    private static let fallback = 0.4
+    private var requestedAt: Double?
+
+    func request() {
+        let time = ProcessInfo.processInfo.systemUptime
+        requestedAt = time
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallback) { [weak self] in
+            guard let self, self.requestedAt == time else { return }
+            self.play(after: "no frame")
+        }
+    }
+
+    /// The overlay drew a frame: the click follows on the next main-queue turn, after it.
+    func frameDrawn() {
+        guard requestedAt != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.play(after: "first frame") }
+    }
+
+    private func play(after reason: String) {
+        guard let requestedAt else { return }
+        self.requestedAt = nil
+        let started = ProcessInfo.processInfo.systemUptime
+        WKInterfaceDevice.current().play(.click)
+        let now = ProcessInfo.processInfo.systemUptime
+        GalleryHandOffProbe.shared.note("haptic click after \(reason) +\(Int(((started - requestedAt) * 1000).rounded()))ms"
+            + ", took \(Int(((now - started) * 1000).rounded()))ms")
+    }
+}
 
 /// The phone's slot compositor, using CGImage on watch instead of UIKit images.
 struct GalleryGridZoomOverlay: View {
@@ -42,6 +81,7 @@ struct GalleryGridZoomOverlay: View {
                     GallerySignposts.signposter.endInterval("Zoom draw", frameSignpost)
                     GallerySignpostTracker.shared.zoomFrame(began: frameBegan,
                         ended: ProcessInfo.processInfo.systemUptime)
+                    GalleryZoomClick.shared.frameDrawn()
                 }
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
                 var targetDrawn: String?
@@ -84,14 +124,19 @@ struct GalleryGridZoomOverlay: View {
                                       width: start.width + (end.width - start.width) * progress,
                                       height: start.height + (end.height - start.height) * progress)
                     guard rect.intersects(visible) else { continue }
-                    context.fill(Path(rect), with: .color(.black))
+                    // Neighbors fade out toward 1:1, where the pager shows the photo alone.
+                    let opacity = zoom.slotOpacity(slot, position: position)
+                    guard opacity > 0 else { continue }
+                    var slotContext = context
+                    slotContext.opacity = opacity
+                    slotContext.fill(Path(rect), with: .color(.black))
                     if let url = slot.images[from] {
-                        let drawn = drawArtwork(url, in: rect, now: now, context: context)
+                        let drawn = drawArtwork(url, in: rect, now: now, context: slotContext)
                         if url == probeTarget { targetDrawn = drawn }
                     }
                     if !slot.preservesSource(from: from, to: to), slot.images[to] != slot.images[from] {
-                        var destination = context
-                        destination.opacity = blend
+                        var destination = slotContext
+                        destination.opacity *= blend
                         destination.drawLayer { layer in
                             layer.fill(Path(rect), with: .color(.black))
                             if let url = slot.images[to] {

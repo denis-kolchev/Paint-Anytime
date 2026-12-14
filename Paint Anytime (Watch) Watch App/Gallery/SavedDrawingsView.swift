@@ -1345,14 +1345,10 @@ struct SavedDrawingsView: View {
         playZoomClick()
     }
 
-    /// The click of a zoom started by a tap or Back, timed for the `GAL 1:1` log: a tap
-    /// zoom's first frame came 160–230 ms after its start, a Crown zoom's after 33–48 ms
-    /// (device log 2026-12-14), and the click is what only the tap path runs right after it.
+    /// The click of a zoom started by a tap or Back, after the overlay's first frame
+    /// (`GalleryZoomClick`).
     private func playZoomClick() {
-        let started = ProcessInfo.processInfo.systemUptime
-        WKInterfaceDevice.current().play(.click)
-        let elapsed = Int(((ProcessInfo.processInfo.systemUptime - started) * 1000).rounded())
-        GalleryHandOffProbe.shared.note("haptic click \(elapsed)ms")
+        GalleryZoomClick.shared.request()
     }
 
     private func returnToGrid() {
