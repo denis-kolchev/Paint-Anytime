@@ -1,5 +1,7 @@
 import SwiftUI
+import Dispatch
 import ImageIO
+import os
 import WatchKit
 
 // These values cross from the decoding actor to the UI. CGImage is immutable.
@@ -90,6 +92,10 @@ nonisolated final class GalleryPageImageCache: @unchecked Sendable {
     func remove(_ url: URL) {
         cache.removeObject(forKey: url as NSURL)
     }
+
+    func removeAll() {
+        cache.removeAllObjects()
+    }
 }
 
 /// Grid thumbnails and decorated favorite tiles, readable synchronously from the main
@@ -138,6 +144,12 @@ nonisolated final class GalleryThumbnailMemoryCache: @unchecked Sendable {
         defer { writeLock.unlock() }
         cache.removeObject(forKey: url as NSURL)
     }
+
+    func removeAll() {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        cache.removeAllObjects()
+    }
 }
 
 /// A favorite grid tile: the plain thumbnail (for previews and the 1:1 transition)
@@ -153,9 +165,12 @@ actor GalleryImageCache {
     static let shared = GalleryImageCache()
     private let thumbnails = GalleryThumbnailMemoryCache.shared
     private let originals = NSCache<NSURL, GalleryBitmap>()
-    private var fileVersions: [URL: Date] = [:]
+    private var fileVersions: [URL: GalleryThumbnailDiskCache.Version] = [:]
     /// Heart glyphs by pixel size; only a few tile sizes exist.
     private var hearts: [Int: GalleryHeartGlyph] = [:]
+    /// A heavy drawing open under the gallery leaves little room: on the system's warning
+    /// the gallery gives back what only saves work later (`relieveMemoryPressure`).
+    private let memoryPressure: DispatchSourceMemoryPressure
     #if DEBUG
     private var debugMetrics = GalleryDecodeDiagnostics()
     func debugSnapshot() -> GalleryDecodeDiagnostics { debugMetrics }
@@ -166,6 +181,31 @@ actor GalleryImageCache {
         // screen-sized page image holds fewer pixels than the file.
         originals.totalCostLimit = 8 * 1024 * 1024
         originals.countLimit = 2
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical],
+                                                             queue: .global(qos: .userInitiated))
+        memoryPressure = source
+        source.setEventHandler { [weak source] in
+            guard let event = source?.data else { return }
+            let critical = event.contains(.critical)
+            Task { await GalleryImageCache.shared.relieveMemoryPressure(critical: critical) }
+        }
+        source.resume()
+    }
+
+    /// Warning: drop originals and page images (crown zoom and the pager decode them
+    /// again). Critical: grid thumbnails too; tiles on screen keep their own images,
+    /// and the disk cache brings the rest back without a PNG decode.
+    func relieveMemoryPressure(critical: Bool) {
+        let before = MemoryHeadroom.summary()
+        originals.removeAllObjects()
+        GalleryPageImageCache.shared.removeAll()
+        if critical { thumbnails.removeAll() }
+        MemoryHeadroom.log(critical ? "gallery-pressure-critical" : "gallery-pressure-warning")
+        guard GallerySignposts.logsTiming else { return }
+        let level = critical ? "critical" : "warning"
+        let after = MemoryHeadroom.summary()
+        GallerySignposts.timingLog.notice(
+            "GAL memory \(level, privacy: .public): before \(before, privacy: .public) → after \(after, privacy: .public)")
     }
 
     func load(_ request: GalleryImageRequest) -> GalleryBitmap? {
@@ -174,10 +214,10 @@ actor GalleryImageCache {
         guard !request.decoratesFavorite else { return thumbnails.bitmap(for: request) }
         // Autosave replaces the image at the same URL. Check the file itself rather
         // than depending on a fire-and-forget invalidation task winning the race.
-        let modified = (try? FileManager.default.attributesOfItem(atPath: request.url.path))?[.modificationDate] as? Date
-        if modified == nil || fileVersions[request.url] != modified {
+        let version = GalleryThumbnailDiskCache.Version(url: request.url)
+        if version == nil || fileVersions[request.url] != version {
             remove(request.url)
-            fileVersions[request.url] = modified
+            fileVersions[request.url] = version
         }
         #if DEBUG
         let debugStarted = GalleryDebug.isEnabled ? ProcessInfo.processInfo.systemUptime : 0
@@ -221,6 +261,23 @@ actor GalleryImageCache {
             return cached
         }
 
+        // A tile decoded on an earlier visit: a file read and a decompress, no PNG decode.
+        if let version, GalleryThumbnailDiskCache.caches(request) {
+            let started = ProcessInfo.processInfo.systemUptime
+            if let entry = GalleryThumbnailDiskCache.read(request, version: version) {
+                let bitmap = GalleryBitmap(request: request, image: entry.image, originalSize: entry.originalSize,
+                    isFullResolution: max(entry.image.width, entry.image.height)
+                        >= Int(max(entry.originalPixels.width, entry.originalPixels.height)))
+                thumbnails.store(bitmap)
+                GallerySignposts.thumbStats.record(.disk, ms: (ProcessInfo.processInfo.systemUptime - started) * 1000)
+                #if DEBUG
+                debugHit = true
+                #endif
+                return bitmap
+            }
+        }
+
+        let decodeStarted = ProcessInfo.processInfo.systemUptime
         let decodeSignpost = GallerySignposts.beginDecode(
             kind: request.shortSidePixels != nil ? "thumb" : request.fitPixels != nil ? "page" : "original",
             pixels: request.shortSidePixels ?? request.fitPixels ?? 0)
@@ -260,7 +317,15 @@ actor GalleryImageCache {
         guard let image, !Task.isCancelled else { return nil }
         let size = GalleryImageMetadata.originalSize(properties: properties, pixelWidth: width.doubleValue,
                                 pixelHeight: height.doubleValue, scale: request.displayScale)
-        let bitmap = GalleryBitmap(request: request, image: image, originalSize: size,
+        // Kept on disk at the tile's size, so the next visit skips this decode.
+        let stored = version.flatMap {
+            GalleryThumbnailDiskCache.write(image, for: request, version: $0,
+                originalPixels: CGSize(width: width.doubleValue, height: height.doubleValue), originalSize: size)
+        }
+        if request.shortSidePixels != nil {
+            GallerySignposts.thumbStats.record(.png, ms: (ProcessInfo.processInfo.systemUptime - decodeStarted) * 1000)
+        }
+        let bitmap = GalleryBitmap(request: request, image: stored ?? image, originalSize: size,
             isFullResolution: Double(max(image.width, image.height)) >= longestPixels)
         if request.shortSidePixels != nil {
             thumbnails.store(bitmap)
@@ -417,119 +482,8 @@ nonisolated enum GalleryFavoriteTileRenderer {
     }
 }
 
-struct GalleryThumbnailView: View {
-    let request: GalleryImageRequest
-    /// The tile's side in points; both crossfade layers are cropped to it.
-    let side: CGFloat
-    var loadsImage: Bool
-    let visibility: GalleryThumbnailVisibility
-    var isFavorite = false
-    var showsPreviewBeforeMeasurement = false
-    var onDisplayedBitmap: (GalleryBitmap) -> Void = { _ in }
-    @State private var bitmap: GalleryBitmap?
-    @State private var isMounted = false
-
-    private struct LoadRequest: Equatable {
-        let image: GalleryImageRequest
-        let isFavorite: Bool
-        let contentRevision: UUID
-    }
-
-    var body: some View {
-        let _ = MenuGalleryTransitionDiagnostics.shared.count("tile")
-        let isNearViewport = visibility.isNearViewport
-        let loadRequest = isMounted && loadsImage && isNearViewport
-            ? LoadRequest(image: request, isFavorite: isFavorite,
-                          contentRevision: visibility.contentRevision) : nil
-        // The grid keeps every tile mounted. Drawing previews for far-off tiles
-        // would make opening the gallery pay for hundreds of images at once.
-        let showsPreview = isNearViewport || (!visibility.isMeasured && showsPreviewBeforeMeasurement)
-        // An image decoded earlier (by this tile, or by the zoom for the same size) shows
-        // in the tile's first frame; an older bitmap of another size waits behind it.
-        let tileRequest = GalleryImageRequest.tile(request, isFavorite: isFavorite)
-        let exact = bitmap.flatMap { $0.request == tileRequest ? $0 : nil }
-            ?? (loadsImage && showsPreview ? GalleryThumbnailMemoryCache.shared.bitmap(for: tileRequest) : nil)
-        let displayed = exact ?? bitmap ?? visibility.fallback
-        let preview = showsPreview ? GalleryPreviewStore.shared.slot(for: request.url).preview : nil
-        let _ = isNearViewport || showsPreviewBeforeMeasurement
-            ? MenuGalleryTransitionDiagnostics.shared.tile(request.url,
-                displayed != nil ? "sharp" : preview != nil ? "low" : "gray") : ()
-        // The sharp thumbnail fades in over the low-resolution snapshot. Each layer is
-        // cropped to the tile itself, so an oversized aspect-fill image never sizes the
-        // crossfade and both layers always show the same part of the drawing.
-        GalleryLowResCrossfade(showsSharp: displayed != nil,
-                               fadesIn: { !GalleryScrollActivity.isScrolling }) {
-            if let displayed {
-                Image(decorative: displayed.image, scale: 1)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: side, height: side)
-                    .clipped()
-            }
-        } lowRes: {
-            if let preview {
-                // A low-resolution snapshot stands in until the sharp thumbnail decodes.
-                Image(decorative: preview.image, scale: 1)
-                    .resizable()
-                    .interpolation(.medium)
-                    .scaledToFill()
-                    .frame(width: side, height: side)
-                    .clipped()
-                    .overlay {
-                        // The tile's own side, not the decode size: `thumbnailPixels` is
-                        // rounded up to 32 px, which made the badge larger than the tile.
-                        if isFavorite { GalleryFavoriteBadge(side: side) }
-                    }
-            } else {
-                Rectangle().fill(.white.opacity(0.12))
-            }
-        }
-        .onAppear { isMounted = true }
-        .task(id: loadRequest) {
-            guard let loadRequest else {
-                if !isNearViewport { bitmap = nil }
-                return
-            }
-            #if DEBUG
-            if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.beganLoad() }
-            defer {
-                if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.endedLoad(cancelled: Task.isCancelled) }
-            }
-            #endif
-            // Use the captured request across suspension. Visibility is supplied
-            // by the gallery's named coordinate space, not global screen bounds.
-            let imageRequest = GalleryImageRequest.tile(loadRequest.image, isFavorite: loadRequest.isFavorite)
-            let loaded: GalleryBitmap?
-            let shown: GalleryBitmap?
-            if imageRequest.decoratesFavorite {
-                // Decorated on the decoding actor, not here on the main actor.
-                let tile = await GalleryImageCache.shared.loadFavoriteTile(imageRequest)
-                loaded = tile?.base
-                shown = tile?.decorated
-            } else {
-                loaded = await GalleryImageCache.shared.load(imageRequest)
-                shown = loaded
-            }
-            guard !Task.isCancelled else { return }
-            MenuGalleryTransitionDiagnostics.shared.loadFinished()
-            if let loaded { GalleryPreviewStore.shared.record(loaded) }
-            bitmap = shown
-            GallerySignpostTracker.shared.tileImageArrived()
-            if let bitmap {
-                visibility.fallback = bitmap
-                onDisplayedBitmap(bitmap)
-            }
-        }
-        .onDisappear {
-            // Reappearance must restart loading even if URL, size and proximity
-            // have not changed since SwiftUI cancelled the previous task.
-            isMounted = false
-            bitmap = nil
-        }
-    }
-}
-
-/// The favorite decoration drawn live over a low-resolution preview tile.
+/// The favorite decoration drawn over a low-resolution preview tile (a Canvas symbol in
+/// `GalleryGridCanvas`).
 /// Matches the geometry `GalleryFavoriteTileRenderer` composites.
 struct GalleryFavoriteBadge: View {
     let side: CGFloat

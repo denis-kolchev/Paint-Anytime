@@ -184,6 +184,14 @@ struct SavedDrawingsView: View {
                         allowsOpening: allowsTileInput,
                         gridStorage: gridStorage, onTap: tapThumbnail)
                         .equatable()
+                } pinned: { offset in
+                    // The tiles, drawn at this frame's offset; `SavedDrawingsGrid` only lays out.
+                    if controller.hasLoaded, controller.errorMessage == nil {
+                        GalleryGridCanvas(offset: offset, topInset: contentTopInset, drawings: drawings,
+                                          columns: columnCount, side: width, spacing: spacing,
+                                          leading: leadingSlots, isSelecting: isSelecting,
+                                          selectedURLs: selectedURLs, storage: gridStorage)
+                    }
                 }
                 .allowsHitTesting(!showsFullscreen && !isTransitioning && allowsTileInput)
                 .accessibilityHidden(showsFullscreen || gridZoom.active)

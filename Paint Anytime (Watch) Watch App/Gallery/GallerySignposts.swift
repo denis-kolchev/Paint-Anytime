@@ -31,9 +31,12 @@ import SwiftUI
 /// - scroll: each native scroll with finger or NO FINGER (the Crown moved the grid),
 ///   distance, and gaps between scroll updates.
 /// - scroll main: during that scroll, main-thread stalls (a 60 Hz probe firing late),
-///   time in the tile-frames handler, tiles built, thumbnails arrived, gallery body runs
-///   and Crown focus losses.
+///   time in the tile-frames handler, tiles that entered the load margin (the Canvas grid
+///   builds no tile views), thumbnails arrived, gallery body runs and Crown focus losses.
 /// - crown unfocused (outside scrolls), grid moved while idle, slow decode (over 30 ms).
+/// - scroll main and zoom end with thumbnails read from the disk cache vs decoded from
+///   the PNG, and memory: footprint, its peak since launch, and room left (`MemoryHeadroom`).
+/// - thumb cache: the disk cache's size once per launch; memory warning / critical.
 nonisolated enum GallerySignposts {
     static let signposter = OSSignposter(subsystem: "com.deniskolchev.paintanytime.gallery",
                                          category: .pointsOfInterest)
@@ -50,12 +53,61 @@ nonisolated enum GallerySignposts {
     /// A frame gap above this counts as a hitch (two 60 Hz frames would be 33 ms).
     static let hitchMS = 25.0
 
+    /// Grid thumbnails read from the disk cache vs decoded from the PNG (decoding actor).
+    static let thumbStats = GalleryThumbStats()
+
+    /// "thumbs disk N avg x max y ms, png N avg z ms": the thumbnails since the last call.
+    static func takeThumbText() -> String {
+        let counts = thumbStats.take()
+        func avg(_ total: Double, _ count: Int) -> Int { count > 0 ? Int((total / Double(count)).rounded()) : 0 }
+        // Not String(format:): on the watch (arm64_32) its specifiers for Int failed at run time.
+        let diskAverage = counts.disk > 0 ? (counts.diskMS / Double(counts.disk) * 10).rounded() / 10 : 0
+        let disk = "disk \(counts.disk) avg \(diskAverage) max \(Int(counts.diskMaxMS.rounded()))ms"
+        return "thumbs \(disk), png \(counts.png) avg \(avg(counts.pngMS, counts.png))ms"
+    }
+
     /// Starts a Decode interval; call `end()` when the decode returns.
     static func beginDecode(kind: String, pixels: Int) -> GalleryDecodeSignpost {
         let id = signposter.makeSignpostID()
         let state = signposter.beginInterval("Decode", id: id, "\(kind, privacy: .public) \(pixels)px")
         return GalleryDecodeSignpost(state: state, kind: kind, pixels: pixels,
                                      started: ProcessInfo.processInfo.systemUptime)
+    }
+}
+
+/// Thread-safe counters written by the decoding actor and read by the tracker.
+nonisolated final class GalleryThumbStats: Sendable {
+    nonisolated enum Source: Sendable { case disk, png }
+
+    nonisolated struct Counts: Sendable {
+        var disk = 0
+        var diskMS = 0.0
+        var diskMaxMS = 0.0
+        var png = 0
+        var pngMS = 0.0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: Counts())
+
+    func record(_ source: Source, ms: Double) {
+        state.withLock { counts in
+            switch source {
+            case .disk:
+                counts.disk += 1
+                counts.diskMS += ms
+                counts.diskMaxMS = max(counts.diskMaxMS, ms)
+            case .png:
+                counts.png += 1
+                counts.pngMS += ms
+            }
+        }
+    }
+
+    func take() -> Counts {
+        state.withLock { counts in
+            defer { counts = Counts() }
+            return counts
+        }
     }
 }
 
@@ -180,6 +232,7 @@ final class GallerySignpostTracker {
     func zoomBegan(base: Int, images: Int) {
         endSession(reason: "replaced", landed: nil)
         stats = SessionStats(began: now, base: base)
+        _ = GallerySignposts.thumbStats.take()
         session = signposter.beginInterval("Zoom transition", id: .exclusive,
             "from \(base)c, \(images) images")
     }
@@ -208,6 +261,7 @@ final class GallerySignpostTracker {
         let frames = "frames \(stats.frames) max gap \(ms(stats.maxGapMS)) hitches \(stats.hitches) draw max \(ms(stats.maxDrawMS))"
         let overscroll = stats.overscrollMS > 0 ? " | 7×7 \(ms(stats.overscrollMS))" : ""
         let line = "GAL zoom \(path) \(trigger) \(ms(total))ms | \(crown)\(settles) | \(restore) | \(frames)\(overscroll)"
+            + " | \(GallerySignposts.takeThumbText()) | \(MemoryHeadroom.summary())"
         log.notice("\(line, privacy: .public)")
     }
 
@@ -413,6 +467,7 @@ final class GallerySignpostTracker {
             scrollHitches = 0
             scrollBeganAt = now
             scrollWork = ScrollWork()
+            _ = GallerySignposts.thumbStats.take()
             if logs { startStallProbe() }
             let host = crownHostFocused ? "focused" : "unfocused"
             scroll = signposter.beginInterval("Grid scroll", id: .exclusive,
@@ -440,6 +495,7 @@ final class GallerySignpostTracker {
         let mainLine = "GAL scroll main: stalls \(work.stalls) of \(work.probes) probes, stalled \(ms(work.stalledMS))ms, max \(ms(work.stallMaxMS))ms"
             + " | frames pref \(work.prefCalls)× total \(ms(work.prefMS))ms max \(String(format: "%.1f", work.prefMaxMS))ms"
             + " | tiles +\(work.tilesEntered), images \(work.tileImages) | gallery bodies \(work.galleryBodies) | Crown focus lost \(work.focusLosses)"
+            + " | \(GallerySignposts.takeThumbText()) | \(MemoryHeadroom.summary())"
         log.notice("\(mainLine, privacy: .public)")
     }
 
@@ -521,6 +577,12 @@ final class GallerySignpostTracker {
     private var crownTickAge: Double { lastCrownTick.map { (now - $0) * 1000 } ?? -1 }
 
     private var lastScrollOffset: Double?
+
+    /// The gallery placed the grid itself (`GalleryScrollModel.scroll(to:)`: centering on a
+    /// page, a restore): not a move to report.
+    func scrollJumped(to offset: Double) {
+        lastScrollOffset = offset
+    }
 
     /// The scroller drew the grid at `offset` (once per frame of a drag or inertia).
     func scrollFrame(offset: Double) {

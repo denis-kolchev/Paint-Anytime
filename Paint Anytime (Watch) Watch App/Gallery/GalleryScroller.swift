@@ -46,6 +46,7 @@ final class GalleryScrollModel {
     func scroll(to target: CGFloat) {
         cancelMotion()
         offset = clamped(target)
+        GallerySignpostTracker.shared.scrollJumped(to: Double(offset))
     }
 
     /// Freezes inertia where it is on screen (a zoom starts from the tiles shown now).
@@ -261,7 +262,10 @@ struct GalleryScrollMotion {
 /// Lays `content` out at its full height and moves it with the scroll model. The content
 /// is not hit-tested: one gesture here scrolls, catches inertia and reports taps, so a
 /// tile's button can never fire at the end of a drag or while the grid still glides.
-struct GalleryScroller<Content: View>: View {
+///
+/// `pinned` stays the size of the viewport, under the content, and receives the offset
+/// on screen each frame: the gallery draws its grid there (`GalleryGridCanvas`).
+struct GalleryScroller<Content: View, Pinned: View>: View {
     let model: GalleryScrollModel
     let isEnabled: Bool
     /// Content passes behind the header above the first row and the panels below the last.
@@ -271,6 +275,7 @@ struct GalleryScroller<Content: View>: View {
     let onActivity: () -> Void
     let onTap: (CGPoint) -> Void
     @ViewBuilder let content: Content
+    @ViewBuilder let pinned: (CGFloat) -> Pinned
 
     var body: some View {
         GeometryReader { geometry in
@@ -278,15 +283,20 @@ struct GalleryScroller<Content: View>: View {
                 let shown = model.displayedOffset(at: context.date.timeIntervalSinceReferenceDate)
                 // Timing log: one call per drawn position, so gaps between them are dropped frames.
                 let _ = GallerySignpostTracker.shared.scrollFrame(offset: Double(shown))
-                content
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: geometry.size.width, alignment: .top)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                        model.contentHeight = height
-                    }
-                    .allowsHitTesting(false)
-                    .offset(y: model.topInset - shown)
-                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                ZStack(alignment: .top) {
+                    pinned(shown)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .allowsHitTesting(false)
+                    content
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: geometry.size.width, alignment: .top)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                            model.contentHeight = height
+                        }
+                        .allowsHitTesting(false)
+                        .offset(y: model.topInset - shown)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                }
             }
             .onAppear {
                 model.viewportHeight = geometry.size.height
