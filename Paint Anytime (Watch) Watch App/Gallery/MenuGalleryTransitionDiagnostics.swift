@@ -97,6 +97,18 @@ struct GalleryToolbarHost<Content: ToolbarContent>: View {
     }
 }
 
+private struct GalleryIsHiddenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The canvas hides its gallery: fading it out after closing, or keeping it prewarmed.
+    var galleryIsHidden: Bool {
+        get { self[GalleryIsHiddenKey.self] }
+        set { self[GalleryIsHiddenKey.self] = newValue }
+    }
+}
+
 struct GalleryRevealOpacity: ViewModifier {
     let state: MenuGalleryTransitionState
     func body(content: Content) -> some View {

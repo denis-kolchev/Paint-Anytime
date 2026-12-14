@@ -110,6 +110,7 @@ struct SavedDrawingsToolbar: ToolbarContent {
         .onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .global)
         } action: { frame in
+            guard !morphState.freezesFrames else { return }
             if morphState.backButtonFrame != frame { morphState.backButtonFrame = frame }
         }
     }

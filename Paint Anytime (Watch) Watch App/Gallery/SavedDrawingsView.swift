@@ -3,6 +3,7 @@ import WatchKit
 
 struct SavedDrawingsView: View {
     @Environment(\.tutorialHintReservedHeight) private var tutorialHintReservedHeight
+    @Environment(\.galleryIsHidden) private var galleryIsHidden
     @ObservedObject var tutorial = TutorialSession.inactive
     var galleryFolder: URL? = nil
     var initialArtworkFilename: String? = nil
@@ -757,6 +758,14 @@ struct SavedDrawingsView: View {
             withoutAnimation { pagerBackdrop = nil }
             GalleryHandOffProbe.shared.note("pager backdrop off")
         }
+        // Closing: the canvas's toolbar items join the bar while the gallery fades out, and the
+        // gallery's slots slid to the leading corner, the Select circle with them (2026-12-15).
+        // Their last frames hold until the gallery is gone. In this update the bar has not
+        // been laid out again yet, so the frozen frames are the ones the gallery was using.
+        .onChange(of: galleryIsHidden, initial: true) { _, hidden in
+            morphState.freezesFrames = hidden
+            editMorphState.freezesFrames = hidden
+        }
         // Black-flash probe, toolbar part: when the top-trailing circle changes hands and symbol.
         .onChange(of: trailingShowsEdit) { _, edit in
             GalleryHandOffProbe.shared.note("button symbol → \(edit ? "pencil" : "select")")
@@ -882,6 +891,7 @@ struct SavedDrawingsView: View {
         // tap, against 30 ms for Back's retarget). Another photo still waits in the queue.
         if url == gridZoom.target {
             let destination = gridZoom.heading == 5 ? 3 : 1
+            if destination == 1, gridZoom.baseColumns == 5 { gridZoom.passesThreeColumns = true }
             // The newer tap supersedes one waiting for the old destination, as Back does.
             if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "tap retarget") }
             queuedTap = nil
@@ -967,7 +977,8 @@ struct SavedDrawingsView: View {
         switch heading {
         case 1:
             let base = gridZoom.baseColumns
-            destination = base != 1 ? base : (returnGridLevel == 0 ? 5 : 3)
+            // After a tap that went on from 3 columns, Back undoes that step only.
+            destination = base == 1 ? (returnGridLevel == 0 ? 5 : 3) : gridZoom.passesThreeColumns ? 3 : base
         case 3: destination = 5
         default:
             GalleryTapProbe.shared.queueCleared(reason: "Back (queued close)")
@@ -1024,7 +1035,9 @@ struct SavedDrawingsView: View {
                         : (showsFullscreen ? ", pager shown, other page" : ", pager created now") + ", photo backdrop on"))
             }
             withoutAnimation {
-                returnGridLevel = gridZoom.baseColumns == 5 ? 0 : 1
+                // A double tap from 5 columns opens the photo in one session; Back still
+                // returns through 3 columns, as it did when each tap was its own zoom.
+                returnGridLevel = gridZoom.baseColumns == 5 && !gridZoom.passesThreeColumns ? 0 : 1
                 focusedDrawing = drawing
                 gridStorage.focusSource = "pager"
                 selectedDrawing = drawing

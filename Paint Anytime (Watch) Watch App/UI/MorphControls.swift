@@ -78,6 +78,9 @@ final class GalleryMorphState {
     var isExpanded = false
     var toolbarFrame: CGRect?
     var backButtonFrame: CGRect?
+    /// While the gallery fades out, its toolbar slots share the bar with the canvas's own
+    /// items and move away; the circles drawn at their frames stay where they were.
+    @ObservationIgnored var freezesFrames = false
     // Visible glass size is independent of the native toolbar's layout slot.
     static let buttonDiameter: CGFloat = 36
     static let toolbarDiameter: CGFloat = 32
@@ -109,6 +112,7 @@ struct GalleryMorphToolbarButton: View {
         .onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .global)
         } action: { frame in
+            guard !state.freezesFrames else { return }
             if state.toolbarFrame != frame { state.toolbarFrame = frame }
         }
     }

@@ -17,6 +17,9 @@ final class GalleryGridZoom {
     private(set) var leading: [Int: Int] = [:]
     private(set) var tops: [Int: CGFloat] = [:]
     private(set) var baseColumns = 5
+    /// A tap moved this session from its way to 3 columns on to the photo (5 → 3 → 1 in one
+    /// session): Back from the photo steps to 3 columns, as when 3 columns had landed first.
+    @ObservationIgnored var passesThreeColumns = false
     private(set) var index = 0
     /// Position outside a settlement: Crown input, pans and settled endpoints.
     private var restingPosition: CGFloat = 0
@@ -418,6 +421,7 @@ final class GalleryGridZoom {
         if active { GallerySignpostTracker.shared.zoomEnded(landed: settledColumns) }
         interrupt()
         sessionID = nil
+        passesThreeColumns = false
         panRelease = nil
         nativeGridIsOriginal = true
         loadingComplete = false

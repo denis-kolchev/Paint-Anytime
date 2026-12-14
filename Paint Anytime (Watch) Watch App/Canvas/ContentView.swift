@@ -559,6 +559,8 @@ struct ContentView: View {
                     session.performCanvasAction(.open(document))
                 }
                 .equatable()
+                // The gallery's circles keep their places while it fades out.
+                .environment(\.galleryIsHidden, !showsGallery)
                 .id(galleryLaunchID)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 // Fade the gallery as one surface. Fading its overlapping
