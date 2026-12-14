@@ -50,6 +50,9 @@ final class GalleryGridZoom {
     private var layout = GalleryImageLayout()
     private var panRange: CGFloat = 0
     private var lastPan: CGFloat = 0
+    /// The last pan's release: the overlay has no inertia, so the grid takes the flick over
+    /// if the hand-off follows right after.
+    @ObservationIgnored private(set) var panRelease: (velocity: CGFloat, at: TimeInterval)?
     @ObservationIgnored private var panStartOffset: CGFloat = 0
     private var settledColumns: Int?
     private var crownInput: Double = 0
@@ -312,6 +315,7 @@ final class GalleryGridZoom {
             }
             isPanning = true
             lastPan = 0
+            panRelease = nil
             pendingCommit = nil
         }
         let delta = translation - lastPan
@@ -341,8 +345,9 @@ final class GalleryGridZoom {
         }
     }
 
-    func endPan() {
+    func endPan(velocity: CGFloat = 0) {
         MenuGalleryTransitionDiagnostics.shared.mark("pan end")
+        panRelease = (velocity, ProcessInfo.processInfo.systemUptime)
         GallerySignpostTracker.shared.panEnded(offsetY: Double(offsetY), moved: Double(offsetY - panStartOffset))
         isPanning = false
         lastPan = 0
@@ -394,6 +399,7 @@ final class GalleryGridZoom {
         if active { GallerySignpostTracker.shared.zoomEnded(landed: settledColumns) }
         interrupt()
         sessionID = nil
+        panRelease = nil
         nativeGridIsOriginal = true
         loadingComplete = false
         slots = []

@@ -57,11 +57,15 @@ final class GalleryScrollModel {
 
     /// Freezes inertia where it is on screen: at the last drawn frame, whose tile frames
     /// the zoom starts from.
-    func stop() {
-        guard motion != nil else { return }
+    /// Returns how far the grid jumped to get back inside its range: an edge's bounce
+    /// is cut short, and tile frames captured before the stop are off by that much.
+    @discardableResult
+    func stop() -> CGFloat {
+        guard motion != nil else { return 0 }
         let position = drawnOffset ?? currentOffset
         cancelMotion()
         offset = clamped(position)
+        return offset - position
     }
 
     // MARK: Finger
@@ -102,6 +106,14 @@ final class GalleryScrollModel {
         // The finger's velocity moves content; the offset moves the other way.
         startMotion(velocity: -velocity)
         return false
+    }
+
+    /// Inertia for a flick another view received: a finger that panned the zoom overlay
+    /// keeps going in the grid once the zoom hands off. `velocity` is the finger's.
+    func fling(velocity: CGFloat) {
+        guard dragOrigin == nil else { return }
+        cancelMotion()
+        startMotion(velocity: -velocity)
     }
 
     /// A drag that the gallery took away (a zoom started): leave the grid where it is.

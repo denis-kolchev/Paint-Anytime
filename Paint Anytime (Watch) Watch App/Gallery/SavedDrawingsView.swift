@@ -951,8 +951,14 @@ struct SavedDrawingsView: View {
             return
         }
         MenuGalleryTransitionDiagnostics.shared.mark("grid \(commit.columns)c", awaitsFrame: true)
+        // Same columns and leading as the grid underneath: the restore only scrolls it, like a
+        // finger would, so it does not wait for the new rows' images (device log: a restore
+        // after a pan waited 141 ms on them while the next flicks kept restarting it).
+        let onlyScrolls = !showsFullscreen && commit.columns == columnCount && commit.leading == leadingSlots
         if commit.anchorY != -1 {
             gridZoom.nativeLayoutWillChange()
+        }
+        if commit.anchorY != -1, !onlyScrolls {
             // The new column count resizes every built tile: keep only the screen built
             // until the hand-back, then widen the prefetch a row per frame.
             gridStorage.narrowRetention(row: GalleryZoomRules.side(commit.columns, width: size.width)
@@ -1005,7 +1011,8 @@ struct SavedDrawingsView: View {
             let visible = thumbnailFrames.filter {
                 $0.value.maxY > 0 && $0.value.minY < size.height
             }
-            let prepared = gridZoom.loadingComplete || visible.keys.allSatisfy { thumbnailBitmaps[$0] != nil }
+            let prepared = onlyScrolls || gridZoom.loadingComplete
+                || visible.keys.allSatisfy { thumbnailBitmaps[$0] != nil }
             #if DEBUG
             if GalleryDebug.isEnabled {
                 WatchGalleryDiagnostics.shared.restoreError = frame.minY - commit.viewportTop
@@ -1043,13 +1050,17 @@ struct SavedDrawingsView: View {
             scrollNote = ""
         }
         // A zoom during inertia starts from the tiles on screen now.
-        scroller.stop()
+        // A zoom during an edge's bounce: the grid returns inside its range now, so the zoom
+        // starts from the tiles where the grid will be, not where the bounce drew them (device
+        // logs: the original grid came back 5–9 pt off at the hand-off).
+        let edgeJump = scroller.stop()
         // Debug HUD (Debug info on screen): this zoom's events and its frames over 25 ms.
         MenuGalleryTransitionDiagnostics.shared.begin(origin: "begin",
             title: "ZOOM from \(showsFullscreen ? 1 : columnCount)c")
         var cached = thumbnailBitmaps
         if let displayedBitmap, displayedBitmap.url == target.url { cached[target.url] = displayedBitmap }
-        let frame = thumbnailFrames[target.id] ?? .zero
+        let drawnFrame = thumbnailFrames[target.id] ?? .zero
+        let frame = drawnFrame == .zero ? .zero : drawnFrame.offsetBy(dx: 0, dy: -edgeJump)
         let modelStarted = MenuGalleryTransitionDiagnostics.shared.clock()
         defer {
             MenuGalleryTransitionDiagnostics.shared.measure("begin", since: modelStarted)
@@ -1068,7 +1079,7 @@ struct SavedDrawingsView: View {
             GallerySignpostTracker.shared.zoomTarget(index: index, source: source,
                 frame: frame,
                 viewportHeight: galleryViewport.height, nearestIndex: nearest, focal: gridZoom.focalText,
-                scroll: scrollNote)
+                scroll: scrollNote + (abs(edgeJump) >= 0.5 ? ", edge bounce cut \(Int(edgeJump.rounded()))pt" : ""))
         }
         resetPhotoZoom()
         isCleanViewing = false
@@ -1121,7 +1132,9 @@ struct SavedDrawingsView: View {
         // outward step there snaps back; the rest of the tail is dropped.
         let inertiaStep = delta < 0 && -delta < Self.crownInertiaStep
         if gridStorage.swallowsCrownInertia {
-            if inertiaStep {
+            // A higher bar to resume than to snap back: the tail hovered around 0.05 and
+            // flipped between the two every 25 ms (device log: −0.073, −0.045, −0.062…).
+            if delta <= 0, -delta < Self.crownResumeStep {
                 crownPosition = value
                 if gridZoom.active { gridZoom.absorbCrown(value) }
                 GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position),
@@ -1206,6 +1219,10 @@ struct SavedDrawingsView: View {
     /// A Crown step outward smaller than this, past 5 columns, is the Crown's inertia.
     /// Turns by a finger measured 0.1–0.5 per step at their start.
     private static let crownInertiaStep = 0.05
+    /// After a snap back, an outward step must be at least this to count as a new turn.
+    private static let crownResumeStep = 0.12
+    /// How long after a pan's release the hand-off still continues it with inertia.
+    private static let flingHandOffWindow: TimeInterval = 0.3
 
     private func completeGridZoom() {
         #if DEBUG
@@ -1237,7 +1254,14 @@ struct SavedDrawingsView: View {
             GallerySignpostTracker.shared.handOff(focusIndex: nil, centerIndex: nil, columns: 1)
         }
         let session = gridZoom.sessionID
+        // The overlay has no inertia: a flick released just before the hand-off goes on in the grid.
+        let release = showsFullscreen ? nil : gridZoom.panRelease
         gridZoom.reset()
+        if let release, ProcessInfo.processInfo.systemUptime - release.at < Self.flingHandOffWindow,
+           abs(release.velocity) > 50 {
+            scroller.fling(velocity: release.velocity)
+            GallerySignpostTracker.shared.note("flick handed to grid \(Int(release.velocity.rounded())) pt/s")
+        }
         // Not while the Crown's inertia still runs (a snap back from 7×7 hands off before it
         // ends): the Crown keeps its own value then, so the next step arrived as a jump of
         // −4…−25 and started a new zoom straight into 7×7, over and over, and the finger

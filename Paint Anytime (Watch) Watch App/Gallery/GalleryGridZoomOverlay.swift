@@ -102,7 +102,7 @@ struct GalleryGridZoomOverlay: View {
         .gesture(DragGesture(minimumDistance: 1)
             .updating($dragging) { _, active, _ in active = true }
             .onChanged { zoom.pan(to: $0.translation.height) }
-            .onEnded { _ in if zoom.isPanning { zoom.endPan() } })
+            .onEnded { if zoom.isPanning { zoom.endPan(velocity: $0.velocity.height) } })
         .simultaneousGesture(SpatialTapGesture().onEnded { onTap($0.location) })
         .onChange(of: dragging) { _, active in
             if !active, zoom.isPanning { zoom.endPan() }
