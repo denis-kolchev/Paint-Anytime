@@ -32,6 +32,7 @@ struct GalleryGridCanvas: View {
     nonisolated private enum TileKind: Hashable { case sharp, preview, gray }
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("canvas")
         let state = storage.canvas
         // Read so each arrived image redraws the grid.
         let _ = state.revision

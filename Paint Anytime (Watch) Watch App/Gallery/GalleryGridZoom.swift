@@ -257,8 +257,13 @@ final class GalleryGridZoom {
         settleCurve = curve
         // Only the end needs a timer; the frames come from the overlay's timeline.
         animation = Task { @MainActor [weak self] in
-            if curve.duration > 0 {
-                do { try await Task.sleep(for: .seconds(curve.duration)) } catch { return }
+            // The curve runs from `began`, so the timer waits only for what is left of it.
+            // A full-length sleep started late when the update that mounts a zoom held the
+            // main thread first: the photo stood still at its end for another 200–380 ms
+            // (device log 2026-12-14: 5c→3c landed after 656–816 ms of a 440 ms plan).
+            let remaining = curve.duration - Date().timeIntervalSince(curve.began)
+            if remaining > 0 {
+                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
             }
             guard let self, self.sessionID == session, self.animationID == token else { return }
             #if DEBUG

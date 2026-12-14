@@ -543,7 +543,10 @@ struct SavedDrawingsView: View {
     /// The scroller's tap: the tile under the finger, as its button would have reported it.
     private func tapGrid(at point: CGPoint) {
         guard let id = thumbnailFrames.first(where: { $0.value.contains(point) })?.key,
-              let drawing = drawings.first(where: { $0.id == id }) else { return }
+              let drawing = drawings.first(where: { $0.id == id }) else {
+            GalleryTapProbe.shared.tap(source: "grid", result: "miss (no tile)")
+            return
+        }
         tapThumbnail(drawing)
     }
 
@@ -830,10 +833,12 @@ struct SavedDrawingsView: View {
 
     private func tapThumbnail(_ drawing: CanvasExport) {
         if isSelecting {
+            GalleryTapProbe.shared.tap(source: "grid", result: "select")
             toggleSelection(drawing)
             return
         }
         guard tutorial.allowsGalleryZoom else {
+            GalleryTapProbe.shared.tap(source: "grid", result: "blocked (tutorial)")
             #if DEBUG
             WatchGalleryDiagnostics.shared.tap(drawing.url, source: "grid", result: "tutorial")
             #endif
@@ -842,6 +847,8 @@ struct SavedDrawingsView: View {
         #if DEBUG
         WatchGalleryDiagnostics.shared.tap(drawing.url, source: "grid", result: zoomLevel == 0 ? "zoom 3c" : "open")
         #endif
+        GalleryTapProbe.shared.tap(source: "grid",
+            result: (zoomLevel == 0 ? "zoom→3c" : "open") + " #\(drawings.firstIndex { $0.id == drawing.id } ?? -1)")
         tutorial.activity()
         focusedDrawing = drawing
         gridStorage.focusSource = "tap"
@@ -850,10 +857,15 @@ struct SavedDrawingsView: View {
     }
 
     /// The native grid ignores taps while the compositor is mounted, so a second tap
-    /// mid-animation used to be lost. Queue it and replay it as soon as the grid returns.
+    /// mid-animation used to be lost. A tap on the zoom's photo zooms on at once; one on
+    /// another photo is queued and replayed as soon as the grid returns.
     private func tapDuringZoom(at point: CGPoint) {
         let url = gridZoom.url(at: point)
         func record(_ result: String) {
+            let phase = gridZoom.isSettling ? "settle→\(gridZoom.heading)c"
+                : gridZoom.pendingCommit.map { "restore \($0.columns)c" } ?? "input"
+            GalleryTapProbe.shared.tap(source: "overlay \(phase) pos \((Double(gridZoom.position) * 100).rounded() / 100)",
+                                       result: result)
             GallerySignpostTracker.shared.note("tap \(result) during \(gridZoom.isSettling ? "settle" : gridZoom.pendingCommit != nil ? "restore" : "input")")
             #if DEBUG
             WatchGalleryDiagnostics.shared.tap(url, source: "zoom \(gridZoom.debugPhase)", result: result)
@@ -864,6 +876,24 @@ struct SavedDrawingsView: View {
         guard gridZoom.heading != 1 else { return record("ignored→1c") }
         guard let url else { return record("miss") }
         tutorial.activity()
+        // The zoom's own photo under the finger: on to the next density in this session at
+        // once, as Back does when zooming out. Queued, the tap waited for the landing, the
+        // restore and a new zoom's first frame (device log 2026-12-14: 450–710 ms after the
+        // tap, against 30 ms for Back's retarget). Another photo still waits in the queue.
+        if url == gridZoom.target {
+            let destination = gridZoom.heading == 5 ? 3 : 1
+            // The newer tap supersedes one waiting for the old destination, as Back does.
+            if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "tap retarget") }
+            queuedTap = nil
+            record("retarget→\(destination)c")
+            let started = ProcessInfo.processInfo.systemUptime
+            gridStorage.focusSource = "tap retarget"
+            gridZoom.settle(to: destination, reduceMotion: reduceMotion)
+            playZoomClick()
+            GalleryTapProbe.shared.zoomStarted("retarget→\(destination)c",
+                syncMS: (ProcessInfo.processInfo.systemUptime - started) * 1000)
+            return
+        }
         queuedTap = (url, gridZoom.sessionID)
         record("queued")
     }
@@ -874,12 +904,14 @@ struct SavedDrawingsView: View {
         let url = tap.url
         // A tap from a zoom that was reset (size change, error) must not fire later.
         guard tap.session == session, !isTransitioning else {
+            GalleryTapProbe.shared.replayed(result: "dropped")
             #if DEBUG
             WatchGalleryDiagnostics.shared.replayed(result: "dropped")
             #endif
             return
         }
         guard let url else {
+            GalleryTapProbe.shared.replayed(result: "back")
             #if DEBUG
             WatchGalleryDiagnostics.shared.replayed(result: "back")
             #endif
@@ -887,11 +919,13 @@ struct SavedDrawingsView: View {
             return
         }
         guard !showsFullscreen, let drawing = drawings.first(where: { $0.url == url }) else {
+            GalleryTapProbe.shared.replayed(result: "dropped")
             #if DEBUG
             WatchGalleryDiagnostics.shared.replayed(result: "dropped")
             #endif
             return
         }
+        GalleryTapProbe.shared.replayed(result: zoomLevel == 0 ? "zoom→3c" : "open")
         #if DEBUG
         WatchGalleryDiagnostics.shared.replayed(result: zoomLevel == 0 ? "zoom 3c" : "open")
         #endif
@@ -912,6 +946,8 @@ struct SavedDrawingsView: View {
             return
         }
         guard !isTransitioning else { return backDuringZoom() }
+        GalleryTapProbe.shared.back(result: isSelecting ? "end select" : showsFullscreen
+            ? "→\(returnGridLevel == 0 ? 5 : 3)c" : zoomLevel > 0 ? "→5c" : "close")
         #if DEBUG
         WatchGalleryDiagnostics.shared.back(result: isSelecting ? "end select" : showsFullscreen
             ? "→\(returnGridLevel == 0 ? 5 : 3)c" : zoomLevel > 0 ? "→5c" : "close")
@@ -934,6 +970,8 @@ struct SavedDrawingsView: View {
             destination = base != 1 ? base : (returnGridLevel == 0 ? 5 : 3)
         case 3: destination = 5
         default:
+            GalleryTapProbe.shared.queueCleared(reason: "Back (queued close)")
+            GalleryTapProbe.shared.back(result: "queued close during zoom")
             queuedTap = (nil, gridZoom.sessionID)
             GallerySignpostTracker.shared.note("back queued close")
             #if DEBUG
@@ -942,7 +980,9 @@ struct SavedDrawingsView: View {
             return
         }
         // A newer Back supersedes a tile tap waiting for the old destination.
+        if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "Back") }
         queuedTap = nil
+        GalleryTapProbe.shared.back(result: "retarget \(heading)c→\(destination)c during zoom")
         #if DEBUG
         WatchGalleryDiagnostics.shared.back(result: "retarget \(heading)c→\(destination)c (\(gridZoom.debugPhase))")
         #endif
@@ -1148,9 +1188,12 @@ struct SavedDrawingsView: View {
 
     private func setZoom(_ level: Int) {
         guard !isTransitioning, let target = selectedDrawing ?? focusedDrawing ?? drawings.first else { return }
+        let started = ProcessInfo.processInfo.systemUptime
         beginGridZoom(target: target)
         gridZoom.settle(to: level == 0 ? 5 : 3, reduceMotion: reduceMotion)
         playZoomClick()
+        GalleryTapProbe.shared.zoomStarted("zoom→\(level == 0 ? 5 : 3)c",
+            syncMS: (ProcessInfo.processInfo.systemUptime - started) * 1000)
     }
 
     private func updateCrownZoom(_ value: Double) {
@@ -1339,10 +1382,13 @@ struct SavedDrawingsView: View {
 
     private func open(_ drawing: CanvasExport) {
         guard !isTransitioning else { return }
+        let started = ProcessInfo.processInfo.systemUptime
         focusedDrawing = drawing
         beginGridZoom(target: drawing)
         gridZoom.settle(to: 1, reduceMotion: reduceMotion)
         playZoomClick()
+        GalleryTapProbe.shared.zoomStarted("open→1c",
+            syncMS: (ProcessInfo.processInfo.systemUptime - started) * 1000)
     }
 
     /// The click of a zoom started by a tap or Back, after the overlay's first frame
@@ -1352,6 +1398,7 @@ struct SavedDrawingsView: View {
     }
 
     private func returnToGrid() {
+        if queuedTap != nil { GalleryTapProbe.shared.queueCleared(reason: "return to grid") }
         queuedTap = nil
         pagerBackdrop = nil
         gridZoom.reset()

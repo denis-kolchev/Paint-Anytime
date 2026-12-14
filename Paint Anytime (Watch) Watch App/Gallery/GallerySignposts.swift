@@ -242,6 +242,7 @@ final class GallerySignpostTracker {
     func zoomBegan(base: Int, images: Int) {
         endSession(reason: "replaced", landed: nil)
         GalleryHandOffProbe.shared.zoomBegan(base: base)
+        GalleryTapProbe.shared.zoomBegan(base: base)
         stats = SessionStats(began: now, base: base)
         _ = GallerySignposts.thumbStats.take()
         session = signposter.beginInterval("Zoom transition", id: .exclusive,
@@ -276,6 +277,7 @@ final class GallerySignpostTracker {
     func zoomEnded(landed: Int?) {
         endSession(reason: nil, landed: landed)
         GalleryHandOffProbe.shared.zoomEnded()
+        GalleryTapProbe.shared.zoomEnded()
     }
 
     private func endSession(reason: String?, landed: Int?) {
@@ -380,6 +382,7 @@ final class GallerySignpostTracker {
         settle = signposter.beginInterval("Settle", id: .exclusive,
             "\(from, privacy: .public)→\(destination)c pos \(position, format: .fixed(precision: 2)) plan \(plannedMS, format: .fixed(precision: 0))ms")
         event("settle \(from)→\(destination)c pos \(pos(position)) plan \(ms(plannedMS))")
+        GalleryTapProbe.shared.settleBegan(from: from, to: destination, position: position, planMS: plannedMS)
     }
 
     func settleInterrupted(at position: Double) {
@@ -390,6 +393,7 @@ final class GallerySignpostTracker {
         stats?.interruptions += 1
         stats?.settleRealMS += (now - settleBeganAt) * 1000
         event("settle interrupted pos \(pos(position))")
+        GalleryTapProbe.shared.settleInterrupted(position: position)
     }
 
     func settleLanded() {
@@ -400,6 +404,7 @@ final class GallerySignpostTracker {
         let real = (now - settleBeganAt) * 1000
         stats?.settleRealMS += real
         event("landed \(destination)c real \(ms(real))")
+        GalleryTapProbe.shared.settleLanded(destination: destination)
     }
 
     // MARK: Pan (a finger moving the zoomed grid)
@@ -437,6 +442,7 @@ final class GallerySignpostTracker {
         let note = shortcut ? " (original grid kept)" : ""
         restore = signposter.beginInterval("Restore", id: .exclusive, "\(columns)c\(note, privacy: .public)")
         event("restore \(columns)c\(note)")
+        GalleryTapProbe.shared.restoreBegan(columns: columns, shortcut: shortcut)
     }
 
     func restoreAttempt() { restoreAttempts += 1 }
@@ -461,6 +467,7 @@ final class GallerySignpostTracker {
     /// the jump seen at the hand-off and moves the next zoom's point.
     func handOff(focusIndex: Int?, focusSource: String = "", focusOnScreen: Bool? = nil,
                  centerIndex: Int?, columns: Int, targetFrame: CGRect? = nil) {
+        GalleryTapProbe.shared.handOff()
         let focus = focusIndex.map { "#\($0)" } ?? "none"
         var text = "hand-off focus \(focus)" + (focusSource.isEmpty ? "" : " (\(focusSource))")
         if focusOnScreen == false {
@@ -502,6 +509,7 @@ final class GallerySignpostTracker {
     /// One frame drawn by the zoom overlay, `began` and `ended` in system uptime seconds.
     /// Only frames of a running settle count: between Crown ticks the overlay draws nothing.
     func zoomFrame(began: Double, ended: Double) {
+        GalleryTapProbe.shared.zoomFrame(began: began)
         guard logs, settle != nil, var frameStats = stats else { return }
         frameStats.settleFrames += 1
         frameStats.maxDrawMS = max(frameStats.maxDrawMS, (ended - began) * 1000)

@@ -348,15 +348,21 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpace))
             .onChanged { value in
                 guard isEnabled else { return }
+                GalleryTapProbe.shared.touchChanged(value.time)
                 model.dragChanged(translation: value.translation.height)
                 if abs(value.translation.height) > GalleryScrollModel.tapSlop { onActivity() }
             }
             .onEnded { value in
                 guard isEnabled else {
+                    GalleryTapProbe.shared.touchCancelled()
                     model.cancelDrag()
                     return
                 }
-                if model.dragEnded(velocity: value.velocity.height) {
+                let isTap = model.dragEnded(velocity: value.velocity.height)
+                // Timing log (`GAL tap`): how long the finger was down, and a still touch
+                // that only stopped the grid's inertia.
+                GalleryTapProbe.shared.touchEnded(value.time, moved: value.translation.height, isTap: isTap)
+                if isTap {
                     onTap(value.location)
                 } else {
                     onActivity()

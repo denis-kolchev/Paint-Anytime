@@ -219,20 +219,23 @@ final class MenuGalleryTransitionDiagnostics {
 
     /// Counts a body evaluation or call. Safe in bodies: reads nothing observed.
     func count(_ name: String) {
+        GalleryTapProbe.shared.count(name)
         guard Self.isEnabled, recording else { return }
         counts[name, default: 0] += 1
     }
 
     /// The current uptime, for `measure(_:since:)`; zero (and free) when not recording.
     func clock() -> Double {
-        guard Self.isEnabled, recording else { return 0 }
+        guard (Self.isEnabled && recording) || GalleryTapProbe.shared.isRecording else { return 0 }
         return now
     }
 
     /// Adds the main-actor time since `start` (from `clock()`) to `name`.
     func measure(_ name: String, since start: Double) {
-        guard Self.isEnabled, recording, start > 0 else { return }
+        guard start > 0 else { return }
         let elapsed = (now - start) * 1000
+        GalleryTapProbe.shared.measure(name, ms: elapsed)
+        guard Self.isEnabled, recording else { return }
         let previous = durations[name] ?? (0, 0, 0)
         durations[name] = (previous.total + elapsed, max(previous.worst, elapsed), previous.count + 1)
     }

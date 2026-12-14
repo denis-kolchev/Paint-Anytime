@@ -8,6 +8,7 @@ struct GalleryHeaderBackdrop: View {
     let showsFullscreen: Bool
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("header")
         // A settlement changes the position every display frame without notifying;
         // the timeline samples it then. Crown steps notify through this read.
         let _ = zoom.position

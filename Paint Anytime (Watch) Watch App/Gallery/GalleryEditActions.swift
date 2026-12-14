@@ -24,6 +24,7 @@ struct GalleryEditActions: View {
     }
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("edit")
         let diameter = GalleryMorphState.buttonDiameter
         let anchor = state.toolbarFrame.flatMap { frame -> CGPoint? in
             guard !frame.isEmpty else { return nil }

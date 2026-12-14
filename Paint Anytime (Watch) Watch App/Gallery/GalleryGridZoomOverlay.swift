@@ -35,6 +35,8 @@ final class GalleryZoomClick {
         let started = ProcessInfo.processInfo.systemUptime
         WKInterfaceDevice.current().play(.click)
         let now = ProcessInfo.processInfo.systemUptime
+        GalleryTapProbe.shared.click(after: reason, waitMS: (started - requestedAt) * 1000,
+                                     tookMS: (now - started) * 1000)
         GalleryHandOffProbe.shared.note("haptic click after \(reason) +\(Int(((started - requestedAt) * 1000).rounded()))ms"
             + ", took \(Int(((now - started) * 1000).rounded()))ms")
     }
