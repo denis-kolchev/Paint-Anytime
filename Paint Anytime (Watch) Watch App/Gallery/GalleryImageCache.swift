@@ -524,6 +524,13 @@ struct GalleryFullscreenPage: View {
     /// Crown zoom of the settled photo; identity for other pages.
     var zoom = GalleryPhotoZoom()
     var onDisplayedBitmap: (GalleryBitmap) -> Void = { _ in }
+    /// While a zoom hands over to this page: report when its image was actually drawn.
+    var reportsDraw = false
+    /// The selected page's image went into a rendered frame (the main-queue turn after it).
+    /// `onDisplayedBitmap` comes earlier, from the update that built the page: inside
+    /// `TabView` the page then had not appeared yet, and removing the zoom overlay on it
+    /// showed the black backdrop for ~100 ms (device log 2026-12-14).
+    var onDrawnBitmap: (GalleryBitmap) -> Void = { _ in }
     @State private var page: GalleryBitmap?
     @State private var original: GalleryBitmap?
 
@@ -536,12 +543,19 @@ struct GalleryFullscreenPage: View {
         // The persistent low-resolution preview keeps a page from ever showing black.
         let lowResBitmap = GalleryPreviewStore.shared.slot(for: url).bitmap(for: url)
         let displayedBitmap = sharpBitmap ?? lowResBitmap
+        // Black-flash probe: which image the selected page shows in this update.
+        let _ = isSelected && GalleryHandOffProbe.shared.isRecording ? GalleryHandOffProbe.shared.page(
+            source: original != nil ? "original" : page != nil ? "page" : cachedPage != nil ? "cache"
+                : fallback != nil ? "transition" : lowResBitmap != nil ? "lowres" : "none",
+            pixels: GalleryHandOffProbe.pixels(displayedBitmap)) : ()
         // Crown zoom past the screen needs the file's own pixels, unless the
         // screen-sized image already holds all of them.
         let needsOriginal = isSelected && zoom.isZoomed && cachedPage?.isFullResolution != true
         let originalRequest = needsOriginal
             ? GalleryImageRequest(url: url, shortSidePixels: nil, displayScale: displayScale) : nil
         GeometryReader { pageGeometry in
+            let _ = isSelected && GalleryHandOffProbe.shared.isRecording
+                ? GalleryHandOffProbe.shared.page(yFix: canvasOriginY - pageGeometry.frame(in: .global).minY) : ()
             ZStack(alignment: .topLeading) {
                 Color.black
                 // The sharp image fades in over the low-resolution preview.
@@ -553,6 +567,15 @@ struct GalleryFullscreenPage: View {
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .scaleEffect(zoom.scale)
                 .offset(zoom.offset)
+                if isSelected, reportsDraw, let displayedBitmap {
+                    // Its renderer runs when this page's content is drawn into a frame.
+                    Canvas { _, _ in
+                        DispatchQueue.main.async { onDrawnBitmap(displayedBitmap) }
+                    }
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
@@ -581,7 +604,11 @@ struct GalleryFullscreenPage: View {
             guard !Task.isCancelled else { return }
             original = loaded
         }
-        .onDisappear { page = nil; original = nil }
+        .onAppear { if isSelected { GalleryHandOffProbe.shared.page(appeared: true) } }
+        .onDisappear {
+            if isSelected { GalleryHandOffProbe.shared.page(appeared: false) }
+            page = nil; original = nil
+        }
     }
 
     private func pageImage(_ bitmap: GalleryBitmap) -> some View {

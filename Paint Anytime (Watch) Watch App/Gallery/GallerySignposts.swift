@@ -24,11 +24,15 @@ import SwiftUI
 /// - Crown unfocused: the gallery's Crown host lost focus until it got it back.
 /// - Decode: one real image decode on the cache actor (cache hits emit nothing).
 ///
-/// Console lines (`GAL …`), all about the zoom's settling ("доводка")
+/// Console lines (`GAL …`). Scroll, 7×7, past-1:1, Crown-focus and idle-move lines were
+/// removed on 2026-12-14 to keep the console to the grid ↔ 1:1 black-flash hunt; their
+/// signposts stay for Instruments.
+/// - 1:1: sessions that start or end at the photo, with the hand-off watched for 0.7 s
+///   (`GalleryHandOffProbe`).
 /// - zoom: one per session: Crown turns, idle waits, settles, restore, frames drawn while a
 ///   settle ran (largest gap, gaps over 25 ms, slowest draw), time in 7×7, pans, thumbnails
 ///   (disk cache vs PNG) and memory (`MemoryHeadroom`).
-/// - trace: the same session as timed events (+ms from its start), a few per line:
+/// - trace (only for a session with a `⚠︎` flag): the same session as timed events (+ms from its start), a few per line:
 ///   target choice, Crown turns and idles, 7×7 in/out, settles, pans, commit, restore,
 ///   hand-off. `⚠︎` marks what the two open bugs look like:
 ///   - `⚠︎NOT CENTER`: the zoom started on a tile that is not the one nearest the screen's
@@ -44,14 +48,6 @@ import SwiftUI
 ///     where the zoom drew it: a jump at the hand-off, and the next zoom's point moves.
 ///   `begin` also tells whether the grid was still scrolling and how old the captured tile
 ///   frames were (frames are reported only when the grid moves: old means at rest).
-/// - 7×7: each stay beyond 5 columns, with what kept it there after the last Crown tick
-///   (the Crown's idle callback, the settle) and the Crown's steps and velocity meanwhile:
-///   shrinking outward steps at the deepest point look like inertia, not a finger.
-/// - scroll: each `GalleryScroller` movement with finger or NO FINGER, distance, updates and
-///   gaps between drawn positions; scroll main: main-thread stalls (a 60 Hz probe firing
-///   late), the tile-frames handler, tiles that entered the load margin, thumbnails arrived,
-///   gallery body runs, Crown focus losses, Crown ticks and zooms started during the scroll.
-/// - crown unfocused (outside scrolls), grid moved while idle.
 /// - memory warning / critical (`GalleryImageCache`).
 nonisolated enum GallerySignposts {
     static let signposter = OSSignposter(subsystem: "com.deniskolchev.paintanytime.gallery",
@@ -200,57 +196,16 @@ final class GallerySignpostTracker {
     private var crownTicks = 0
     private var crownIgnored: [String: Int] = [:]
     private var lastCrownTick: Double?
-    private var lastCrownIdle: Double?
-    private var lastCrownVelocity = 0.0
     private var panBeganAt = 0.0
     private var crownUnfocused: OSSignpostIntervalState?
-    private var crownUnfocusedAt = 0.0
     private var crownHostFocused = true
     private var scroll: OSSignpostIntervalState?
-    private var scrollBeganAt = 0.0
     private var scrollTouched = false
     private var scrollDistance = 0.0
-    private var scrollUpdates = 0
-    private var lastScrollUpdate: Double?
-    private var scrollMaxGapMS = 0.0
-    private var scrollHitches = 0
-
-    /// Main-thread work while the grid scrolls, reported in its console line.
-    private struct ScrollWork {
-        var prefCalls = 0
-        var prefMS = 0.0
-        var prefMaxMS = 0.0
-        var tilesEntered = 0
-        var tileImages = 0
-        var galleryBodies = 0
-        var focusLosses = 0
-        var crownTicks = 0
-        var zoomsStarted = 0
-        var probes = 0
-        var lastProbe: Double?
-        var stalls = 0
-        var stalledMS = 0.0
-        var stallMaxMS = 0.0
-    }
-    private var scrollWork = ScrollWork()
-    /// Fires every 1/60 s on the main run loop while the grid scrolls; a late firing
-    /// means the main thread was busy for that long.
-    private var stallProbe: Timer?
 
     /// The tile the session started on and its center then, for the hand-off's shift check.
     private(set) var zoomTargetIndex: Int?
     private var zoomTargetMidY: Double?
-
-    /// Crown input while 7×7 is on screen: finger or the Crown's own inertia?
-    private struct OverscrollCrown {
-        var deltas: [Double] = []
-        var velocities: [Double] = []
-        var outward = 0
-        var inward = 0
-        var depthMaxAt = 0.0
-        var ticksAfterDepthMax = 0
-    }
-    private var overscrollCrown = OverscrollCrown()
 
     private func columns(_ position: Double) -> String {
         if position < -0.001 { return "7×7" }
@@ -286,7 +241,7 @@ final class GallerySignpostTracker {
 
     func zoomBegan(base: Int, images: Int) {
         endSession(reason: "replaced", landed: nil)
-        if scroll != nil { scrollWork.zoomsStarted += 1 }
+        GalleryHandOffProbe.shared.zoomBegan(base: base)
         stats = SessionStats(began: now, base: base)
         _ = GallerySignposts.thumbStats.take()
         session = signposter.beginInterval("Zoom transition", id: .exclusive,
@@ -320,6 +275,7 @@ final class GallerySignpostTracker {
 
     func zoomEnded(landed: Int?) {
         endSession(reason: nil, landed: landed)
+        GalleryHandOffProbe.shared.zoomEnded()
     }
 
     private func endSession(reason: String?, landed: Int?) {
@@ -348,6 +304,8 @@ final class GallerySignpostTracker {
         let line = "GAL zoom \(path) \(trigger) \(ms(total))ms\(flags) | \(crown)\(settles) | \(restore) | \(frames)\(overscroll)\(pans)"
             + " | \(GallerySignposts.takeThumbText()) | \(MemoryHeadroom.summary())"
         log.notice("\(line, privacy: .public)")
+        // The trace only for sessions with a ⚠︎ flag; `GAL 1:1 trace` covers the photo's hand-off.
+        guard !stats.flags.isEmpty else { return }
         var trace = stats.trace
         if stats.droppedEvents > 0 { trace.append("… \(stats.droppedEvents) more events dropped") }
         let parts = stride(from: 0, to: trace.count, by: Self.traceLineEvents).map {
@@ -368,21 +326,15 @@ final class GallerySignpostTracker {
                 overscrollPans = 0
                 overscrollBeganAt = now
                 overscrollIn = signposter.beginInterval("Overscroll 7×7", id: .exclusive)
-                overscrollCrown = OverscrollCrown()
-                overscrollCrown.depthMaxAt = overscrollBeganAt
                 event("7×7 in")
             }
-            if -position > overscrollDepth + 0.0005 {
-                overscrollDepth = -position
-                overscrollCrown.depthMaxAt = now
-                overscrollCrown.ticksAfterDepthMax = 0
-            }
+            overscrollDepth = max(overscrollDepth, -position)
         } else if let overscrollIn {
             let depth = overscrollDepth, held = (now - overscrollBeganAt) * 1000
             signposter.endInterval("Overscroll 7×7", overscrollIn, "depth \(depth, format: .fixed(precision: 3))")
             self.overscrollIn = nil
             stats?.overscrollMS += held
-            logOverscrollExit(held: held, depth: depth)
+            noteOverscrollExit(held: held)
         }
         if position > 2 {
             if overscrollOut == nil {
@@ -395,64 +347,17 @@ final class GallerySignpostTracker {
             let depth = overscrollDepth, held = (now - overscrollBeganAt) * 1000
             signposter.endInterval("Overscroll past 1:1", overscrollOut, "depth \(depth, format: .fixed(precision: 3))")
             self.overscrollOut = nil
-            if logs {
-                log.notice("GAL past 1:1 held \(held, format: .fixed(precision: 0))ms depth \(depth, format: .fixed(precision: 3))")
-            }
+            event("past 1:1 out held \(ms(held)) depth \(pos(depth))")
         }
     }
 
-    /// What kept 7×7 on screen after the last Crown tick: the wait for the Crown's idle
-    /// callback, the gap from idle to the settle, and the settle itself.
-    private func logOverscrollExit(held: Double, depth: Double) {
+    /// A 7×7 stay in the trace; `⚠︎LINGER` when it outlived the last Crown tick by long.
+    private func noteOverscrollExit(held: Double) {
         guard logs else { return }
-        let time = now
-        var breakdown = "no Crown tick"
-        var linger = 0.0
-        if let tick = lastCrownTick, tick >= overscrollBeganAt - 0.001 {
-            linger = (time - tick) * 1000
-            var parts: [String] = []
-            if let idle = lastCrownIdle, idle >= tick {
-                parts.append("idle-wait \(ms((idle - tick) * 1000))")
-                if settleBeganAt >= idle {
-                    parts.append("idle→settle \(ms((settleBeganAt - idle) * 1000))")
-                    parts.append("settle \(ms((time - settleBeganAt) * 1000))")
-                } else {
-                    parts.append("no settle after idle")
-                }
-            } else if settleBeganAt >= tick {
-                parts.append("settle without Crown idle after \(ms((settleBeganAt - tick) * 1000))")
-                parts.append("settle \(ms((time - settleBeganAt) * 1000))")
-            } else {
-                parts.append("no Crown idle, no settle")
-            }
-            breakdown = "last tick→out \(ms(linger)): " + parts.joined(separator: ", ")
-        }
+        let linger = lastCrownTick.flatMap { $0 >= overscrollBeganAt - 0.001 ? (now - $0) * 1000 : nil } ?? 0
         let lingers = linger > Self.lingerMS
         if lingers { flag("LINGER") }
-        let pans = overscrollPans > 0 ? ", pans \(overscrollPans)" : ""
-        let mark = lingers ? " ⚠︎LINGER" : ""
-        event("7×7 out held \(ms(held))\(mark)")
-        let line = "GAL 7×7 held \(ms(held))ms depth \(pos(depth))\(mark) | \(breakdown)\(pans) | \(overscrollCrownText(time: time))"
-        log.notice("\(line, privacy: .public)")
-    }
-
-    /// Smooth, shrinking outward steps after the deepest point look like the Crown's inertia
-    /// (the finger already off); uneven or reversing steps look like a finger still turning.
-    private func overscrollCrownText(time: Double) -> String {
-        let crown = overscrollCrown
-        guard !crown.deltas.isEmpty else { return "crown in 7×7: no ticks" }
-        func r(_ value: Double) -> String { "\((value * 1000).rounded() / 1000)" }
-        func average(_ values: ArraySlice<Double>) -> Double {
-            values.isEmpty ? 0 : values.reduce(0) { $0 + abs($1) } / Double(values.count)
-        }
-        let deltas = crown.deltas, velocities = crown.velocities
-        let steps = "|Δ| first5 \(r(average(deltas.prefix(5)))) last5 \(r(average(deltas.suffix(5))))"
-            + " max \(r(deltas.map(abs).max() ?? 0))"
-        let speed = velocities.isEmpty ? "" : ", velocity first \(r(velocities.first ?? 0))"
-            + " last \(r(velocities.last ?? 0)) max \(r(velocities.map(abs).max() ?? 0))"
-        let deepest = "depth max at +\(ms((crown.depthMaxAt - overscrollBeganAt) * 1000)),"
-            + " then \(crown.ticksAfterDepthMax) ticks over \(ms((time - crown.depthMaxAt) * 1000))ms"
-        return "crown in 7×7: \(deltas.count) ticks (out \(crown.outward), in \(crown.inward)), \(steps)\(speed), \(deepest)"
+        event("7×7 out held \(ms(held))" + (lingers ? " ⚠︎LINGER \(ms(linger)) after last tick" : ""))
     }
 
     // MARK: Settle
@@ -633,18 +538,11 @@ final class GallerySignpostTracker {
             }
         }
         crownTicks += 1
-        if scroll != nil { scrollWork.crownTicks += 1 }
         // A real turn moves at most ~1.2 per step; more is the Crown's value out of step
         // with the gallery's (`crownPosition` reset while the Crown still moved).
         if route == "grid", abs(delta) > 1.5 {
             flag("CROWN JUMP")
             event("⚠︎CROWN JUMP Δ \((delta * 1000).rounded() / 1000)")
-        }
-        if overscrollIn != nil, route == "grid", logs, overscrollCrown.deltas.count < 400 {
-            overscrollCrown.deltas.append(delta)
-            overscrollCrown.velocities.append(lastCrownVelocity)
-            if delta < 0 { overscrollCrown.outward += 1 } else if delta > 0 { overscrollCrown.inward += 1 }
-            overscrollCrown.ticksAfterDepthMax += 1
         }
         if route.hasPrefix("ignored") { crownIgnored[route, default: 0] += 1 }
         if route == "grid" { stats?.crownTicks += 1 }
@@ -653,13 +551,9 @@ final class GallerySignpostTracker {
             "\(route, privacy: .public) pos \(position, format: .fixed(precision: 3))")
     }
 
-    /// The Crown's own velocity from its change event (`DigitalCrownEvent.velocity`).
-    func crownVelocity(_ velocity: Double) { lastCrownVelocity = velocity }
-
     func crownIdle(position: Double) {
         let time = now
         let wait = lastCrownTick.map { (time - $0) * 1000 } ?? -1
-        lastCrownIdle = time
         signposter.emitEvent("Crown idle",
             "\(wait, format: .fixed(precision: 0))ms after last tick, pos \(position, format: .fixed(precision: 3))")
         guard let crownTurn else { return }
@@ -683,16 +577,10 @@ final class GallerySignpostTracker {
     func crownFocus(_ focused: Bool) {
         crownHostFocused = focused
         if !focused, crownUnfocused == nil {
-            crownUnfocusedAt = now
             crownUnfocused = signposter.beginInterval("Crown unfocused", id: .exclusive)
         } else if focused, let crownUnfocused {
             signposter.endInterval("Crown unfocused", crownUnfocused)
             self.crownUnfocused = nil
-            if scroll != nil { scrollWork.focusLosses += 1 }
-            if logs, scroll == nil {
-                let lost = (now - crownUnfocusedAt) * 1000
-                log.notice("GAL crown unfocused \(lost, format: .fixed(precision: 0))ms")
-            }
         }
     }
 
@@ -706,14 +594,6 @@ final class GallerySignpostTracker {
         if !idle, scroll == nil {
             scrollTouched = false
             scrollDistance = 0
-            scrollUpdates = 0
-            lastScrollUpdate = nil
-            scrollMaxGapMS = 0
-            scrollHitches = 0
-            scrollBeganAt = now
-            scrollWork = ScrollWork()
-            _ = GallerySignposts.thumbStats.take()
-            if logs { startStallProbe() }
             let host = crownHostFocused ? "focused" : "unfocused"
             scroll = signposter.beginInterval("Grid scroll", id: .exclusive,
                 "\(label, privacy: .public), Crown host \(host, privacy: .public)")
@@ -729,94 +609,18 @@ final class GallerySignpostTracker {
                 "\(distance, format: .fixed(precision: 0))pt, last Crown tick \(tickAge, format: .fixed(precision: 0))ms ago")
         }
         self.scroll = nil
-        stallProbe?.invalidate()
-        stallProbe = nil
-        guard logs, distance > 0.5 else { return }
-        let duration = (now - scrollBeganAt) * 1000
-        let updates = scrollUpdates, maxGap = scrollMaxGapMS, hitches = scrollHitches
-        let crownNote = scrollTouched ? "" : " — Crown scrolled the grid? last tick \(ms(tickAge))ms ago"
-        log.notice("GAL scroll \(source, privacy: .public) \(distance, format: .fixed(precision: 0))pt \(duration, format: .fixed(precision: 0))ms, updates \(updates), max gap \(maxGap, format: .fixed(precision: 0))ms, hitches \(hitches)\(crownNote, privacy: .public)")
-        let work = scrollWork
-        let mainLine = "GAL scroll main: stalls \(work.stalls) of \(work.probes) probes, stalled \(ms(work.stalledMS))ms, max \(ms(work.stallMaxMS))ms"
-            + " | frames pref \(work.prefCalls)× total \(ms(work.prefMS))ms max \(String(format: "%.1f", work.prefMaxMS))ms"
-            + " | tiles +\(work.tilesEntered), images \(work.tileImages) | gallery bodies \(work.galleryBodies) | Crown focus lost \(work.focusLosses)"
-            + " | Crown ticks \(work.crownTicks), zooms started \(work.zoomsStarted)"
-            + " | \(GallerySignposts.takeThumbText()) | \(MemoryHeadroom.summary())"
-        log.notice("\(mainLine, privacy: .public)")
-    }
-
-    private func startStallProbe() {
-        stallProbe?.invalidate()
-        let probe = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
-            MainActor.assumeIsolated { GallerySignpostTracker.shared.stallProbeFired() }
-        }
-        RunLoop.main.add(probe, forMode: .common)
-        stallProbe = probe
-    }
-
-    private func stallProbeFired() {
-        let time = now
-        if let last = scrollWork.lastProbe {
-            let gap = (time - last) * 1000
-            if gap > GallerySignposts.hitchMS {
-                scrollWork.stalls += 1
-                scrollWork.stalledMS += gap - 1000.0 / 60
-            }
-            scrollWork.stallMaxMS = max(scrollWork.stallMaxMS, gap)
-        }
-        scrollWork.lastProbe = time
-        scrollWork.probes += 1
-    }
-
-    // MARK: Main-thread work reported while the grid scrolls
-
-    /// One `GalleryThumbnailFramesKey` handler run, in milliseconds.
-    func gridFramesReported(ms: Double) {
-        guard scroll != nil else { return }
-        scrollWork.prefCalls += 1
-        scrollWork.prefMS += ms
-        scrollWork.prefMaxMS = max(scrollWork.prefMaxMS, ms)
-    }
-
-    /// Tiles that started building because they entered the prefetch margin.
-    func tilesEntered(_ count: Int) {
-        guard scroll != nil, count > 0 else { return }
-        scrollWork.tilesEntered += count
-    }
-
-    /// A grid tile received its decoded thumbnail on the main actor.
-    func tileImageArrived() {
-        guard scroll != nil else { return }
-        scrollWork.tileImages += 1
-    }
-
-    /// `SavedDrawingsView.body` ran.
-    func galleryBody() {
-        guard scroll != nil else { return }
-        scrollWork.galleryBodies += 1
     }
 
     func scrollMoved(by delta: Double) {
         guard abs(delta) > 0.01 else { return }
         if scroll != nil {
             scrollDistance += abs(delta)
-            let time = now
-            if let last = lastScrollUpdate {
-                let gap = (time - last) * 1000
-                scrollMaxGapMS = max(scrollMaxGapMS, gap)
-                if gap > GallerySignposts.hitchMS { scrollHitches += 1 }
-            }
-            lastScrollUpdate = time
-            scrollUpdates += 1
         } else {
             // Restores and taps scroll programmatically; the event says which was running.
             let context = restore != nil ? "restore" : session != nil ? "zoom" : "no zoom"
             let tickAge = crownTickAge
             signposter.emitEvent("Grid moved while idle",
                 "\(delta, format: .fixed(precision: 1))pt during \(context, privacy: .public), last Crown tick \(tickAge, format: .fixed(precision: 0))ms ago")
-            if logs, context == "no zoom" {
-                log.notice("GAL grid moved while idle \(delta, format: .fixed(precision: 1))pt, last Crown tick \(tickAge, format: .fixed(precision: 0))ms ago")
-            }
         }
     }
 

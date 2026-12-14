@@ -19,6 +19,8 @@ struct GalleryFullscreenPager: View {
     let zoom: GalleryPhotoZoom
     let onSelect: (URL?) -> Void
     let onDisplayedBitmap: (CanvasExport, GalleryBitmap) -> Void
+    /// The selected page's image was drawn into a frame (only while `isTransitioning`).
+    let onDrawnBitmap: (CanvasExport, GalleryBitmap) -> Void
     let onTap: () -> Void
     /// Visibility in 0...1 for a page, or nil once the page disappears.
     let onVisibilityChange: (URL, Double?) -> Void
@@ -26,6 +28,7 @@ struct GalleryFullscreenPager: View {
     var body: some View {
         let _ = MenuGalleryTransitionDiagnostics.shared.count("pager")
         let selectedIndex = drawings.firstIndex(where: { $0.id == selectedID }) ?? 0
+        let _ = GalleryHandOffProbe.shared.pagerBody(selectedIndex: selectedIndex, pages: drawings.count)
         TabView(selection: Binding<URL?>(get: { selectedID }, set: onSelect)) {
             ForEach(Array(drawings.enumerated()), id: \.element.id) { index, drawing in
                 GalleryFullscreenPage(url: drawing.url, size: size, canvasOriginY: canvasOriginY,
@@ -38,6 +41,10 @@ struct GalleryFullscreenPager: View {
                                       zoom: drawing.id == selectedID ? zoom : GalleryPhotoZoom(),
                                       onDisplayedBitmap: { bitmap in
                                           onDisplayedBitmap(drawing, bitmap)
+                                      },
+                                      reportsDraw: isTransitioning,
+                                      onDrawnBitmap: { bitmap in
+                                          onDrawnBitmap(drawing, bitmap)
                                       })
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onTap)
@@ -55,6 +62,8 @@ struct GalleryFullscreenPager: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        .onAppear { GalleryHandOffProbe.shared.pager(appeared: true) }
+        .onDisappear { GalleryHandOffProbe.shared.pager(appeared: false) }
         .ignoresSafeArea(.container, edges: respectsSafeArea ? [] : .all)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .position(x: size.width / 2, y: size.height / 2)

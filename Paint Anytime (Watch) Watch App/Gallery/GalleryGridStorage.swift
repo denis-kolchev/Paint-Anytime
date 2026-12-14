@@ -187,7 +187,6 @@ final class GalleryGridStorage {
         near.sort { $0.distance < $1.distance }
         let nextWanted = near.map(\.url)
         let nextSet = Set(nextWanted)
-        GallerySignpostTracker.shared.tilesEntered(nextSet.subtracting(wantedSet).count)
         // Far tiles give their memory back; their loads stop.
         var dropped = false
         for url in wantedSet where !nextSet.contains(url) {
@@ -259,7 +258,6 @@ final class GalleryGridStorage {
             // Fades over the preview only if nothing sharp was drawn there before, and
             // not while the grid moves (it shows at once, as the tile views did).
             show(shown, at: url, fades: fallbacks[url] == nil && !GalleryScrollActivity.isScrolling)
-            GallerySignpostTracker.shared.tileImageArrived()
         }
         startLoads(changed: shown != nil)
     }

@@ -111,6 +111,11 @@ struct SavedDrawingsView: View {
     @State private var queuedTap: (url: URL?, session: UUID?)?
     @State private var transitionBitmap: GalleryBitmap?
     @State private var displayedBitmap: GalleryBitmap?
+    /// The zoomed photo, drawn under the pager while a zoom hands over to it and shortly
+    /// after. The pager's `TabView` showed nothing for 100–150 ms after the hand-off even
+    /// once its page had drawn (device logs 2026-12-14: the main thread stays busy right
+    /// after it), and the black backdrop under it flashed. Same frame as the page's photo.
+    @State private var pagerBackdrop: GalleryBitmap?
     @FocusState private var crownTarget: GalleryCrownInput.Target?
     @State private var scroller = GalleryScrollModel()
     private var crownFocused: Bool {
@@ -215,6 +220,9 @@ struct SavedDrawingsView: View {
 
                 if showsFullscreen {
                     Color.black.allowsHitTesting(false)
+                    if let pagerBackdrop, pagerBackdrop.url == selectedDrawing?.url {
+                        pagerBackdropImage(pagerBackdrop, size: geometry.size)
+                    }
                     GalleryFullscreenPager(
                         drawings: drawings, selectedID: selectedDrawing?.id, size: geometry.size,
                         canvasOriginX: geometry.frame(in: .global).minX,
@@ -223,7 +231,7 @@ struct SavedDrawingsView: View {
                         loadsNearbyPages: !gridZoom.active || gridZoom.pendingCommit?.columns == 1,
                         isTransitioning: isTransitioning, transitionBitmap: transitionBitmap,
                         respectsSafeArea: tutorial.isActive, zoom: photoZoom,
-                        onSelect: selectPage, onDisplayedBitmap: pageDisplayed,
+                        onSelect: selectPage, onDisplayedBitmap: pageDisplayed, onDrawnBitmap: pageDrawn,
                         onTap: toggleCleanViewing, onVisibilityChange: setPageVisibility)
                         .equatable()
                         // A zoomed photo pans instead of paging.
@@ -382,10 +390,6 @@ struct SavedDrawingsView: View {
                 if let message { controller.errorMessage = message }
             }
             .onPreferenceChange(GalleryThumbnailFramesKey.self) { frames in
-                let framesStarted = ProcessInfo.processInfo.systemUptime
-                defer {
-                    GallerySignpostTracker.shared.gridFramesReported(ms: (ProcessInfo.processInfo.systemUptime - framesStarted) * 1000)
-                }
                 let prefStarted = MenuGalleryTransitionDiagnostics.shared.clock()
                 defer { MenuGalleryTransitionDiagnostics.shared.measure("pref", since: prefStarted) }
                 #if DEBUG
@@ -542,7 +546,6 @@ struct SavedDrawingsView: View {
             }),
             onChange: { [step = tutorial.step] event in
                 tutorial.usedCrown(in: step, velocity: event.velocity)
-                GallerySignpostTracker.shared.crownVelocity(event.velocity)
                 #if DEBUG
                 if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.crownVelocity = event.velocity }
                 #endif
@@ -608,7 +611,6 @@ struct SavedDrawingsView: View {
     var body: some View {
         // Debug HUD counters (Debug info on screen); free when not recording.
         let _ = MenuGalleryTransitionDiagnostics.shared.count("gal")
-        let _ = GallerySignpostTracker.shared.galleryBody()
         galleryWithConfirmations
         .fullScreenCover(isPresented: $confirmsSelectionDeletion, onDismiss: {
             crownFocused = tutorial.allowsGalleryZoom
@@ -715,7 +717,8 @@ struct SavedDrawingsView: View {
             crownFocused = !showing && tutorial.allowsGalleryZoom && pendingDeletion == nil
             if !showing && showsFullscreen && !isTransitioning { tutorial.record(.galleryFullscreen) }
         }
-        .onChange(of: selectedDrawing?.id) { _, _ in
+        .onChange(of: selectedDrawing?.id) { _, id in
+            if pagerBackdrop != nil, pagerBackdrop?.url != id { pagerBackdrop = nil }
             resetPhotoZoom()
         }
         .onChange(of: showsFullscreen) { _, fullscreen in
@@ -727,6 +730,14 @@ struct SavedDrawingsView: View {
             // Reduce Motion opens directly, so isTransitioning never changes.
             // Record the ready fullscreen state even without an animation callback.
             if fullscreen && !isTransitioning { tutorial.record(.galleryFullscreen) }
+        }
+        .task(id: pagerBackdrop != nil && !isTransitioning) {
+            // The pager has had time to draw its page after the hand-off (the stall after it
+            // was 100–155 ms on device): the photo under it goes.
+            guard pagerBackdrop != nil, !isTransitioning else { return }
+            do { try await Task.sleep(for: .milliseconds(Self.pagerBackdropHoldMS)) } catch { return }
+            withoutAnimation { pagerBackdrop = nil }
+            GalleryHandOffProbe.shared.note("pager backdrop off")
         }
         .onChange(of: isTransitioning) { _, transitioning in
             if transitioning { collapseMorphs() }
@@ -936,18 +947,37 @@ struct SavedDrawingsView: View {
             let alreadyDisplayed = showsFullscreen && selectedDrawing?.url == drawing.url && displayedBitmap != nil
             MenuGalleryTransitionDiagnostics.shared.mark(alreadyDisplayed ? "pager kept" : "pager", awaitsFrame: true)
             GallerySignpostTracker.shared.restoreFinished(alreadyDisplayed ? "pager kept" : "pager image")
+            if GalleryHandOffProbe.shared.isRecording {
+                let px = GalleryHandOffProbe.pixels
+                let pageCache = GalleryPageImageCache.shared.bitmap(for: .page(url: drawing.url, viewport: size,
+                                                                               displayScale: displayScale))
+                let preview = GalleryPreviewStore.shared.slot(for: drawing.url).preview != nil
+                GalleryHandOffProbe.shared.restore(columns: 1, details:
+                    "transition \(px(gridZoom.bitmaps[drawing.url])), zoom loads \(gridZoom.loadingComplete ? "done" : "RUNNING")"
+                    + ", page cache \(px(pageCache)), preview \(preview ? "yes" : "NO")"
+                    + (alreadyDisplayed ? ", pager kept (displayed \(px(displayedBitmap)))"
+                        : (showsFullscreen ? ", pager shown, other page" : ", pager created now") + ", photo backdrop on"))
+            }
             withoutAnimation {
                 returnGridLevel = gridZoom.baseColumns == 5 ? 0 : 1
                 focusedDrawing = drawing
                 gridStorage.focusSource = "pager"
                 selectedDrawing = drawing
                 transitionBitmap = gridZoom.bitmaps[drawing.url]
+                pagerBackdrop = alreadyDisplayed ? nil : gridZoom.bitmaps[drawing.url]
                 zoomLevel = fullscreenLevel
                 showsFullscreen = true
             }
-            if alreadyDisplayed { completeGridZoom() }
-            // The pager acknowledges its displayed bitmap before
-            // the overlay releases the fitted-photo endpoint.
+            if alreadyDisplayed {
+                completeGridZoom()
+                return
+            }
+            // The overlay stays until the selected page reports its image drawn into a frame
+            // (`pageDrawn`). Should that report never come, the photo is shown anyway.
+            do { try await Task.sleep(for: .milliseconds(Self.pageDrawTimeoutMS)) } catch { return }
+            guard gridZoom.pendingCommit?.id == commit.id else { return }
+            GalleryHandOffProbe.shared.note("⚠︎PAGE DRAW TIMEOUT \(Self.pageDrawTimeoutMS)ms")
+            completeGridZoom()
             return
         }
         MenuGalleryTransitionDiagnostics.shared.mark("grid \(commit.columns)c", awaitsFrame: true)
@@ -955,6 +985,11 @@ struct SavedDrawingsView: View {
         // finger would, so it does not wait for the new rows' images (device log: a restore
         // after a pan waited 141 ms on them while the next flicks kept restarting it).
         let onlyScrolls = !showsFullscreen && commit.columns == columnCount && commit.leading == leadingSlots
+        if GalleryHandOffProbe.shared.isRecording {
+            GalleryHandOffProbe.shared.restore(columns: commit.columns, details:
+                (commit.anchorY == -1 ? "original grid kept" : onlyScrolls ? "only scrolls" : "relayout")
+                + (showsFullscreen ? ", pager removed now" : "") + ", grid offset \(Int(scroller.currentOffset.rounded()))")
+        }
         if commit.anchorY != -1 {
             gridZoom.nativeLayoutWillChange()
         }
@@ -1253,6 +1288,11 @@ struct SavedDrawingsView: View {
         } else {
             GallerySignpostTracker.shared.handOff(focusIndex: nil, centerIndex: nil, columns: 1)
         }
+        if GalleryHandOffProbe.shared.isRecording {
+            GalleryHandOffProbe.shared.handOff(showsFullscreen
+                ? "to pager, displayed \(GalleryHandOffProbe.pixels(displayedBitmap))"
+                : "to grid \(columnCount)c at offset \(Int(scroller.currentOffset.rounded()))")
+        }
         let session = gridZoom.sessionID
         // The overlay has no inertia: a flick released just before the hand-off goes on in the grid.
         let release = showsFullscreen ? nil : gridZoom.panRelease
@@ -1282,6 +1322,7 @@ struct SavedDrawingsView: View {
 
     private func returnToGrid() {
         queuedTap = nil
+        pagerBackdrop = nil
         gridZoom.reset()
         resetPhotoZoom()
         isCleanViewing = false
@@ -1311,12 +1352,40 @@ struct SavedDrawingsView: View {
     private func pageDisplayed(_ drawing: CanvasExport, bitmap: GalleryBitmap) {
         guard drawing.id == selectedDrawing?.id else { return }
         if gridZoom.pendingCommit?.columns == 1 {
+            // Not the hand-off yet: the page was only built, not drawn (`pageDrawn`).
+            GalleryHandOffProbe.shared.note("page reports displayed \(GalleryHandOffProbe.pixels(bitmap))")
             displayedBitmap = bitmap
-            completeGridZoom()
         } else if !isTransitioning {
             displayedBitmap = bitmap
         }
     }
+
+    /// The selected page's image is in a rendered frame: the zoom overlay can leave.
+    private func pageDrawn(_ drawing: CanvasExport, bitmap: GalleryBitmap) {
+        guard drawing.id == selectedDrawing?.id, gridZoom.pendingCommit?.columns == 1 else { return }
+        GalleryHandOffProbe.shared.note("page drawn \(GalleryHandOffProbe.pixels(bitmap))")
+        displayedBitmap = bitmap
+        completeGridZoom()
+    }
+
+    /// How long the photo stays under the pager after the hand-off.
+    private static let pagerBackdropHoldMS = 500
+
+    /// The photo as the pager's page lays it out (`GalleryFullscreenPage.pageImage`).
+    private func pagerBackdropImage(_ bitmap: GalleryBitmap, size: CGSize) -> some View {
+        let frame = GalleryArtworkLayout.frame(imageSize: bitmap.originalSize, viewport: size, fitsViewport: true)
+        return Image(decorative: bitmap.image, scale: 1)
+            .resizable()
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// Longest wait for the page's draw report before the overlay leaves anyway. Building
+    /// the pager took ~105 ms plus ~100 ms of other work in device logs (2026-12-14).
+    private static let pageDrawTimeoutMS = 600
 
     private func toggleCleanViewing() {
         guard showsFullscreen, zoomLevel == fullscreenLevel, !isTransitioning,
@@ -1328,6 +1397,7 @@ struct SavedDrawingsView: View {
     private func setPageVisibility(_ id: URL, _ visibility: Double?) {
         // Geometry supplies the animation progress, so do not ease these updates.
         // Skip unchanged values: a write still notifies the favorite morph.
+        if id == selectedDrawing?.id { GalleryHandOffProbe.shared.page(visibility: visibility) }
         guard pageVisibility.values[id] != visibility else { return }
         withoutAnimation { pageVisibility.values[id] = visibility }
     }
