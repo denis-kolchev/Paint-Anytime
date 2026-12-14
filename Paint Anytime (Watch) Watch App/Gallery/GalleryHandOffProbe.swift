@@ -91,7 +91,11 @@ final class GalleryHandOffProbe {
     func zoomBegan(base: Int) {
         guard logs else { return }
         finish(reason: "next zoom")
-        record = Record(began: now, base: base)
+        var started = Record(began: now, base: base)
+        // From the start: a stall right after it (a tap zoom's first frame came 160–230 ms
+        // late) was invisible while the first gap was only measured from the timer's first fire.
+        started.lastProbe = started.began
+        record = started
         event("zoom from \(base)c")
         startTimer()
     }

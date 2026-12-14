@@ -74,7 +74,10 @@ struct SavedDrawingsView: View {
         if isTransitioning, let destination = gridZoom.settleDestination { return destination == 1 }
         return showsFullscreen
     }
-    /// The toolbar's circle covers the grid and every zoom; over the settled photo the edit
+    private var trailingSymbol: String {
+        trailingShowsEdit ? GalleryEditActions.collapsedSymbol : (isSelecting ? "xmark" : "checkmark.circle")
+    }
+    /// The trailing circle (`GalleryTrailingCircle`) covers the grid and every zoom; over the settled photo the edit
     /// morph's identical circle replaces it in the same update. The tutorial has no edit
     /// morph and keeps Select's own fade.
     private var showsTrailingCircle: Bool {
@@ -294,12 +297,24 @@ struct SavedDrawingsView: View {
                                            controller.rename(selectedDrawing, to: name, in: galleryFolder)
                                            crownFocused = tutorial.allowsGalleryZoom
                                        })
-                        // No fade-in: the toolbar's circle showed the same glass and symbol
-                        // up to this update, so the hand-off is invisible.
+                        // No fade-in: `GalleryTrailingCircle` below showed the same glass and
+                        // symbol up to this update, in this same overlay.
                         .opacity(isCleanViewing ? 0 : 1)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
                         .allowsHitTesting(!isCleanViewing && showsFullscreenActions && !isTransitioning)
                         .accessibilityHidden(isCleanViewing || !showsFullscreenActions || isTransitioning)
+                } else if hostsSelectButton, transitionState?.galleryActive ?? true {
+                    // Same view tree as the edit morph above: the two circles swap in one update.
+                    GalleryTrailingCircle(state: editMorphState,
+                                          canvasOrigin: geometry.frame(in: .global).origin,
+                                          size: geometry.size,
+                                          symbol: trailingSymbol, tutorial: tutorial,
+                                          isSelecting: isSelecting)
+                        // The tutorial hint's motion follows the toolbar button's enabled state.
+                        .disabled(isLoading || isTransitioning || !showsSelectButton)
+                        // Only Select's own appearance changes (the tutorial) fade.
+                        .opacity(showsTrailingCircle ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsSelectButton)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -464,9 +479,9 @@ struct SavedDrawingsView: View {
             GalleryToolbarHost(state: transitionState) {
                 SavedDrawingsToolbar(
                     tutorial: tutorial, morphState: morphState, editMorphState: editMorphState,
+                    hostsMorphButton: !tutorial.isActive,
                     showsMorphButton: showsFullscreen && !isTransitioning && !tutorial.isActive,
                     hostsSelectButton: hostsSelectButton, showsSelectButton: showsSelectButton,
-                    trailingShowsEdit: trailingShowsEdit, showsTrailingCircle: showsTrailingCircle,
                     allowsBack: tutorial.allowsGalleryBack, isSelecting: isSelecting,
                     isLoading: isLoading, isTransitioning: isTransitioning,
                     isCleanViewing: isCleanViewing, reduceMotion: reduceMotion,
@@ -739,6 +754,16 @@ struct SavedDrawingsView: View {
             withoutAnimation { pagerBackdrop = nil }
             GalleryHandOffProbe.shared.note("pager backdrop off")
         }
+        // Black-flash probe, toolbar part: when the top-trailing circle changes hands and symbol.
+        .onChange(of: trailingShowsEdit) { _, edit in
+            GalleryHandOffProbe.shared.note("button symbol → \(edit ? "pencil" : "select")")
+        }
+        .onChange(of: showsTrailingCircle) { _, shown in
+            GalleryHandOffProbe.shared.note("select circle \(shown ? "on" : "off")")
+        }
+        .onChange(of: showsEditActions) { _, shown in
+            GalleryHandOffProbe.shared.note("edit circle \(shown ? "on" : "off")")
+        }
         .onChange(of: isTransitioning) { _, transitioning in
             if transitioning { collapseMorphs() }
             if !transitioning {
@@ -923,7 +948,7 @@ struct SavedDrawingsView: View {
         #endif
         GallerySignpostTracker.shared.note("back retarget \(heading)c→\(destination)c")
         gridZoom.settle(to: destination, reduceMotion: reduceMotion)
-        WKInterfaceDevice.current().play(.click)
+        playZoomClick()
     }
 
     @MainActor
@@ -1125,7 +1150,7 @@ struct SavedDrawingsView: View {
         guard !isTransitioning, let target = selectedDrawing ?? focusedDrawing ?? drawings.first else { return }
         beginGridZoom(target: target)
         gridZoom.settle(to: level == 0 ? 5 : 3, reduceMotion: reduceMotion)
-        WKInterfaceDevice.current().play(.click)
+        playZoomClick()
     }
 
     private func updateCrownZoom(_ value: Double) {
@@ -1317,7 +1342,17 @@ struct SavedDrawingsView: View {
         focusedDrawing = drawing
         beginGridZoom(target: drawing)
         gridZoom.settle(to: 1, reduceMotion: reduceMotion)
+        playZoomClick()
+    }
+
+    /// The click of a zoom started by a tap or Back, timed for the `GAL 1:1` log: a tap
+    /// zoom's first frame came 160–230 ms after its start, a Crown zoom's after 33–48 ms
+    /// (device log 2026-12-14), and the click is what only the tap path runs right after it.
+    private func playZoomClick() {
+        let started = ProcessInfo.processInfo.systemUptime
         WKInterfaceDevice.current().play(.click)
+        let elapsed = Int(((ProcessInfo.processInfo.systemUptime - started) * 1000).rounded())
+        GalleryHandOffProbe.shared.note("haptic click \(elapsed)ms")
     }
 
     private func returnToGrid() {

@@ -34,6 +34,11 @@ struct GalleryEditActions: View {
         let height = isExpanded ? diameter * Self.rowCount : diameter
         actions(diameter: diameter)
             .position(x: anchor.x, y: top + height / 2)
+            .onAppear {
+                GalleryHandOffProbe.shared.note("edit circle appear"
+                    + (state.toolbarFrame.map { $0.isEmpty ? " (toolbar frame empty)" : "" } ?? " (no toolbar frame)"))
+            }
+            .onDisappear { GalleryHandOffProbe.shared.note("edit circle disappear") }
     }
 
     private func toggle() {

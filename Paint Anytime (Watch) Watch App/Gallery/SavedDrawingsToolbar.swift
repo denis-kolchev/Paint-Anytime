@@ -7,16 +7,15 @@ struct SavedDrawingsToolbar: ToolbarContent {
     let morphState: GalleryMorphState
     /// The 1:1 photo's top morph: Edit and Rename.
     let editMorphState: GalleryMorphState
+    /// The photo's bottom morph button stays in the toolbar outside the tutorial, hidden over
+    /// the grid and during zooms. Inserting it on the hand-off to 1:1 and removing it as a zoom
+    /// out began rebuilt the native toolbar in those updates, and the top-trailing circle
+    /// (Select ↔ pencil) stuttered with it (2026-12-14).
+    let hostsMorphButton: Bool
     /// The 1:1 photo is settled and outside the tutorial.
     let showsMorphButton: Bool
     let hostsSelectButton: Bool
     let showsSelectButton: Bool
-    /// The trailing circle shows the edit morph's symbol: a 1:1 photo is shown or being zoomed to.
-    let trailingShowsEdit: Bool
-    /// The trailing glass circle is drawn here: in the grid and through every zoom. Over the
-    /// settled photo `GalleryEditActions` draws the identical circle instead, so Select and
-    /// Edit are one circle whose symbol morphs, with no fade-out and fade-in gap between them.
-    let showsTrailingCircle: Bool
     let allowsBack: Bool
     let isSelecting: Bool
     let isLoading: Bool
@@ -27,11 +26,13 @@ struct SavedDrawingsToolbar: ToolbarContent {
     let onBack: () -> Void
 
     var body: some ToolbarContent {
-        if showsMorphButton {
+        if hostsMorphButton {
             ToolbarItemGroup(placement: .bottomBar) {
+                // Transparent (the glass is `GalleryMorphActions`): only input is switched.
                 GalleryMorphToolbarButton(state: morphState, collapsing: editMorphState)
-                    .disabled(isCleanViewing || isLoading || isTransitioning)
-                    .accessibilityHidden(isCleanViewing || isTransitioning)
+                    .disabled(!showsMorphButton || isCleanViewing || isLoading || isTransitioning)
+                    .allowsHitTesting(showsMorphButton && !isCleanViewing)
+                    .accessibilityHidden(!showsMorphButton || isCleanViewing || isTransitioning)
                 Spacer(minLength: 0)
             }
         }
@@ -54,39 +55,20 @@ struct SavedDrawingsToolbar: ToolbarContent {
         }
     }
 
+    /// The native slot only: transparent, it takes taps. Its glass circle and symbol are
+    /// `GalleryTrailingCircle`, drawn by the gallery next to the edit morph's own circle.
+    /// When the toolbar drew it, the hand-off between the two circles (toolbar host vs.
+    /// gallery) landed in different frames: a stutter both ways (device log 2026-12-14).
     private var selectButton: some View {
-        // Same hidden-chrome slot and glass circle as the back button.
         Button(action: onToggleSelecting) {
             Image(systemName: "checkmark.circle")
                 .opacity(0)
         }
         .disabled(isLoading || isTransitioning || !showsSelectButton)
         .watchToolbarButtonStyle(diameter: GalleryMorphState.toolbarDiameter, hidesNativeChrome: true)
-        .overlay {
-            Image(systemName: trailingSymbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-                .modifier(GalleryTrailingSymbolTransition())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: trailingSymbol)
-                .frame(width: GalleryMorphState.buttonDiameter,
-                       height: GalleryMorphState.buttonDiameter)
-                .modifier(CanvasMorphGlass(adaptsToCanvas: true))
-                // The visible circle carries the hint; the button's own label stays transparent.
-                .tutorialHint(tutorial, steps: [.startSelection], isSuggested: !isSelecting)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        // Hand-offs to the edit morph's own circle are instant (both look the same);
-        // only Select's own appearance changes, such as in the tutorial, fade.
-        .opacity(showsTrailingCircle ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsSelectButton)
         .allowsHitTesting(showsSelectButton)
         .accessibilityHidden(!showsSelectButton)
         .accessibilityLabel(L10n.text(isSelecting ? "Cancel" : "Select"))
-    }
-
-    private var trailingSymbol: String {
-        trailingShowsEdit ? GalleryEditActions.collapsedSymbol : (isSelecting ? "xmark" : "checkmark.circle")
     }
 
     /// The native slot of the photo's edit morph (`GalleryEditActions` draws its glass).
@@ -132,14 +114,44 @@ struct SavedDrawingsToolbar: ToolbarContent {
     }
 }
 
-/// Select ↔ Edit and Select ↔ Cancel replace their symbol in place; Magic Replace where
-/// the system has it.
-private struct GalleryTrailingSymbolTransition: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(watchOS 11.0, *) {
-            content.contentTransition(.symbolEffect(.replace.magic(fallback: .replace.downUp)))
-        } else {
-            content.contentTransition(.symbolEffect(.replace.downUp))
+/// The visible top-trailing circle over the grid and through every zoom: Select, Cancel, or
+/// the edit morph's pencil while a zoom heads to 1:1. Drawn by the gallery at the toolbar
+/// slot's frame (`editMorphState.toolbarFrame`, the same slot as the Select button), where
+/// `GalleryEditActions` draws its collapsed circle over the settled photo: the two swap in
+/// one update of one view tree, with the same glass, size and symbol.
+struct GalleryTrailingCircle: View {
+    let state: GalleryMorphState
+    let canvasOrigin: CGPoint
+    let size: CGSize
+    let symbol: String
+    let tutorial: TutorialSession
+    let isSelecting: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let diameter = GalleryMorphState.buttonDiameter
+        // As `GalleryEditActions` places its collapsed circle.
+        let anchor = state.toolbarFrame.flatMap { frame -> CGPoint? in
+            guard !frame.isEmpty else { return nil }
+            return CGPoint(x: frame.midX - canvasOrigin.x, y: frame.midY - canvasOrigin.y)
+        } ?? CGPoint(x: size.width - 30, y: 26)
+        // A plain crossfade between the old and new symbol (user's choice, 2026-12-14): Magic
+        // Replace morphed the shapes frame by frame and looked jerky whenever the zoom's
+        // first frames ran late; a fade only blends two finished images.
+        ZStack {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .id(symbol)
+                .transition(.opacity)
         }
+        .foregroundStyle(.primary)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: symbol)
+        .frame(width: diameter, height: diameter)
+            .modifier(GalleryMorphGlass())
+            .tutorialHint(tutorial, steps: [.startSelection], isSuggested: !isSelecting)
+            .position(anchor)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
+
