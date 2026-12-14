@@ -162,7 +162,6 @@ nonisolated enum GalleryThumbnailDiskCache {
                 return (url, values.contentModificationDate ?? .distantPast, values.fileSize ?? 0)
             }
             var total = entries.reduce(0) { $0 + $1.bytes }
-            let before = total, count = entries.count
             if total > byteLimit {
                 entries.sort { $0.date < $1.date }
                 for entry in entries where total > byteLimit * 3 / 4 {
@@ -170,10 +169,6 @@ nonisolated enum GalleryThumbnailDiskCache {
                     total -= entry.bytes
                 }
             }
-            guard GallerySignposts.logsTiming else { return }
-            let mb = Double(before) / 1_048_576, kept = Double(total) / 1_048_576
-            GallerySignposts.timingLog.notice(
-                "GAL thumb cache \(count) files \(mb, format: .fixed(precision: 1))MB, after prune \(kept, format: .fixed(precision: 1))MB")
         }
     }
 

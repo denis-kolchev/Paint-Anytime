@@ -39,6 +39,7 @@ struct SavedDrawingsView: View {
                 if let id = gridStorage.nearestToCenter(),
                    let drawing = drawings.first(where: { $0.id == id }) {
                     gridStorage.focusedDrawing = drawing
+                    gridStorage.focusSource = "center"
                 }
             }
             return gridStorage.focusedDrawing
@@ -46,6 +47,7 @@ struct SavedDrawingsView: View {
         nonmutating set {
             gridStorage.focusIsStale = false
             gridStorage.focusedDrawing = newValue
+            gridStorage.focusSource = "assigned"
         }
     }
     @State private var pendingDeletion: CanvasExport?
@@ -540,6 +542,7 @@ struct SavedDrawingsView: View {
             }),
             onChange: { [step = tutorial.step] event in
                 tutorial.usedCrown(in: step, velocity: event.velocity)
+                GallerySignpostTracker.shared.crownVelocity(event.velocity)
                 #if DEBUG
                 if GalleryDebug.isEnabled { WatchGalleryDiagnostics.shared.crownVelocity = event.velocity }
                 #endif
@@ -805,6 +808,7 @@ struct SavedDrawingsView: View {
         #endif
         tutorial.activity()
         focusedDrawing = drawing
+        gridStorage.focusSource = "tap"
         if zoomLevel == 0 { setZoom(1) }
         else { open(drawing) }
     }
@@ -814,6 +818,7 @@ struct SavedDrawingsView: View {
     private func tapDuringZoom(at point: CGPoint) {
         let url = gridZoom.url(at: point)
         func record(_ result: String) {
+            GallerySignpostTracker.shared.note("tap \(result) during \(gridZoom.isSettling ? "settle" : gridZoom.pendingCommit != nil ? "restore" : "input")")
             #if DEBUG
             WatchGalleryDiagnostics.shared.tap(url, source: "zoom \(gridZoom.debugPhase)", result: result)
             #endif
@@ -855,6 +860,7 @@ struct SavedDrawingsView: View {
         WatchGalleryDiagnostics.shared.replayed(result: zoomLevel == 0 ? "zoom 3c" : "open")
         #endif
         focusedDrawing = drawing
+        gridStorage.focusSource = "queued tap"
         if zoomLevel == 0 { setZoom(1) }
         else { open(drawing) }
     }
@@ -893,6 +899,7 @@ struct SavedDrawingsView: View {
         case 3: destination = 5
         default:
             queuedTap = (nil, gridZoom.sessionID)
+            GallerySignpostTracker.shared.note("back queued close")
             #if DEBUG
             WatchGalleryDiagnostics.shared.back(result: "queued close (\(gridZoom.debugPhase))")
             #endif
@@ -903,6 +910,7 @@ struct SavedDrawingsView: View {
         #if DEBUG
         WatchGalleryDiagnostics.shared.back(result: "retarget \(heading)c→\(destination)c (\(gridZoom.debugPhase))")
         #endif
+        GallerySignpostTracker.shared.note("back retarget \(heading)c→\(destination)c")
         gridZoom.settle(to: destination, reduceMotion: reduceMotion)
         WKInterfaceDevice.current().play(.click)
     }
@@ -931,6 +939,7 @@ struct SavedDrawingsView: View {
             withoutAnimation {
                 returnGridLevel = gridZoom.baseColumns == 5 ? 0 : 1
                 focusedDrawing = drawing
+                gridStorage.focusSource = "pager"
                 selectedDrawing = drawing
                 transitionBitmap = gridZoom.bitmaps[drawing.url]
                 zoomLevel = fullscreenLevel
@@ -957,6 +966,9 @@ struct SavedDrawingsView: View {
             leadingSlots = commit.leading
             if let target = gridZoom.target {
                 focusedDrawing = drawings.first { $0.url == target }
+                // The zoom's own target, not the committed (centered) tile: after a pan
+                // they differ. The hand-off line checks it against the center.
+                gridStorage.focusSource = "restore"
             }
         }
         if commit.anchorY == -1 {
@@ -1019,6 +1031,17 @@ struct SavedDrawingsView: View {
 
     private func beginGridZoom(target: CanvasExport) {
         guard !gridZoom.active else { return }
+        // Timing log: whether the grid was still moving, and how old the tile frames the
+        // zoom captures are (they lag the grid drawn during inertia).
+        let scrollNote: String
+        if GallerySignposts.logsTiming {
+            let state = scroller.isDragging ? "drag" : scroller.motion != nil ? "inertia" : "idle"
+            let before = scroller.currentOffset
+            let age = (ProcessInfo.processInfo.systemUptime - gridStorage.framesUpdatedAt) * 1000
+            scrollNote = "scroll \(state) at \(Int(before.rounded())), frames \(Int(age.rounded()))ms old"
+        } else {
+            scrollNote = ""
+        }
         // A zoom during inertia starts from the tiles on screen now.
         scroller.stop()
         // Debug HUD (Debug info on screen): this zoom's events and its frames over 25 ms.
@@ -1037,6 +1060,16 @@ struct SavedDrawingsView: View {
             sourceFrame: frame, viewport: galleryViewport, topInset: galleryTopInset,
             bottomInset: tutorialHintReservedHeight + 12, layout: imageLayout,
             cached: cached, favorites: Set(drawings.filter(\.isFavorite).map(\.url)), crown: crownPosition)
+        if GallerySignposts.logsTiming, gridZoom.active, let index = drawings.firstIndex(where: { $0.id == target.id }) {
+            let source = selectedDrawing?.id == target.id ? "selected"
+                : gridStorage.focusedDrawing?.id == target.id ? "focus:\(gridStorage.focusSource)" : "other"
+            let nearest = showsFullscreen ? nil : gridStorage.nearestToCenter()
+                .flatMap { id in drawings.firstIndex { $0.id == id } }
+            GallerySignpostTracker.shared.zoomTarget(index: index, source: source,
+                frame: frame,
+                viewportHeight: galleryViewport.height, nearestIndex: nearest, focal: gridZoom.focalText,
+                scroll: scrollNote)
+        }
         resetPhotoZoom()
         isCleanViewing = false
         collapseMorphs()
@@ -1081,13 +1114,44 @@ struct SavedDrawingsView: View {
                 return
             }
         }
+        let delta = value - crownPosition
+        // Past 5 columns the Crown's inertia sends shrinking outward steps for up to a second
+        // after the finger leaves (device logs: |Δ| 0.2–0.5 down to 0.001, all outward), and
+        // its idle callback waits for them: 7×7 stayed on screen 0.7–2.3 s. The first small
+        // outward step there snaps back; the rest of the tail is dropped.
+        let inertiaStep = delta < 0 && -delta < Self.crownInertiaStep
+        if gridStorage.swallowsCrownInertia {
+            if inertiaStep {
+                crownPosition = value
+                if gridZoom.active { gridZoom.absorbCrown(value) }
+                GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position),
+                    route: "ignored:inertia", delta: delta)
+                return
+            }
+            gridStorage.swallowsCrownInertia = false
+            GallerySignpostTracker.shared.note("crown turns again (Δ \((delta * 1000).rounded() / 1000))")
+        }
+        // After the inertia check: a step of the tail must not open a zoom. It used to, after
+        // every hand-off, and that zoom had no destination: it stayed at 5 columns with the
+        // grid's scroller disabled, so the finger panned it instead of scrolling.
         if !gridZoom.active {
             guard let target = selectedDrawing ?? focusedDrawing ?? drawings.first else { return }
             beginGridZoom(target: target)
         }
+        if gridZoom.active, inertiaStep, gridZoom.position < 0 {
+            gridStorage.swallowsCrownInertia = true
+            crownPosition = value
+            gridZoom.absorbCrown(value)
+            GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position),
+                route: "ignored:inertia", delta: delta)
+            GallerySignpostTracker.shared.note("crown inertia (Δ \((delta * 1000).rounded() / 1000)) → snap back")
+            gridZoom.settle(to: 5, reduceMotion: reduceMotion)
+            return
+        }
         gridZoom.updateCrown(value)
         crownPosition = value
-        GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position), route: "grid")
+        GallerySignpostTracker.shared.crownTick(position: Double(gridZoom.position), route: "grid",
+            delta: delta, focal: gridZoom.focalText, panned: gridZoom.offsetY != 0)
     }
 
     private func settleCrownZoom() {
@@ -1096,6 +1160,20 @@ struct SavedDrawingsView: View {
         #endif
         crownTurnZoomsPhoto = false
         GallerySignpostTracker.shared.crownIdle(position: Double(gridZoom.position))
+        // The snap back already settles (or has handed back): settling again would restart
+        // it with the slow return-to-base timing.
+        if gridStorage.swallowsCrownInertia {
+            gridStorage.swallowsCrownInertia = false
+            if !gridZoom.active {
+                // The reset the hand-off skipped while the Crown still moved.
+                crownPosition = Double(zoomLevel)
+            } else if !gridZoom.hasDestination {
+                // A zoom with nowhere to go keeps the grid's scroller off: never leave one.
+                GallerySignpostTracker.shared.note("idle settles a zoom left without destination")
+                gridZoom.settle(reduceMotion: reduceMotion)
+            }
+            return
+        }
         gridZoom.settle(reduceMotion: reduceMotion)
     }
 
@@ -1125,15 +1203,46 @@ struct SavedDrawingsView: View {
         }
     }
 
+    /// A Crown step outward smaller than this, past 5 columns, is the Crown's inertia.
+    /// Turns by a finger measured 0.1–0.5 per step at their start.
+    private static let crownInertiaStep = 0.05
+
     private func completeGridZoom() {
         #if DEBUG
         WatchGalleryDiagnostics.shared.zoomCompleted()
         #endif
         MenuGalleryTransitionDiagnostics.shared.mark("hand-off", awaitsFrame: true)
-        GallerySignpostTracker.shared.handOff()
+        // A finger moved the grid during the zoom: the start tile went with it (device logs:
+        // the next zoom started 190 pt above the screen). As after a scroll, the next zoom
+        // starts from the tile nearest the screen's center. (Chaining "the tile under the last
+        // start point" drifted by up to half a row per zoom: 117 → 99 → 84.)
+        if !showsFullscreen, gridZoom.offsetY != 0 {
+            gridStorage.focusIsStale = true
+        }
+        if GallerySignposts.logsTiming {
+            func index(_ id: URL?) -> Int? { id.flatMap { id in drawings.firstIndex { $0.id == id } } }
+            let start = GallerySignpostTracker.shared.zoomTargetIndex
+                .flatMap { drawings.indices.contains($0) ? thumbnailFrames[drawings[$0].id] : nil }
+            // Read through `focusedDrawing`: a stale focus is recomputed from the center here.
+            let focus = focusedDrawing
+            let focusFrame = focus.flatMap { thumbnailFrames[$0.id] }
+            let onScreen: Bool? = showsFullscreen ? nil : focusFrame.map {
+                $0.maxY > gridStorage.focusTop && $0.minY < galleryViewport.height
+            } ?? false
+            GallerySignpostTracker.shared.handOff(focusIndex: index(focus?.id),
+                focusSource: gridStorage.focusSource, focusOnScreen: onScreen,
+                centerIndex: showsFullscreen ? nil : index(gridStorage.nearestToCenter()),
+                columns: showsFullscreen ? 1 : columnCount, targetFrame: start)
+        } else {
+            GallerySignpostTracker.shared.handOff(focusIndex: nil, centerIndex: nil, columns: 1)
+        }
         let session = gridZoom.sessionID
         gridZoom.reset()
-        crownPosition = Double(zoomLevel)
+        // Not while the Crown's inertia still runs (a snap back from 7×7 hands off before it
+        // ends): the Crown keeps its own value then, so the next step arrived as a jump of
+        // −4…−25 and started a new zoom straight into 7×7, over and over, and the finger
+        // panned those zooms instead of scrolling. The Crown's idle callback resets it.
+        if !gridStorage.swallowsCrownInertia { crownPosition = Double(zoomLevel) }
         // Unlike the phone's pinch lift, a watch zoom leaves no stray tap behind,
         // so the grid accepts the next tap immediately (no 0.3 s suppression).
         replayQueuedTap(session: session)

@@ -26,6 +26,8 @@ final class GalleryGridZoom {
     /// The displayed position now; the overlay samples `position(at:)` per frame instead.
     var position: CGFloat { position(at: Date()) }
     var isSettling: Bool { settleCurve != nil }
+    /// A settlement runs, has landed, or its commit waits for the restore.
+    var hasDestination: Bool { settleCurve != nil || settledColumns != nil || pendingCommit != nil }
 
     func position(at date: Date) -> CGFloat {
         settleCurve?.position(at: date) ?? restingPosition
@@ -48,6 +50,7 @@ final class GalleryGridZoom {
     private var layout = GalleryImageLayout()
     private var panRange: CGFloat = 0
     private var lastPan: CGFloat = 0
+    @ObservationIgnored private var panStartOffset: CGFloat = 0
     private var settledColumns: Int?
     private var crownInput: Double = 0
     @ObservationIgnored private var animation: Task<Void, Never>?
@@ -74,6 +77,14 @@ final class GalleryGridZoom {
     var presentationOffsetY: CGFloat { presentationOffsetY(position: position) }
 
     func presentationOffsetY(position: CGFloat) -> CGFloat { offsetY * min(1, max(0, 2 - position)) }
+
+    /// Timing log: the screen point the zoom scales around, and how far a pan moved it
+    /// from where the session started.
+    var focalText: String {
+        let anchor = Int((elasticAnchor.y + topInset).rounded())
+        let pan = Int(presentationOffsetY.rounded())
+        return "focal y \(anchor + pan)" + (pan != 0 ? " (start \(anchor), pan \(pan))" : "")
+    }
 
     func begin(images urls: [URL], target: URL, baseColumns: Int, baseLeading: Int,
                sourceFrame: CGRect, viewport: CGSize, topInset: CGFloat, bottomInset: CGFloat,
@@ -201,6 +212,12 @@ final class GalleryGridZoom {
         GallerySignpostTracker.shared.zoomPosition(Double(restingPosition))
     }
 
+    /// Follows the Crown's value without moving: steps the gallery drops (its inertia
+    /// after a snap back) must not add up into the next real turn.
+    func absorbCrown(_ value: Double) {
+        crownInput = value
+    }
+
     func settle(to requested: Int? = nil, reduceMotion: Bool) {
         guard active else { return }
         interrupt()
@@ -287,6 +304,12 @@ final class GalleryGridZoom {
     func pan(to translation: CGFloat) {
         guard active else { return }
         if !isPanning {
+            if GallerySignposts.logsTiming {
+                let state = isSettling ? "settle→\(settleDestination ?? 0)c"
+                    : pendingCommit != nil ? "restore" : settledColumns.map { "landed \($0)c" } ?? "Crown input"
+                panStartOffset = offsetY
+                GallerySignpostTracker.shared.panBegan(position: Double(position), state: state, offsetY: Double(offsetY))
+            }
             isPanning = true
             lastPan = 0
             pendingCommit = nil
@@ -320,6 +343,7 @@ final class GalleryGridZoom {
 
     func endPan() {
         MenuGalleryTransitionDiagnostics.shared.mark("pan end")
+        GallerySignpostTracker.shared.panEnded(offsetY: Double(offsetY), moved: Double(offsetY - panStartOffset))
         isPanning = false
         lastPan = 0
         commitIfReady()
@@ -335,12 +359,16 @@ final class GalleryGridZoom {
         MenuGalleryTransitionDiagnostics.shared.mark("commit \(columns)" + (columns == baseColumns && offsetY == 0 && nativeGridIsOriginal ? "=" : ""))
         if columns == 1 {
             pendingCommit = GalleryZoomCommit(columns: 1, leading: 0, target: target, anchorY: 0.5, viewportTop: singleFrame.minY + topInset)
+            GallerySignpostTracker.shared.commit(columns: 1, targetIndex: index, zoomIndex: index,
+                offsetY: Double(offsetY), shortcut: false, viewportTop: Double(singleFrame.minY + topInset))
             return
         }
         if columns == baseColumns, offsetY == 0, nativeGridIsOriginal {
             // The original grid is still mounted at its exact original offset.
             pendingCommit = GalleryZoomCommit(columns: columns, leading: baseLeading, target: target,
                 anchorY: -1, viewportTop: (tops[columns] ?? 0) + topInset)
+            GallerySignpostTracker.shared.commit(columns: columns, targetIndex: index, zoomIndex: index,
+                offsetY: 0, shortcut: true, viewportTop: Double((tops[columns] ?? 0) + topInset))
             return
         }
         let placement = GalleryZoomRules.placement(index: index, images: snapshot, columns: columns,
@@ -358,6 +386,8 @@ final class GalleryGridZoom {
         pendingCommit = GalleryZoomCommit(columns: columns, leading: leading[columns] ?? 0,
             target: snapshot[visibleIndex], anchorY: abs(denominator) > 1 ? visibleTop / denominator : 0.5,
             viewportTop: visibleTop + topInset)
+        GallerySignpostTracker.shared.commit(columns: columns, targetIndex: visibleIndex, zoomIndex: index,
+            offsetY: Double(offsetY), shortcut: false, viewportTop: Double(visibleTop + topInset))
     }
 
     func reset(keepingError: Bool = false) {

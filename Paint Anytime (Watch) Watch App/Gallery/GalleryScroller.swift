@@ -25,6 +25,12 @@ final class GalleryScrollModel {
     /// The touch stopped inertia: it only catches the grid, it does not open a tile.
     @ObservationIgnored private var dragCaughtMotion = false
     @ObservationIgnored private var motionEnd: Task<Void, Never>?
+    /// The offset of the last drawn frame. The tile frames a zoom captures were laid out at
+    /// it, not at `currentOffset`, which has run on since (device log: 3 pt).
+    @ObservationIgnored private var drawnOffset: CGFloat?
+
+    /// The scroller drew the grid at `offset`; called from its timeline, observes nothing.
+    func drew(_ offset: CGFloat) { drawnOffset = offset }
 
     var maxOffset: CGFloat { max(0, contentHeight + topInset + bottomInset - viewportHeight) }
     var isDragging: Bool { dragOrigin != nil }
@@ -49,10 +55,11 @@ final class GalleryScrollModel {
         GallerySignpostTracker.shared.scrollJumped(to: Double(offset))
     }
 
-    /// Freezes inertia where it is on screen (a zoom starts from the tiles shown now).
+    /// Freezes inertia where it is on screen: at the last drawn frame, whose tile frames
+    /// the zoom starts from.
     func stop() {
         guard motion != nil else { return }
-        let position = currentOffset
+        let position = drawnOffset ?? currentOffset
         cancelMotion()
         offset = clamped(position)
     }
@@ -281,6 +288,7 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
         GeometryReader { geometry in
             TimelineView(.animation(minimumInterval: nil, paused: model.motion == nil)) { context in
                 let shown = model.displayedOffset(at: context.date.timeIntervalSinceReferenceDate)
+                let _ = model.drew(shown)
                 // Timing log: one call per drawn position, so gaps between them are dropped frames.
                 let _ = GallerySignpostTracker.shared.scrollFrame(offset: Double(shown))
                 ZStack(alignment: .top) {

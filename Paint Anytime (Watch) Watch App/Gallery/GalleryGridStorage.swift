@@ -50,6 +50,12 @@ final class GalleryGridStorage {
     private(set) var arrivals: [URL: Date] = [:]
     let canvas = GalleryGridCanvasState()
     var focusedDrawing: CanvasExport?
+    /// Timing log: how `focusedDrawing` was last set (center, tap, restore, page…).
+    var focusSource = "none"
+    /// The Crown's inertia after a snap back from 7×7: its small outward steps are dropped
+    /// until the Crown rests or turns for real, so the tail neither holds 7×7 nor starts
+    /// a new zoom after the hand-off.
+    var swallowsCrownInertia = false
     var lastCrownInputTarget: GalleryCrownInput.Target?
     /// The grid moved since `focusedDrawing` was last computed; the next read recomputes it.
     var focusIsStale = false
@@ -59,10 +65,14 @@ final class GalleryGridStorage {
     /// The tile nearest the viewport's center among those below the header, from the last
     /// reported frames. Computed when read (zoom start), not on every scroll frame.
     func nearestToCenter() -> URL? {
-        let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+        nearest(to: CGPoint(x: viewport.width / 2, y: viewport.height / 2))
+    }
+
+    /// The tile on screen (below the header) nearest a point of the gallery's space.
+    func nearest(to point: CGPoint) -> URL? {
         var best: (url: URL, distance: CGFloat)?
         for (url, frame) in frames where frame.maxY > focusTop && frame.minY < viewport.height {
-            let distance = hypot(frame.midX - center.x, frame.midY - center.y)
+            let distance = hypot(frame.midX - point.x, frame.midY - point.y)
             if best == nil || distance < best!.distance { best = (url, distance) }
         }
         return best?.url
@@ -124,7 +134,11 @@ final class GalleryGridStorage {
         releaseTask = nil
     }
 
+    /// Timing log: when the tile frames were last reported (system uptime).
+    private(set) var framesUpdatedAt = 0.0
+
     func update(frames: [URL: CGRect], viewport: CGSize) {
+        framesUpdatedAt = ProcessInfo.processInfo.systemUptime
         self.frames = frames
         self.viewport = viewport
         applyVisibility()
