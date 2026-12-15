@@ -5,8 +5,8 @@ import SwiftUI
 struct WatchTextEditorView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
     let controller: CanvasController
-    /// Places the text on the canvas, given the preview's width.
-    let onInsert: (CanvasText, CGFloat) -> Void
+    /// Places the text on the canvas.
+    let onInsert: (CanvasText) -> Void
     @AppStorage("watch.inkPalette.v1") private var paletteData = Data()
     @AppStorage("watch.inkPalettes.v2") private var palettesData = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,7 +14,6 @@ struct WatchTextEditorView: View {
     @FocusState private var crownFocused: Bool
     @State private var content = CanvasText.saved()
     @State private var pageIndex = 0
-    @State private var previewWidth: CGFloat = 0
     @State private var showsHiddenLayerAlert = false
     @State private var colors = InkPreset.all
 
@@ -91,7 +90,7 @@ struct WatchTextEditorView: View {
                     $0.isVisible = true
                     if $0.opacity <= 0 { $0.opacity = 1 }
                 }
-                onInsert(content, previewWidth)
+                onInsert(content)
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
@@ -108,7 +107,6 @@ struct WatchTextEditorView: View {
             context.withCGContext { content.draw(in: $0, canvas: size) }
         }
         .background(ToolStrokePreview.paperColor)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { previewWidth = $0 }
         .accessibilityElement()
         .accessibilityLabel(content.text)
         .overlay {
@@ -245,7 +243,7 @@ struct WatchTextEditorView: View {
         // A hidden layer would hide the text too, and the lasso could not move it.
         let layer = controller.selectedLayer
         guard layer.isVisible, layer.opacity > 0 else { return showsHiddenLayerAlert = true }
-        onInsert(content, previewWidth)
+        onInsert(content)
     }
 
     private func select(_ index: Int) {

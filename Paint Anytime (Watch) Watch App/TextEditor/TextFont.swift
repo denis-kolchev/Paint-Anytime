@@ -12,7 +12,7 @@ enum TextFont {
     static let all = [
         systemID, "DIN Alternate", "SF Compact Rounded", "Montserrat", "Oswald",
         "Times New Roman", "Courier New",
-        "Comic Relief", "Marck Script", "Pacifico", "Great Vibes", "Amatic SC",
+        "Comic Relief", "Marck Script", "Great Vibes", "Amatic SC",
         "Handjet"
     ]
 

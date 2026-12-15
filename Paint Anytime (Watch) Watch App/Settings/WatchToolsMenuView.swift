@@ -11,7 +11,7 @@ struct WatchToolsMenuView: View {
     /// offers no canvas actions.
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
     /// Places text on the canvas; without it the page offers no text editor.
-    var onInsertText: ((CanvasText, CGFloat) -> Void)? = nil
+    var onInsertText: ((CanvasText) -> Void)? = nil
     var guides = PerspectiveGuides.shared
     @ObservedObject var tutorial = TutorialSession.inactive
     /// The tutorial opens Perspective guides as its own page instead of pushing it.

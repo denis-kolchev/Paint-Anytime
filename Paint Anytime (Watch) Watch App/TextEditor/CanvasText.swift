@@ -22,14 +22,6 @@ struct CanvasText: Codable, Equatable {
             case .right: "text.alignright"
             }
         }
-
-        var coreText: CTTextAlignment {
-            switch self {
-            case .left: .left
-            case .center: .center
-            case .right: .right
-            }
-        }
     }
 
     static let sizeRange = 8.0...200.0
@@ -59,49 +51,99 @@ struct CanvasText: Codable, Equatable {
         }
     }
 
-    /// Draws the text wrapped to `canvas`, vertically centered, in a context whose origin is
-    /// the top-left corner. Core Text takes letters missing from the font from other fonts.
+    /// Room around the letters, in screen points, so the preview's rounded corners never cut them.
+    private static let margin: CGFloat = 6
+
+    /// The text broken only at its typed line breaks, each line placed by its own metrics.
+    private struct Layout {
+        var lines: [(fill: CTLine, stroke: CTLine?, origin: CGPoint)]
+        /// Everything drawn, the lines' full height and the letters' outlines included, with the
+        /// y axis pointing up.
+        var bounds: CGRect
+    }
+
+    private func layout() -> Layout {
+        let font = TextFont.font(self.font, size: size)
+        let paragraphs = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let measured = paragraphs.map { paragraph in
+            let fill = CTLineCreateWithAttributedString(attributed(paragraph, outlined: false))
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            let width = CGFloat(CTLineGetTypographicBounds(fill, &ascent, &descent, &leading))
+                - CGFloat(CTLineGetTrailingWhitespaceWidth(fill))
+            if paragraph.isEmpty {
+                ascent = CTFontGetAscent(font)
+                descent = CTFontGetDescent(font)
+                leading = CTFontGetLeading(font)
+            }
+            return (fill: fill, paragraph: paragraph, width: max(0, width), ascent: ascent, descent: descent + leading)
+        }
+        let width = measured.map(\.width).max() ?? 0
+        var lines: [(fill: CTLine, stroke: CTLine?, origin: CGPoint)] = []
+        var ink = CGRect.null
+        var baseline: CGFloat = 0
+        for line in measured {
+            baseline -= line.ascent
+            let x: CGFloat = switch alignment {
+            case .left: 0
+            case .center: (width - line.width) / 2
+            case .right: width - line.width
+            }
+            let origin = CGPoint(x: x, y: baseline)
+            // Script letters often reach past the line's metrics.
+            let glyphs = CTLineGetBoundsWithOptions(line.fill, .useGlyphPathBounds)
+            if !glyphs.isEmpty { ink = ink.union(glyphs.offsetBy(dx: x, dy: baseline)) }
+            let stroke = outline > 0 ? CTLineCreateWithAttributedString(attributed(line.paragraph, outlined: true)) : nil
+            lines.append((line.fill, stroke, origin))
+            baseline -= line.descent
+        }
+        let metrics = CGRect(x: 0, y: baseline, width: width, height: -baseline)
+        // Half of the outline's stroke lies outside the letters.
+        let outlined = ink.isNull ? metrics : metrics.union(ink.insetBy(dx: -outline, dy: -outline))
+        return Layout(lines: lines, bounds: outlined)
+    }
+
+    /// Draws the text centered in `canvas`, in a context whose origin is the top-left corner.
+    /// Text larger than `canvas` is shrunk to fit it whole, so enlarging it further keeps it as
+    /// large on screen. Core Text takes letters missing from the font from other fonts.
     func draw(in context: CGContext, canvas: CGSize) {
         guard !text.isEmpty else { return }
-        // Room for the outline of letters at the edges.
-        let inset = CGFloat(6 + outline)
-        let width = max(1, canvas.width - 2 * inset)
-        let fill = CTFramesetterCreateWithAttributedString(attributed(outlined: false))
-        let height = CTFramesetterSuggestFrameSizeWithConstraints(
-            fill, CFRange(), nil, CGSize(width: width, height: .greatestFiniteMagnitude), nil).height
-        // Text taller than the canvas keeps its beginning visible.
-        let top = max(inset, (canvas.height - height) / 2)
-        // Spare room below, so rounding never drops the last line.
-        let spare = CGFloat(size)
-        let frame = CGPath(rect: CGRect(x: inset, y: canvas.height - top - height - spare,
-                                        width: width, height: height + spare), transform: nil)
+        draw(layout(), in: context, canvas: canvas)
+    }
+
+    private func draw(_ layout: Layout, in context: CGContext, canvas: CGSize) {
+        let box = layout.bounds
+        let scale = min(1, (canvas.width - 2 * Self.margin) / box.width, (canvas.height - 2 * Self.margin) / box.height)
+        guard scale.isFinite, scale > 0 else { return }
 
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = .identity
-        context.translateBy(x: 0, y: canvas.height)
-        context.scaleBy(x: 1, y: -1)
+        // The bottom-left corner of the drawing, with the y axis pointing up as Core Text expects.
+        context.translateBy(x: (canvas.width - box.width * scale) / 2, y: (canvas.height + box.height * scale) / 2)
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -box.minX, y: -box.minY)
         if outline > 0 {
             // Below the letters, so only the half of the stroke outside them shows.
             context.setLineJoin(.round)
-            let stroke = CTFramesetterCreateWithAttributedString(attributed(outlined: true))
-            CTFrameDraw(CTFramesetterCreateFrame(stroke, CFRange(), frame, nil), context)
+            for line in layout.lines {
+                guard let stroke = line.stroke else { continue }
+                context.textPosition = line.origin
+                CTLineDraw(stroke, context)
+            }
         }
-        CTFrameDraw(CTFramesetterCreateFrame(fill, CFRange(), frame, nil), context)
+        for line in layout.lines {
+            context.textPosition = line.origin
+            CTLineDraw(line.fill, context)
+        }
     }
 
-    /// The text as one object centered in `area`, broken into the same lines and as large on
-    /// screen as in an editor preview of `width`, but never larger than `area`.
-    /// `zoomScale` is the number of screen points per canvas point.
-    func object(previewWidth width: CGFloat, in area: CGRect, zoomScale: CGFloat, displayScale: CGFloat) -> Stroke? {
-        let inset = CGFloat(6 + outline)
-        let lineWidth = max(1, width - 2 * inset)
-        let measured = CTFramesetterSuggestFrameSizeWithConstraints(
-            CTFramesetterCreateWithAttributedString(attributed(outlined: false)), CFRange(), nil,
-            CGSize(width: lineWidth, height: .greatestFiniteMagnitude), nil)
-        // Trimmed to the longest line, so the selection frame hugs the text.
-        let box = CGSize(width: min(lineWidth, ceil(measured.width) + 1) + 2 * inset,
-                         height: ceil(measured.height) + 2 * inset)
+    /// The text as one object centered in `area`, as large on screen as its size, but never
+    /// larger than `area`. `zoomScale` is the number of screen points per canvas point.
+    func object(in area: CGRect, zoomScale: CGFloat, displayScale: CGFloat) -> Stroke? {
+        guard !text.isEmpty else { return nil }
+        let layout = layout()
+        // Hugs the text, so the selection frame does too.
+        let box = CGSize(width: layout.bounds.width + 2 * Self.margin, height: layout.bounds.height + 2 * Self.margin)
         // Canvas points per point of the text.
         let fit = min(1 / zoomScale, area.width / box.width, area.height / box.height)
         // Twice the screen's pixels, so the text can be enlarged afterwards.
@@ -115,23 +157,16 @@ struct CanvasText: Codable, Equatable {
         // `draw` expects the origin at the top.
         context.translateBy(x: 0, y: CGFloat(context.height))
         context.scaleBy(x: CGFloat(context.width) / box.width, y: -CGFloat(context.height) / box.height)
-        draw(in: context, canvas: box)
+        draw(layout, in: context, canvas: box)
         guard let image = context.makeImage(), let png = WatchPhotoImport.png(image) else { return nil }
         let size = CGSize(width: box.width * fit, height: box.height * fit)
         return WatchSketchAssist.rasterStroke(png: png, imageSize: size, in: CGRect(
             x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height))
     }
 
-    private func attributed(outlined: Bool) -> CFAttributedString {
-        var alignment = alignment.coreText
-        let paragraph = withUnsafePointer(to: &alignment) { pointer in
-            var setting = CTParagraphStyleSetting(spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size,
-                                                  value: pointer)
-            return CTParagraphStyleCreate(&setting, 1)
-        }
+    private func attributed(_ string: String, outlined: Bool) -> CFAttributedString {
         var attributes: [CFString: Any] = [
             kCTFontAttributeName: TextFont.font(font, size: size),
-            kCTParagraphStyleAttributeName: paragraph,
             kCTForegroundColorAttributeName: Self.cgColor(color)
         ]
         if outlined {
@@ -139,7 +174,7 @@ struct CanvasText: Codable, Equatable {
             // A percentage of the font size; a positive value draws the stroke alone.
             attributes[kCTStrokeWidthAttributeName] = 2 * outline / size * 100
         }
-        return CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)
+        return CFAttributedStringCreate(nil, string as CFString, attributes as CFDictionary)
     }
 
     private static func cgColor(_ rgba: SIMD4<Float>) -> CGColor {

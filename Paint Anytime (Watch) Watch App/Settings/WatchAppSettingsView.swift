@@ -20,7 +20,7 @@ struct WatchAppSettingsView: View {
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
     /// Places text from the text editor on the canvas, given the width of its preview;
     /// the caller closes the menu first. Without it the menu offers no text editor.
-    var onInsertText: ((CanvasText, CGFloat) -> Void)? = nil
+    var onInsertText: ((CanvasText) -> Void)? = nil
     @ObservedObject var tutorial = TutorialSession.inactive
     /// The tutorial passes its own practice guides; the editor uses the saved ones.
     var guides = PerspectiveGuides.shared

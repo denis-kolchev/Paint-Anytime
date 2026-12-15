@@ -69,7 +69,7 @@ struct ContentView: View {
     @State private var pendingMenuAction: CanvasQuickAction?
     /// Text confirmed in the menu's text editor, and the width of its preview; placed on the
     /// canvas once the menu has closed.
-    @State private var pendingText: (text: CanvasText, previewWidth: CGFloat)?
+    @State private var pendingText: CanvasText?
     /// The canvas Tutorial button presents the menu sheet on the chapter choice.
     @State private var opensTutorialChapters = false
     /// The menu's tutorial is on screen. Set behind the closed iris once the tutorial
@@ -228,8 +228,8 @@ struct ContentView: View {
             }, opensTutorialChapters: opensTutorialChapters, transition: galleryTransition, onCanvasAction: { action in
                 pendingMenuAction = action
                 showsAppSettings = false
-            }, onInsertText: { text, previewWidth in
-                pendingText = (text, previewWidth)
+            }, onInsertText: { text in
+                pendingText = text
                 showsAppSettings = false
             })
         }
@@ -971,9 +971,8 @@ struct ContentView: View {
         guard isActive, !showsGallery, let mapping = lassoToolbarInput.mapping else { return }
         let paper = CGRect(origin: .zero, size: mapping.paperSize)
         let visible = mapping.visibleRect.intersection(paper)
-        guard let object = pending.text.object(previewWidth: pending.previewWidth,
-                                               in: visible.isEmpty ? paper : visible,
-                                               zoomScale: mapping.zoomScale, displayScale: displayScale) else { return }
+        guard let object = pending.object(in: visible.isEmpty ? paper : visible,
+                                          zoomScale: mapping.zoomScale, displayScale: displayScale) else { return }
         startLasso()
         lasso.insert(object, controller: controller)
     }
