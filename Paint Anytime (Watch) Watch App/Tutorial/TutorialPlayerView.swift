@@ -729,10 +729,9 @@ struct TutorialPlayerView: View {
         }
         // Canvas setting pages stay inside the lesson, so its card and hints remain.
         if page == .canvasSettings {
-            CanvasSettingsView(controller: controller, viewportSize: screen.size,
-                               tutorial: tutorial,
-                               onOpenCanvasSize: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSize() } },
-                               onOpenCanvasEditor: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasEditor() } })
+            TutorialCanvasSettingsView(tutorial: tutorial,
+                                       onOpenCanvasSize: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSize() } },
+                                       onOpenCanvasEditor: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasEditor() } })
             .background(Color.black.ignoresSafeArea())
             .transition(.opacity)
             .zIndex(1)
@@ -778,9 +777,8 @@ struct TutorialPlayerView: View {
             .zIndex(1)
         }
         if page == .drawingSettings {
-            DrawingSettingsView(controller: controller, viewportSize: screen.size,
-                                tutorial: tutorial,
-                                onOpenColorBlending: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openColorBlending() } })
+            TutorialDrawingSettingsView(tutorial: tutorial,
+                                        onOpenColorBlending: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openColorBlending() } })
             .background(Color.black.ignoresSafeArea())
             .transition(.opacity)
             .zIndex(1)

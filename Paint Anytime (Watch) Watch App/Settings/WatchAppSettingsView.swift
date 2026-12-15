@@ -2,8 +2,6 @@ import SwiftUI
 
 struct WatchAppSettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
-    @AppStorage(CanvasControlLayout.storageKey) private var controlLayoutData = Data()
-    @AppStorage(CanvasControlLayout.enabledKey) private var customLayoutEnabled = false
     @Environment(\.openURL) private var openURL
     @Environment(\.restartWelcome) private var restartWelcome
     @State private var confirmsStartOver = false
@@ -129,10 +127,50 @@ struct WatchAppSettingsView: View {
                 if tutorialShowsAutosaveRow { tutorialAutosaveRow }
             }
         } else {
-            galleryButton
-            toolsLink
-            settingsRows
+            mainMenuRows
         }
+    }
+
+    /// What the person works on decides the row, most used first: the gallery, the drawing
+    /// tools, the canvas and what surrounds it on screen, settings set once, then help.
+    @ViewBuilder
+    private var mainMenuRows: some View {
+        galleryButton
+        toolsLink
+        canvasLink
+        NavigationLink {
+            SettingsMenuView(controller: controller)
+        } label: {
+            Label(L10n.text("Settings"), systemImage: "gearshape")
+        }
+        NavigationLink {
+            helpPage
+        } label: {
+            Label(L10n.text("Help"), systemImage: "questionmark.circle")
+        }
+        debugRows
+    }
+
+    private var helpPage: some View {
+        List {
+            NavigationLink {
+                TutorialChaptersView(completed: completedTutorialChapters, inProgress: inProgressTutorialChapters,
+                                     onStart: onStartTutorial)
+            } label: {
+                Label(L10n.text("Tutorial"), systemImage: "graduationcap")
+            }
+            Button(action: reportBug) {
+                Label(L10n.text("Report a bug"), systemImage: "envelope")
+            }
+            NavigationLink {
+                WatchLegalDocumentView(title: "Privacy Policy", paragraphs: WatchLegalText.privacy)
+            } label: {
+                Label(L10n.text("Privacy Policy"), systemImage: "hand.raised")
+            }
+        }
+        .labelStyle(CenteredMenuLabelStyle())
+        .navigationTitle(L10n.text("Help"))
+        .toolbarTitleDisplayMode(.inline)
     }
 
     private var galleryButton: some View {
@@ -156,38 +194,9 @@ struct WatchAppSettingsView: View {
         Label(L10n.text("Tools"), systemImage: WatchToolsMenuView.symbol)
     }
 
+    /// Debug builds only, after Help.
     @ViewBuilder
-    private var settingsRows: some View {
-        NavigationLink {
-            DrawingSettingsView(controller: controller, viewportSize: viewportSize)
-        } label: {
-            Label(L10n.text("Drawing"), systemImage: "paintbrush")
-        }
-        canvasLink
-        NavigationLink {
-            TutorialChaptersView(completed: completedTutorialChapters, inProgress: inProgressTutorialChapters,
-                                 onStart: onStartTutorial)
-        } label: {
-            Label(L10n.text("Tutorial"), systemImage: "graduationcap")
-        }
-        NavigationLink {
-            AutosaveSettingsView()
-        } label: {
-            Label(L10n.text("Autosave"), systemImage: AutosaveSettings.symbolName)
-        }
-        NavigationLink {
-            AppLanguageSelectionView()
-        } label: {
-            Label(L10n.text("Language"), systemImage: "globe")
-        }
-        NavigationLink {
-            WatchLegalDocumentView(title: "Privacy Policy", paragraphs: WatchLegalText.privacy)
-        } label: {
-            Label(L10n.text("Privacy Policy"), systemImage: "hand.raised")
-        }
-        Button(action: reportBug) {
-            Label(L10n.text("Report a bug"), systemImage: "envelope")
-        }
+    private var debugRows: some View {
         #if DEBUG
         // Debug builds only: replays the first-launch questions.
         if restartWelcome != nil {
@@ -270,22 +279,9 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    private var actionsOnCanvas: Set<CanvasQuickAction> {
-        CanvasControlLayout.current(from: controlLayoutData, enabled: customLayoutEnabled).actions
-    }
-
-    /// Save and Clear appear on the Canvas page only once the canvas editor has removed
-    /// them from the canvas, so they always stay reachable.
-    private var fileActionsMissingFromCanvas: [CanvasQuickAction] {
-        let onCanvas = actionsOnCanvas
-        return [CanvasQuickAction.save, .clear].filter { !onCanvas.contains($0) }
-    }
-
     private var canvasLink: some View {
         NavigationLink {
-            CanvasSettingsView(controller: controller, viewportSize: viewportSize,
-                               fileActions: onCanvasAction == nil ? [] : fileActionsMissingFromCanvas,
-                               onCanvasAction: onCanvasAction)
+            CanvasMenuView(controller: controller, viewportSize: viewportSize, onCanvasAction: onCanvasAction)
         } label: {
             canvasLabel
         }
@@ -368,38 +364,18 @@ struct CenteredMenuLabelStyle: LabelStyle {
     }
 }
 
-struct DrawingSettingsView: View {
+/// The tutorial's Drawing page: More → Drawing → Color blending, the blending lesson's way.
+/// Outside the tour the ⋯ menu has Color blending in Settings (`SettingsMenuView`).
+struct TutorialDrawingSettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
-    @ObservedObject var controller: CanvasController
-    let viewportSize: CGSize
-    @ObservedObject var tutorial = TutorialSession.inactive
-    /// The tutorial shows Color blending itself and keeps only that row.
-    var onOpenColorBlending: (() -> Void)? = nil
+    @ObservedObject var tutorial: TutorialSession
+    var onOpenColorBlending: () -> Void
 
     var body: some View {
         List {
-            if let onOpenColorBlending, tutorial.isActive {
-                Button(action: onOpenColorBlending) {
-                    Label(L10n.text("Color blending"), systemImage: "circle.lefthalf.filled")
-                        .tutorialHint(tutorial, steps: [.openColorBlending])
-                }
-            } else {
-                // Most often changed first: blending alters every stroke, synchronization is set once.
-                NavigationLink {
-                    ColorBlendingSelectionView(controller: controller)
-                } label: {
-                    Label(L10n.text("Color blending"), systemImage: "circle.lefthalf.filled")
-                }
-                NavigationLink {
-                    PaletteVisibilitySettingsView(controller: controller)
-                } label: {
-                    Label(L10n.text("Visible palettes"), systemImage: "paintpalette")
-                }
-                NavigationLink {
-                    ToolSynchronizationView(controller: controller)
-                } label: {
-                    Label(L10n.text("Tool synchronization"), systemImage: "arrow.triangle.2.circlepath")
-                }
+            Button(action: onOpenColorBlending) {
+                Label(L10n.text("Color blending"), systemImage: "circle.lefthalf.filled")
+                    .tutorialHint(tutorial, steps: [.openColorBlending])
             }
         }
         .labelStyle(CenteredMenuLabelStyle())
@@ -408,114 +384,38 @@ struct DrawingSettingsView: View {
     }
 }
 
-/// The canvas itself: its size, the arrangement of its controls and its guides.
-struct CanvasSettingsView: View {
+/// The tutorial's Canvas page: Canvas size and the canvas editor, each shown by the lesson
+/// itself. Outside the tour the ⋯ menu uses `CanvasMenuView`.
+struct TutorialCanvasSettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
-    @ObservedObject var controller: CanvasController
-    let viewportSize: CGSize
-    @ObservedObject var tutorial = TutorialSession.inactive
-    /// The tutorial shows these pages itself; without them the rows push their pages.
-    var onOpenCanvasSize: (() -> Void)? = nil
-    var onOpenCanvasEditor: (() -> Void)? = nil
-    /// Save and Clear, when the canvas editor has taken them off the canvas; they run
-    /// through `onCanvasAction`, whose caller closes the menu first. The tutorial passes none.
-    var fileActions: [CanvasQuickAction] = []
-    var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
-    @Environment(\.displayScale) private var displayScale
-    @State private var showsEditor = false
+    @ObservedObject var tutorial: TutorialSession
+    var onOpenCanvasSize: () -> Void
+    var onOpenCanvasEditor: () -> Void
 
     var body: some View {
         List {
-            if tutorial.isActive {
-                // Each lesson puts the row it teaches on top and keeps the earlier rows
-                // below it, so the list grows; the lesson guards those rows' actions.
-                canvasSizeRow
-                canvasEditorRow
-            } else {
-                // By how often they are opened: aids for the current drawing first, then its
-                // paper, then app-wide choices set once (how zoom shows pixels, then the
-                // controls' layout). Deliberately differs from the tutorial's order.
-                // Perspective guides live in More → Tools, the tutorial's menu included.
-                // The tour has no lesson for it, so its canvas never shows a reference.
-                // Saving and clearing the drawing itself lead, as they did beside Gallery.
-                if let onCanvasAction {
-                    ForEach(fileActions) { action in
-                        MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
+            // Each lesson puts the row it teaches on top and keeps the earlier rows
+            // below it, so the list grows; the lesson guards those rows' actions.
+            if AppReleaseFeatures.current.showsCanvasSizeControls && tutorial.teachesAdjustSize {
+                Button(action: onOpenCanvasSize) {
+                    Label(L10n.text("Canvas size"), systemImage: "arrow.up.left.and.arrow.down.right")
+                        .tutorialHint(tutorial, steps: [.openCanvasSize])
+                }
+            }
+            if tutorial.teachesCanvasEditor || tutorial.teachesAdjustSize {
+                Button(action: onOpenCanvasEditor) {
+                    Label {
+                        Text(L10n.text("Canvas editor"))
+                    } icon: {
+                        CanvasLayoutIcon()
                     }
+                    .tutorialHint(tutorial, steps: [.openCanvasEditor])
                 }
-                NavigationLink {
-                    ReferenceSettingsView(controller: controller, viewportSize: viewportSize)
-                } label: {
-                    Label(L10n.text("Reference"), systemImage: "photo")
-                }
-                canvasSizeRow
-                // The paper's frame, over every layer; the tour has no lesson for it.
-                NavigationLink {
-                    CanvasFrameEditorView(controller: controller, viewportSize: viewportSize)
-                        .onAppear { controller.cancelStroke() }
-                } label: {
-                    Label(L10n.text("Frame"), systemImage: "app")
-                }
-                // Changed now and then for pixel work, more often than the layout.
-                NavigationLink {
-                    DisplaySettingsView()
-                } label: {
-                    Label(L10n.text("Display"), systemImage: "eye")
-                }
-                canvasEditorRow
             }
         }
         .labelStyle(CenteredMenuLabelStyle())
         .navigationTitle(L10n.text("Canvas"))
         .toolbarTitleDisplayMode(.inline)
-        // Not a sheet: the sheet's clock band sits above its content and takes
-        // the taps of the editor's top buttons drawn in the clock's place.
-        .fullScreenCover(isPresented: $showsEditor) {
-            CanvasEditorBrowser(instrument: controller.pencilStyle.instrument)
-        }
-    }
-
-    @ViewBuilder private var canvasSizeRow: some View {
-        if AppReleaseFeatures.current.showsCanvasSizeControls && (!tutorial.isActive || tutorial.teachesAdjustSize) {
-            if let onOpenCanvasSize {
-                Button(action: onOpenCanvasSize) {
-                    Label(L10n.text("Canvas size"), systemImage: "arrow.up.left.and.arrow.down.right")
-                        .tutorialHint(tutorial, steps: [.openCanvasSize])
-                }
-            } else {
-                NavigationLink {
-                    WatchCanvasAdjustmentView(controller: controller, viewportSize: viewportSize,
-                                              displayScale: displayScale)
-                        .onAppear { controller.cancelStroke() }
-                } label: {
-                    Label(L10n.text("Canvas size"), systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var canvasEditorRow: some View {
-        if tutorial.isActive, tutorial.teachesCanvasEditor || tutorial.teachesAdjustSize, let onOpenCanvasEditor {
-            Button(action: onOpenCanvasEditor) {
-                Label {
-                    Text(L10n.text("Canvas editor"))
-                } icon: {
-                    CanvasLayoutIcon()
-                }
-                .tutorialHint(tutorial, steps: [.openCanvasEditor])
-            }
-        } else if !tutorial.isActive {
-            // Opens the canvas and free camera cards; Edit opens the editor with Reset and Save.
-            Button {
-                showsEditor = true
-            } label: {
-                Label {
-                    Text(L10n.text("Canvas editor"))
-                } icon: {
-                    CanvasLayoutIcon()
-                }
-            }
-        }
     }
 }
 

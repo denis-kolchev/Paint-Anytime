@@ -10,10 +10,10 @@ enum TextFont {
     /// The names shown in the editor, which are also saved with the text: everyday fonts first,
     /// then handwriting, then artistic ones.
     static let all = [
-        systemID, "SF Compact Rounded", "Helvetica Neue", "Montserrat", "DIN Alternate", "Oswald",
-        "New York", "Times New Roman", "Playfair Display", "Courier New",
+        systemID, "DIN Alternate", "SF Compact Rounded", "Montserrat", "Oswald",
+        "Times New Roman", "Courier New",
         "Comic Relief", "Marck Script", "Pacifico", "Great Vibes", "Amatic SC",
-        "Dela Gothic One", "Handjet", "Rubik Glitch"
+        "Handjet"
     ]
 
     /// The fonts in the `Fonts` folder, whose files are named as the fonts without spaces.
@@ -29,11 +29,9 @@ enum TextFont {
     static func font(_ id: String, size: CGFloat) -> CTFont {
         if let descriptor = bundled[id] { return CTFontCreateWithFontDescriptor(descriptor, size, nil) }
         return switch id {
-        case "Helvetica Neue": CTFontCreateWithName("HelveticaNeue" as CFString, size, nil)
         case "DIN Alternate": CTFontCreateWithName("DINAlternate-Bold" as CFString, size, nil)
         case "Times New Roman": CTFontCreateWithName("TimesNewRomanPSMT" as CFString, size, nil)
         case "Courier New": CTFontCreateWithName("CourierNewPSMT" as CFString, size, nil)
-        case "New York": system(.serif, size: size)
         // Heavy, as its regular weight looks almost like SF Compact.
         case "SF Compact Rounded": system(.rounded, weight: .heavy, size: size)
         default: system(.default, size: size)
