@@ -24,13 +24,6 @@ struct LayerSettingsView: View {
         return controller.document.layers.first { $0.id == layerID }
     }
 
-    /// A clipping mask needs a layer below; the paper and the bottom layer have none.
-    private var showsClippingControl: Bool {
-        guard let layerID, !tutorial.isActive,
-              let index = controller.document.layers.firstIndex(where: { $0.id == layerID }) else { return false }
-        return index > 0
-    }
-
     private func updateLayer(_ edit: (inout CanvasLayer) -> Void) {
         if let layerID {
             controller.updateLayer(layerID, edit)
@@ -55,7 +48,7 @@ struct LayerSettingsView: View {
                         ? canvasSize : CGSize(width: 200, height: 240)
                     // The navigation safe area bounds the top; the opacity row bounds the bottom.
                     // Equal slots keep all controls inside that space on every watch size.
-                    let controlHeight = max(0, geometry.size.height / (showsClippingControl ? 4 : 3))
+                    let controlHeight = max(0, geometry.size.height / 3)
                     let availableWidth = max(0, geometry.size.width - 52)
                     let scale = min(availableWidth / size.width, geometry.size.height / size.height)
                     let previewWidth = size.width * scale
@@ -132,21 +125,6 @@ struct LayerSettingsView: View {
                                 .disabled(!tutorial.permits([.lockTransparency]))
                                 .accessibilityLabel(L10n.text("Lock transparency"))
                                 .accessibilityAddTraits(layer.locksTransparency ? [.isSelected] : [])
-                            }
-
-                            if showsClippingControl {
-                                Button {
-                                    updateLayer { $0.clipsToLayerBelow.toggle() }
-                                    crownFocused = true
-                                } label: {
-                                    LayerClippingIcon()
-                                        .font(.system(size: 20, weight: .semibold))
-                                        .foregroundStyle(layer.clipsToLayerBelow ? Color.white : Color.gray)
-                                        .frame(width: 44, height: controlHeight)
-                                        .contentShape(Rectangle())
-                                }
-                                .accessibilityLabel(L10n.text("Clipping mask"))
-                                .accessibilityAddTraits(layer.clipsToLayerBelow ? [.isSelected] : [])
                             }
 
                             Button {

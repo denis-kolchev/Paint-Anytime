@@ -56,6 +56,13 @@ struct WatchLayersView: View {
     private let scrollClock = Timer.publish(every: 1.0 / 30, on: .main, in: .common).autoconnect()
     @State private var scrollViewport: CGRect = .zero
     @State private var rowFrames: [UUID: CGRect] = [:]
+    /// A sideways swipe on a card toggles its clipping mask: right clips it to the
+    /// layer below (the card slides into the indent), left releases it.
+    @State private var isSwipingClip = false
+    /// The card the swipe offset applies to; kept after release so it springs back.
+    @State private var swipedLayer: UUID?
+    @State private var swipeOffset: CGFloat = 0
+    @State private var swipeArmed = false
     /// The layer-order lesson shows which card to hold: it presses in, waits, and lets go.
     @State private var grabHintScale: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,7 +137,7 @@ struct WatchLayersView: View {
                 }
             }
             .onPreferenceChange(LayerContentFrame.self) { contentFrame = $0 }
-            .scrollDisabled(isReordering)
+            .scrollDisabled(isReordering || isSwipingClip)
             // One touch observer handles scrolling and held-layer movement
             // across the whole list, including card buttons and empty space.
             .simultaneousGesture(layerListGesture)
@@ -344,6 +351,9 @@ struct WatchLayersView: View {
             if controller.document.layers.count > 1 && !tutorial.isActive {
                 Button(L10n.text("Delete")) { pendingLayerDeletion = layer.id }
             }
+            if canClip(layer.id) {
+                Button(L10n.text("Clipping mask")) { toggleClipping(layer.id) }
+            }
         }
         .overlay {
             RoundedRectangle(cornerRadius: 10)
@@ -354,14 +364,19 @@ struct WatchLayersView: View {
         .sensoryFeedback(.selection, trigger: draggedLayer) { oldValue, newValue in
             newValue == layer.id && oldValue != newValue
         }
+        // Only the card follows the finger; the indent and the arrow stay in the slot.
+        .offset(x: swipedLayer == layer.id ? swipeOffset : 0)
         // Clipped layers are indented under their base with the arrow, as in Photoshop.
         .padding(.leading, isClipped(layer.id) ? clippedIndent : 0)
-        .overlay(alignment: .leading) {
-            if isClipped(layer.id) {
+        .background(alignment: .leading) {
+            let opacity = clippingIconOpacity(layer.id)
+            if opacity > 0 {
                 LayerClippingIcon()
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(swipedLayer == layer.id && swipeArmed && !isClipped(layer.id)
+                                     ? Color.accentColor : .secondary)
                     .frame(width: clippedIndent)
+                    .opacity(opacity)
                     .accessibilityHidden(true)
             }
         }
@@ -369,9 +384,54 @@ struct WatchLayersView: View {
     }
 
     private let clippedIndent: CGFloat = 14
+    /// "Чуть" смахнуть: a short swipe is enough, the rest of the travel resists.
+    private let clipSwipeThreshold: CGFloat = 22
 
     private func isClipped(_ id: UUID) -> Bool {
         controller.document.layers.firstIndex { $0.id == id }.map { controller.document.isClipped(at: $0) } ?? false
+    }
+
+    /// A clipping mask needs a layer below; the tutorial and selection mode keep layers as they are.
+    private func canClip(_ id: UUID) -> Bool {
+        guard !isSelecting, !tutorial.isActive, mergeTask == nil,
+              let index = controller.document.layers.firstIndex(where: { $0.id == id }) else { return false }
+        return index > 0
+    }
+
+    private func toggleClipping(_ id: UUID) {
+        guard canClip(id) else { return }
+        let clips = !isClipped(id)
+        controller.updateLayer(id) { $0.clipsToLayerBelow = clips }
+    }
+
+    /// The arrow fades in as an unclipped card uncovers the indent, and out as a clipped one leaves it.
+    private func clippingIconOpacity(_ id: UUID) -> Double {
+        let clipped = isClipped(id)
+        guard swipedLayer == id, swipeOffset != 0 else { return clipped ? 1 : 0 }
+        let progress = Double(min(1, abs(swipeOffset) / clipSwipeThreshold))
+        if clipped { return swipeOffset < 0 ? 1 - progress : 1 }
+        return swipeOffset > 0 ? progress : 0
+    }
+
+    /// Follows the finger toward the allowed side up to the threshold, then resists;
+    /// the other side (or a layer that cannot clip) only gives a little.
+    private func updateClipSwipe(_ id: UUID, translation: CGFloat) {
+        let allowed = canClip(id)
+        let direction: CGFloat = isClipped(id) ? -1 : 1
+        let toward = translation * direction
+        func resist(_ distance: CGFloat) -> CGFloat { min(10, distance * 0.25) }
+        let travel: CGFloat
+        if allowed && toward > 0 {
+            travel = min(toward, clipSwipeThreshold) + resist(max(0, toward - clipSwipeThreshold))
+        } else {
+            travel = toward > 0 ? resist(toward) : -resist(-toward)
+        }
+        swipeOffset = travel * direction
+        let armed = allowed && toward >= clipSwipeThreshold
+        if armed != swipeArmed {
+            swipeArmed = armed
+            if armed { WKInterfaceDevice.current().play(.click) }
+        }
     }
 
     private var layerListGesture: some Gesture {
@@ -391,6 +451,22 @@ struct WatchLayersView: View {
                 if draggedLayer != nil {
                     dragLocationY = drag.location.y
                     updateDragPosition()
+                } else if isSwipingClip, let id = swipedLayer {
+                    updateClipSwipe(id, translation: drag.translation.width)
+                } else if !isFingerScrolling, hypot(drag.translation.width, drag.translation.height) > 8,
+                          abs(drag.translation.width) > abs(drag.translation.height) * 1.3,
+                          let id = clipSwipeCandidate(at: drag.startLocation) {
+                    // A mostly sideways start on a card swipes it instead of scrolling the list.
+                    pendingLayerHold = nil
+                    selectionBlockedUntil = .distantFuture
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        isSwipingClip = true
+                        swipedLayer = id
+                        swipeArmed = false
+                        updateClipSwipe(id, translation: drag.translation.width)
+                    }
                 } else if isFingerScrolling || hypot(drag.translation.width, drag.translation.height) > 8 {
                     pendingLayerHold = nil
                     isFingerScrolling = true
@@ -404,6 +480,17 @@ struct WatchLayersView: View {
             }
             .onEnded { drag in
                 defer { resetDrag() }
+                if isSwipingClip, let id = swipedLayer {
+                    updateClipSwipe(id, translation: drag.translation.width)
+                    let commits = swipeArmed
+                    // The flag and the spring-back share one animation, so the card
+                    // settles straight into (or out of) the clipped indent.
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                        if commits { toggleClipping(id) }
+                        swipeOffset = 0
+                    }
+                    return
+                }
                 if isFingerScrolling {
                     selectionBlockedUntil = Date().addingTimeInterval(0.2)
                     fingerScrollRequest = LayerFingerScrollRequest(
@@ -484,6 +571,11 @@ struct WatchLayersView: View {
             selectionBlockedUntil = Date().addingTimeInterval(0.2)
         }
         draggedLayer = nil
+        isSwipingClip = false
+        swipeArmed = false
+        if swipeOffset != 0 {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { swipeOffset = 0 }
+        }
         reorderTarget = nil
         dragOffset = 0
         dragLocationY = nil
@@ -531,6 +623,12 @@ struct WatchLayersView: View {
     private func canMove(_ id: UUID) -> Bool {
         !isSelecting
             && (!tutorial.isActive || (tutorial.permits([.moveLayerDown]) && id == controller.selectedLayer.id))
+    }
+
+    /// Any layer card can be swiped (the bottom one only resists); the paper cannot.
+    private func clipSwipeCandidate(at location: CGPoint) -> UUID? {
+        guard !isSelecting, !tutorial.isActive, mergeTask == nil else { return nil }
+        return rowFrames.first { id, frame in id != canvasRowID && frame.contains(location) }?.key
     }
 
     /// The outline marks selection members in selection mode, the drawing layer otherwise.
