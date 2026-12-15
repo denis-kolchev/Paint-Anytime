@@ -91,6 +91,10 @@ final class GalleryGridZoom {
     /// (and back in when zooming out of 1:1).
     func slotOpacity(_ slot: GalleryZoomSlot, position: CGFloat) -> Double {
         guard position > 1, let target, slot.images[1] != target else { return 1 }
+        // A slot empty in the 3-column grid (above its first row, past its last photo) has
+        // nothing to blend from. Its 1:1 photo would appear out of black next to the focal
+        // one: above a top-row photo, the photo to its left showed up under the header.
+        guard slot.images[3] != nil else { return 0 }
         let progress = min(1, max(0, (min(2, position) - 1 - Self.neighborFadeStart) / (1 - Self.neighborFadeStart)))
         return Double(1 - progress * progress * (3 - 2 * progress))
     }
