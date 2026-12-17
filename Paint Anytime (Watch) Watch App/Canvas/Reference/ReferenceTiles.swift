@@ -150,11 +150,19 @@ struct ReferenceTileImage: Identifiable {
 
 /// The decoded tiles on screen in the full-screen view. Tiles that leave the screen are
 /// dropped at once, so memory follows what is shown.
+///
+/// Called on every frame of a pan: the same set of tiles changes nothing, and a tile
+/// still on screen keeps its decode. (Cancelling one load task for the whole set on every
+/// call restarted the same tile's decode each frame and threw the finished ones away, so
+/// tiles appeared only once the finger stopped.)
 @MainActor
 final class ReferenceTileCache: ObservableObject {
     @Published private(set) var images: [ReferenceTileIndex: CGImage] = [:]
     private var tilesID: String?
-    private var loading: Task<Void, Never>?
+    /// The tiles on screen, as the last `show` asked for them.
+    private var wanted: Set<ReferenceTileIndex> = []
+    /// One decode per tile that is wanted and not decoded yet.
+    private var loads: [ReferenceTileIndex: Task<Void, Never>] = [:]
 
     /// The decoded tiles of `tiles`, none from an earlier import.
     func images(of tiles: ReferenceTiles) -> [ReferenceTileImage] {
@@ -162,35 +170,41 @@ final class ReferenceTileCache: ObservableObject {
         return images.map { ReferenceTileImage(index: $0.key, image: $0.value) }
     }
 
-    /// Keeps exactly `wanted` of `tiles`, decoding the missing ones off the main actor.
-    func show(_ wanted: [ReferenceTileIndex], of tiles: ReferenceTiles?) {
-        loading?.cancel()
-        loading = nil
-        guard let tiles, !wanted.isEmpty else {
-            if !images.isEmpty { images = [:] }
+    /// Keeps exactly `wanted` of `tiles`, decoding the missing ones off the main actor,
+    /// nearest to the screen's center first.
+    func show(_ wantedTiles: [ReferenceTileIndex], of tiles: ReferenceTiles?) {
+        guard let tiles, !wantedTiles.isEmpty else {
+            removeAll()
             return
         }
         if tilesID != tiles.id {
+            removeAll()
             tilesID = tiles.id
-            images = [:]
         }
-        let wantedSet = Set(wanted)
-        let kept = images.filter { wantedSet.contains($0.key) }
+        let next = Set(wantedTiles)
+        guard next != wanted else { return }
+        wanted = next
+        for (index, load) in loads where !next.contains(index) {
+            load.cancel()
+            loads[index] = nil
+        }
+        let kept = images.filter { next.contains($0.key) }
         if kept.count != images.count { images = kept }
-        let missing = wanted.filter { images[$0] == nil }
-        guard !missing.isEmpty else { return }
-        loading = Task { [weak self] in
-            for index in missing {
+        for index in wantedTiles where images[index] == nil && loads[index] == nil {
+            loads[index] = Task(priority: .userInitiated) { [weak self] in
                 let image = await Task.detached(priority: .userInitiated) { tiles.load(index) }.value
+                // A cancelled load was already removed; a newer one may hold its slot.
                 guard !Task.isCancelled, let self, self.tilesID == tiles.id else { return }
-                if let image { self.images[index] = image }
+                self.loads[index] = nil
+                if let image, self.wanted.contains(index) { self.images[index] = image }
             }
         }
     }
 
     func removeAll() {
-        loading?.cancel()
-        loading = nil
+        for load in loads.values { load.cancel() }
+        loads = [:]
+        wanted = []
         if !images.isEmpty { images = [:] }
     }
 }
