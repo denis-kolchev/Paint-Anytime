@@ -2,7 +2,16 @@ import Foundation
 import StoreKit
 
 /// A few pages from the developer for TestFlight testers: who makes the app, a request to
-/// support it on the App Store, and where to send ideas. Shown once per build, before the app.
+/// support it on the App Store, and where to send ideas.
+///
+/// When they are shown:
+/// - On the watch, first after the first-launch tour, once at least one lesson was completed
+///   in it. Declining the tour, or leaving the first lesson unfinished, shows nothing yet.
+/// - Then at launch, after `intervalsInDaysOfUse` days of use since the last showing:
+///   3, then 7, then 14, then every 30. A day of use is a calendar day on which the app
+///   became active; days away from the app do not count. Pages never shown (no tour,
+///   or the iPhone, which has none) follow the first interval from the first day of use.
+/// - New builds do not show them again by themselves.
 enum DeveloperNote {
     static let supportEmail = "paintanytime.app@gmail.com"
     static let issuesURL = URL(string: "https://github.com/denis-kolchev/Paint-Anytime/issues")!
@@ -15,7 +24,15 @@ enum DeveloperNote {
         return calendar.date(from: DateComponents(year: 2026, month: 9, day: 18)) ?? .distantPast
     }()
 
-    private static let shownBuildKey = "developerNote.shownBuild"
+    /// Days of use before the next showing: the first entry after the first showing (or
+    /// before any), the last one repeating.
+    static let intervalsInDaysOfUse = [3, 7, 14, 30]
+
+    private static let shownCountKey = "developerNote.shownCount"
+    private static let usageDaysKey = "developerNote.usageDays"
+    private static let lastShownDayKey = "developerNote.lastShownDay"
+    /// Earlier builds showed the pages once per build and stored only that build.
+    private static let legacyShownBuildKey = "developerNote.shownBuild"
     private static let testFlightKeyPrefix = "developerNote.isTestFlight."
 
     static var build: String {
@@ -52,20 +69,61 @@ enum DeveloperNote {
         #endif
     }
 
-    /// True for a TestFlight build whose pages have not been read through yet.
+    /// How many times the pages were read through. Pages read under the old once-per-build
+    /// rule count as the first showing.
+    static func shownCount(defaults: UserDefaults = .standard) -> Int {
+        if defaults.object(forKey: shownCountKey) == nil,
+           defaults.string(forKey: legacyShownBuildKey) != nil { return 1 }
+        return defaults.integer(forKey: shownCountKey)
+    }
+
+    static func requiredDaysOfUse(shownCount: Int) -> Int {
+        intervalsInDaysOfUse[min(max(shownCount - 1, 0), intervalsInDaysOfUse.count - 1)]
+    }
+
+    /// Counts today as a day of use. The day the pages were shown does not count.
+    static func recordActiveDay(now: Date = .now, defaults: UserDefaults = .standard) {
+        let day = dayString(now)
+        guard defaults.string(forKey: lastShownDayKey) != day else { return }
+        var days = defaults.stringArray(forKey: usageDaysKey) ?? []
+        guard !days.contains(day) else { return }
+        days.append(day)
+        defaults.set(days, forKey: usageDaysKey)
+    }
+
+    /// True at launch in a TestFlight build once enough days of use have passed.
     static func isDue(defaults: UserDefaults = .standard) async -> Bool {
-        guard defaults.string(forKey: shownBuildKey) != build else { return false }
+        let days = (defaults.stringArray(forKey: usageDaysKey) ?? []).count
+        guard days >= requiredDaysOfUse(shownCount: shownCount(defaults: defaults)) else { return false }
         return await isTestFlight(defaults: defaults)
     }
 
-    /// Called after the last page, so a launch interrupted mid-way shows the pages again.
-    static func markShown(defaults: UserDefaults = .standard) {
-        defaults.set(build, forKey: shownBuildKey)
+    /// True in a TestFlight build whose pages were never shown: the first-launch tour
+    /// then ends with them, if a lesson was completed in it.
+    static func isDueAfterTutorial(defaults: UserDefaults = .standard) async -> Bool {
+        guard shownCount(defaults: defaults) == 0 else { return false }
+        return await isTestFlight(defaults: defaults)
     }
 
-    /// Debug Start over: the pages open the first-launch questions again.
+    /// Called after the last page, so pages left mid-way are not counted as shown.
+    /// Starts counting days of use toward the next showing.
+    static func markShown(now: Date = .now, defaults: UserDefaults = .standard) {
+        defaults.set(shownCount(defaults: defaults) + 1, forKey: shownCountKey)
+        defaults.set([String](), forKey: usageDaysKey)
+        defaults.set(dayString(now), forKey: lastShownDayKey)
+        defaults.removeObject(forKey: legacyShownBuildKey)
+    }
+
+    /// Debug Start over: as on a new install, the pages wait for a lesson in the tour.
     static func reset(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: shownBuildKey)
+        for key in [shownCountKey, usageDaysKey, lastShownDayKey, legacyShownBuildKey] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return "\(parts.year ?? 0)-\(parts.month ?? 0)-\(parts.day ?? 0)"
     }
 
     static func hello(in code: String = AppLanguage.currentCode) -> String {

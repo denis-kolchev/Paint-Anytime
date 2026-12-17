@@ -42,8 +42,11 @@ struct PhoneHomeView: View {
     @State private var showingInboxError = false
     @State private var projectMessage: String?
     @State private var watchDestination: PaintDeepLink?
-    /// TestFlight builds open the developer's pages once per build, and list them in More.
+    /// TestFlight builds open the developer's pages at launch on the `DeveloperNote`
+    /// schedule, and list them in More.
     @State private var showsDeveloperNote = false
+    /// Only a scheduled showing counts toward the schedule; opening them from More does not.
+    @State private var developerNoteIsScheduled = false
     @State private var isTestFlight = false
     /// True when iPhone Duo puts its vertical bar on the leading edge, as when
     /// folded in landscape. The More button then stays beside the title.
@@ -236,12 +239,21 @@ struct PhoneHomeView: View {
         .onOpenURL(perform: openURL)
         .accessibilityHidden(watchDestination != nil)
         .task {
+            // The launch day counts before the check, whichever of this and onChange runs first.
+            DeveloperNote.recordActiveDay()
             isTestFlight = await DeveloperNote.isTestFlight()
-            if await DeveloperNote.isDue() { showsDeveloperNote = true }
+            if await DeveloperNote.isDue() {
+                developerNoteIsScheduled = true
+                showsDeveloperNote = true
+            }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { DeveloperNote.recordActiveDay() }
         }
         .fullScreenCover(isPresented: $showsDeveloperNote) {
             PhoneDeveloperNoteView {
-                DeveloperNote.markShown()
+                if developerNoteIsScheduled { DeveloperNote.markShown() }
+                developerNoteIsScheduled = false
                 showsDeveloperNote = false
             }
         }

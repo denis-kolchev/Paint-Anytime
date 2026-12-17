@@ -9,8 +9,6 @@ struct WatchDeveloperNoteView: View {
     /// Set three seconds after each page appears, so there is time to read it before
     /// the arrow offers the next one.
     @Binding var arrowIsShown: Bool
-    /// False while the host has the pages faded out; the reading time starts once seen.
-    var isVisible = true
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Counted once, so the duration cannot change while the pages are open.
@@ -38,18 +36,12 @@ struct WatchDeveloperNoteView: View {
             .transition(.opacity)
         }
         .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3), value: page)
-        .task(id: ReadingTimer(page: page, isVisible: isVisible)) {
+        .task(id: page) {
             arrowIsShown = false
-            guard isVisible else { return }
             try? await Task.sleep(for: Self.readingTime)
             guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { arrowIsShown = true }
         }
-    }
-
-    private struct ReadingTimer: Equatable {
-        let page: Int
-        let isVisible: Bool
     }
 
     @ViewBuilder private var content: some View {
