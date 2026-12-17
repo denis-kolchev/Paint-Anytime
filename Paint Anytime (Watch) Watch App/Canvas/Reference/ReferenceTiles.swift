@@ -164,6 +164,9 @@ final class ReferenceTileCache: ObservableObject {
     /// One decode per tile that is wanted and not decoded yet.
     private var loads: [ReferenceTileIndex: Task<Void, Never>] = [:]
 
+    /// Nonisolated so a view can hold it in `@State` without observing it.
+    nonisolated init() {}
+
     /// The decoded tiles of `tiles`, none from an earlier import.
     func images(of tiles: ReferenceTiles) -> [ReferenceTileImage] {
         guard tilesID == tiles.id else { return [] }

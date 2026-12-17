@@ -43,7 +43,8 @@ struct ReferenceFullscreenView: View {
     /// the finger rest, over `canvasImage` that has only the screen's pixels.
     @State private var canvasDetail: ReferenceCanvasDetail?
     /// The full-resolution reference tiles on screen, past the preview's own pixels.
-    @StateObject private var tileCache = ReferenceTileCache()
+    /// Held, not observed: a decoded tile updates only `ReferenceTransformReader`.
+    @State private var tileCache = ReferenceTileCache()
     @State private var choosesReplacement = false
     /// The gallery's 1:1 photo morph: the same native bottom slot, Back anchor and panel.
     @State private var morphState = GalleryMorphState()
@@ -55,17 +56,18 @@ struct ReferenceFullscreenView: View {
     /// The canvas's Crown zoom, in only: the same stops, depth rule and 100% snap. The
     /// reference and the canvas shown in its place each keep their own zoom and position,
     /// restored from the store when the cover opens again.
-    @State private var referenceViewport = ReferenceImageStore.shared.viewerState.reference
-    @State private var canvasViewport = ReferenceImageStore.shared.viewerState.canvas
+    /// Held, not observed: a pan or a Crown step updates only the views that draw with
+    /// them, not this whole cover with its toolbar, panel and covers.
+    @State private var transform = ReferenceTransform(ReferenceImageStore.shared.viewerState)
     @State private var panOrigin: CGSize?
     /// Where the eyedropper's finger is on screen, to resample it when the zoom changes.
     @State private var sampleLocation: CGPoint?
     @FocusState private var crownFocused: Bool
     /// The viewport of the picture on screen.
     private var viewport: ReferenceViewport {
-        get { showsCanvas ? canvasViewport : referenceViewport }
+        get { showsCanvas ? transform.canvas : transform.reference }
         nonmutating set {
-            if showsCanvas { canvasViewport = newValue } else { referenceViewport = newValue }
+            if showsCanvas { transform.canvas = newValue } else { transform.reference = newValue }
         }
     }
     private var crownZoom: Double { viewport.crownZoom }
@@ -80,7 +82,10 @@ struct ReferenceFullscreenView: View {
             GeometryReader { geometry in
                 ZStack {
                     Color.black
-                    picture(size: geometry.size)
+                    // Only this reads the zoom, the position and the decoded tiles.
+                    ReferenceTransformReader(transform: transform, tileCache: tileCache) {
+                        picture(size: geometry.size)
+                    }
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: toggleCleanViewing)
@@ -109,16 +114,11 @@ struct ReferenceFullscreenView: View {
                    through: Double(maximumStopIndex(size: geometry.size)) * CanvasZoomStops.crownStep,
                    by: CanvasZoomStops.crownStep, sensitivity: .low,
                    isContinuous: false, isHapticFeedbackEnabled: false)
-                .task(id: TileRequest(viewport: referenceViewport, size: geometry.size,
-                                      showsCanvas: showsCanvas, tiles: store.tiles)) {
-                    updateTiles(size: geometry.size)
-                }
-                .task(id: CanvasDetailRequest(viewport: canvasViewport, size: geometry.size,
-                                              showsCanvas: showsCanvas, isPanning: panOrigin != nil,
-                                              hasCanvas: canvasImage != nil)) {
-                    await updateCanvasDetail(size: geometry.size)
-                }
-                .accessibilityValue(L10n.format("Zoom %d percent", Int(zoom * 100)))
+                .modifier(ReferenceTransformTasks(transform: transform, size: geometry.size,
+                                                  showsCanvas: showsCanvas, tiles: store.tiles,
+                                                  isPanning: panOrigin != nil, hasCanvas: canvasImage != nil,
+                                                  updateTiles: { updateTiles(size: geometry.size) },
+                                                  updateCanvasDetail: { await updateCanvasDetail(size: geometry.size) }))
                 .overlay(alignment: .bottomLeading) {
                     ReferenceMorphActions(state: morphState,
                                           canvasOrigin: geometry.frame(in: .global).origin,
@@ -162,7 +162,7 @@ struct ReferenceFullscreenView: View {
                     canvasDetail = nil
                     tileCache.removeAll()
                     showsCanvas = false
-                    referenceViewport = ReferenceViewport()
+                    transform.reference = ReferenceViewport()
                 }
             }
         }
@@ -217,16 +217,16 @@ struct ReferenceFullscreenView: View {
         ZStack {
             if let image = store.image {
                 referencePicture(image, size: size)
-                    .scaleEffect(referenceViewport.zoom)
-                    .offset(referenceViewport.offset)
+                    .scaleEffect(transform.reference.zoom)
+                    .offset(transform.reference.offset)
                     .opacity(showsCanvas && canvasImage != nil ? 0 : 1)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(L10n.text("Reference image"))
             }
             if let canvasImage {
                 canvasPicture(canvasImage, size: size)
-                    .scaleEffect(canvasViewport.zoom)
-                    .offset(canvasViewport.offset)
+                    .scaleEffect(transform.canvas.zoom)
+                    .offset(transform.canvas.offset)
                     .opacity(showsCanvas ? 1 : 0)
                     .accessibilityHidden(!showsCanvas)
             }
@@ -239,7 +239,7 @@ struct ReferenceFullscreenView: View {
     private func referencePicture(_ image: CGImage, size: CGSize) -> some View {
         let pixels = CGSize(width: image.width, height: image.height)
         let rect = GalleryArtworkLayout.frame(imageSize: pixels, viewport: size, fitsViewport: true)
-        let zoom = referenceViewport.zoom
+        let zoom = transform.reference.zoom
         let tiles = store.tiles
         let tileFit = tiles.map { rect.width / $0.pixelSize.width } ?? 0
         let tileImages = tiles.map { tileCache.images(of: $0) } ?? []
@@ -282,7 +282,7 @@ struct ReferenceFullscreenView: View {
                 Image(decorative: detail.image, scale: 1)
                     .resizable()
                     .pixelGrid(PictureZoom.showsPixels(pointsPerPixel: fit / detail.scale,
-                                                       zoom: canvasViewport.zoom, displayScale: displayScale))
+                                                       zoom: transform.canvas.zoom, displayScale: displayScale))
                     .frame(width: width, height: height)
                     .position(x: rect.minX + detail.origin.x * fit + width / 2,
                               y: rect.minY + detail.origin.y * fit + height / 2)
@@ -402,7 +402,7 @@ struct ReferenceFullscreenView: View {
             tileCache.show([], of: nil)
             return
         }
-        let zoom = referenceViewport.zoom
+        let zoom = transform.reference.zoom
         let screenPixels = zoom * Double(max(1, displayScale))
         let previewFit = PictureZoom.fit(pixels: CGSize(width: image.width, height: image.height), viewport: size)
         let tileFit = PictureZoom.fit(pixels: tiles.pixelSize, viewport: size)
@@ -410,7 +410,7 @@ struct ReferenceFullscreenView: View {
         // would still cover more than two of theirs: that bounds the decoded tiles to
         // about twice the screen in each direction, at most 5 × 5.
         guard Double(previewFit) * screenPixels > 1, Double(tileFit) * screenPixels > 0.5,
-              let unit = referenceViewport.visiblePart(imageSize: tiles.pixelSize, screen: size) else {
+              let unit = transform.reference.visiblePart(imageSize: tiles.pixelSize, screen: size) else {
             tileCache.show([], of: nil)
             return
         }
@@ -427,14 +427,14 @@ struct ReferenceFullscreenView: View {
               paper.width > 0, paper.height > 0 else { return }
         try? await Task.sleep(for: .milliseconds(200))
         guard !Task.isCancelled else { return }
-        let zoom = canvasViewport.zoom
+        let zoom = transform.canvas.zoom
         let fitted = GalleryArtworkLayout.frame(imageSize: paper, viewport: size, fitsViewport: true)
         // The screen-resolution canvas is still sharp: nothing to add.
         guard fitted.width * CGFloat(zoom) * displayScale > CGFloat(canvasImage.width) * 1.05 else {
             canvasDetail = nil
             return
         }
-        guard let unit = canvasViewport.visiblePart(imageSize: paper, screen: size) else { return }
+        guard let unit = transform.canvas.visiblePart(imageSize: paper, screen: size) else { return }
         let fit = fitted.width / paper.width
         let scale = min(fit * CGFloat(zoom) * displayScale, CanvasPixelView.gridScale(displayScale: displayScale))
         let margin = 0.25
@@ -517,8 +517,8 @@ struct ReferenceFullscreenView: View {
     /// thumbnail. A removed reference keeps the store's reset.
     private func saveViewports() {
         var state = store.viewerState
-        if store.image != nil { state.reference = referenceViewport }
-        state.canvas = canvasViewport
+        if store.image != nil { state.reference = transform.reference }
+        state.canvas = transform.canvas
         // One publish, and none when nothing moved.
         if state.reference != store.viewerState.reference || state.canvas != store.viewerState.canvas {
             store.viewerState = state
@@ -530,7 +530,7 @@ struct ReferenceFullscreenView: View {
         let size = controller.document.size(fallback: viewportSize)
         guard store.viewerState.canvasSize != size else { return }
         store.viewerState.canvasSize = size
-        canvasViewport = ReferenceViewport()
+        transform.canvas = ReferenceViewport()
     }
 
     private func toggleCanvas() {
@@ -574,6 +574,58 @@ private struct ReferenceCanvasDetail {
     /// The canvas points it covers.
     var region: CGRect {
         CGRect(x: origin.x, y: origin.y, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    }
+}
+
+/// The full-screen view's zoom and position for the reference and for the canvas shown
+/// in its place. A class held in the view's `@State`, so the view does not observe it:
+/// only `ReferenceTransformReader` and `ReferenceTransformTasks` do.
+final class ReferenceTransform: ObservableObject {
+    @Published var reference: ReferenceViewport
+    @Published var canvas: ReferenceViewport
+
+    init(_ state: ReferenceViewerState) {
+        reference = state.reference
+        canvas = state.canvas
+    }
+}
+
+/// Draws `content` again on every change of the zoom, the position or the decoded tiles,
+/// without updating the view that built it.
+private struct ReferenceTransformReader<Content: View>: View {
+    @ObservedObject var transform: ReferenceTransform
+    @ObservedObject var tileCache: ReferenceTileCache
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
+/// What follows the zoom and position: the reference tiles on screen, the canvas render
+/// at the zoom and the spoken zoom. A modifier, so a change re-runs only this body, not
+/// the content it wraps.
+private struct ReferenceTransformTasks: ViewModifier {
+    @ObservedObject var transform: ReferenceTransform
+    let size: CGSize
+    let showsCanvas: Bool
+    let tiles: ReferenceTiles?
+    let isPanning: Bool
+    let hasCanvas: Bool
+    let updateTiles: @MainActor () -> Void
+    let updateCanvasDetail: @MainActor @Sendable () async -> Void
+
+    func body(content: Content) -> some View {
+        let zoom = (showsCanvas ? transform.canvas : transform.reference).zoom
+        content
+            // Synchronous and cheap: the cache ignores the same set of tiles.
+            .onChange(of: TileRequest(viewport: transform.reference, size: size,
+                                      showsCanvas: showsCanvas, tiles: tiles), initial: true) {
+                updateTiles()
+            }
+            .task(id: CanvasDetailRequest(viewport: transform.canvas, size: size, showsCanvas: showsCanvas,
+                                          isPanning: isPanning, hasCanvas: hasCanvas)) {
+                await updateCanvasDetail()
+            }
+            .accessibilityValue(L10n.format("Zoom %d percent", Int(zoom * 100)))
     }
 }
 
