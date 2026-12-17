@@ -37,6 +37,8 @@ struct ReferenceFullscreenView: View {
     @State private var canvasImage: CGImage?
     /// The drawing's size in canvas points, from that render.
     @State private var canvasPaper: CGSize?
+    /// The first switch to the canvas is rendering it; a second tap waits for it.
+    @State private var isRenderingCanvas = false
     /// The part of the canvas on screen, rendered again at the zoom once the Crown and
     /// the finger rest, over `canvasImage` that has only the screen's pixels.
     @State private var canvasDetail: ReferenceCanvasDetail?
@@ -532,20 +534,32 @@ struct ReferenceFullscreenView: View {
     }
 
     private func toggleCanvas() {
-        if !showsCanvas && canvasImage == nil {
-            let document = controller.document
-            let size = document.size(fallback: viewportSize)
-            // Screen resolution is enough to look at: a large canvas is not rendered at full size.
-            let screenSide = max(viewportSize.width, viewportSize.height) * displayScale
-            let scale = min(displayScale, screenSide / max(1, max(size.width, size.height)))
-            guard size.width > 0, size.height > 0, scale > 0,
-                  let rendered = WatchBitmapRenderer.render(document: document, size: size, scale: scale,
-                                                            drawsFrame: true)
-            else { return UnavailableActionFeedback.play() }
+        guard !isRenderingCanvas else { return }
+        guard !showsCanvas && canvasImage == nil else {
+            showsCanvas.toggle()
+            return
+        }
+        let document = controller.document
+        let size = document.size(fallback: viewportSize)
+        // Screen resolution is enough to look at: a large canvas is not rendered at full size.
+        let screenSide = max(viewportSize.width, viewportSize.height) * displayScale
+        let scale = min(displayScale, screenSide / max(1, max(size.width, size.height)))
+        guard size.width > 0, size.height > 0, scale > 0 else { return UnavailableActionFeedback.play() }
+        // Off the main actor: a large drawing held the reference, the Crown and the panel
+        // still for the whole render. The canvas appears when it is ready.
+        isRenderingCanvas = true
+        Task {
+            let rendered = await Task.detached(priority: .userInitiated) {
+                WatchBitmapRenderer.render(document: document, size: size, scale: scale, drawsFrame: true)
+            }.value
+            isRenderingCanvas = false
+            // A replacement picked meanwhile asked for the reference.
+            guard !choosesReplacement else { return }
+            guard let rendered else { return UnavailableActionFeedback.play() }
             canvasImage = rendered
             canvasPaper = size
+            showsCanvas = true
         }
-        showsCanvas.toggle()
     }
 }
 
