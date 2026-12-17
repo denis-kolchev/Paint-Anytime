@@ -75,6 +75,41 @@ struct WatchToolSettingsView: View {
             controller.pencilStyle.color = colors[index].rgba
         }
     }
+    /// The Color page shows every color in a grid under a shrunken preview. Remembered,
+    /// so whoever prefers the grid gets it on the next opening too.
+    @AppStorage("watch.settings.colorGridExpanded") private var colorGridExpanded = false
+    private var showsColorGrid: Bool { colorGridExpanded && selection == .color && !tutorial.isActive }
+    private var gridAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86)
+    }
+
+    private func setColorGridExpanded(_ expanded: Bool) {
+        guard !tutorial.isActive, colorGridExpanded != expanded else { return }
+        WKInterfaceDevice.current().play(.click)
+        withAnimation(gridAnimation) { colorGridExpanded = expanded }
+        crownFocused = true
+    }
+    private let colorGridToggleSize: CGFloat = 28
+
+    /// One button, at one spot under the color column in both layouts: the grid icon
+    /// opens every color, the stroke icon brings the preview back.
+    private var colorGridToggle: some View {
+        Button {
+            setColorGridExpanded(!colorGridExpanded)
+        } label: {
+            Image(systemName: showsColorGrid ? "scribble" : "square.grid.2x2.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: colorGridToggleSize, height: colorGridToggleSize)
+                .background(.gray.opacity(0.4), in: Circle())
+                .frame(width: 40, height: colorGridToggleSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue))
+        .accessibilityLabel(L10n.text(showsColorGrid ? "Hide colors" : "Show all colors"))
+    }
     @State private var strokePreviewHeight: CGFloat = 0
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -295,152 +330,184 @@ struct WatchToolSettingsView: View {
 
     var body: some View {
         VStack(spacing: tutorial.isActive ? 0 : 4) {
-            GeometryReader { settingsGeometry in
-                let angleHeight = settingsGeometry.size.height + (tutorial.isActive ? 40 : 0)
-                let angleScale = tutorial.isActive
-                    ? min(1, max(0, angleHeight) / ToolDirectionControl.idealSize.height) : 1
-                let panelWidth = selection == .direction
-                    ? ToolDirectionControl.idealSize.width * angleScale : 40
-                let panelSpacing = selection == .direction ? 8 * angleScale : 8
-                HStack(spacing: panelSpacing) {
-                    ToolPreviewLayout(captionSpace: usesValueControl ? 0 : previewCaptionHeight + 6,
-                                      captionHeight: previewCaptionHeight) {
-                        ToolStrokePreview(style: controller.pencilStyle,
-                                          fillPreviewSize: CGSize(width: settingsGeometry.size.width,
-                                                                  height: max(1, settingsGeometry.size.height - 22)),
-                                          upcomingTexturedStyles: upcomingTexturedStyles)
-                            .overlay {
-                                if selection == .color && isAddingColor {
-                                    Button {
-                                        openPalette()
-                                    } label: {
-                                        AddColorsPrompt()
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        .background {
-                                            // Overscan the largest viewport throughout page transitions;
-                                            // the shared viewport shape clips the excess below.
-                                            Color.black.opacity(0.85)
-                                                .frame(width: settingsGeometry.size.width * 2,
-                                                       height: settingsGeometry.size.height * 2)
+            VStack(spacing: 0) {
+                GeometryReader { settingsGeometry in
+                    let angleHeight = settingsGeometry.size.height + (tutorial.isActive ? 40 : 0)
+                    let angleScale = tutorial.isActive
+                        ? min(1, max(0, angleHeight) / ToolDirectionControl.idealSize.height) : 1
+                    let panelWidth = showsColorGrid ? 0 : selection == .direction
+                        ? ToolDirectionControl.idealSize.width * angleScale : 40
+                    let panelSpacing = showsColorGrid ? 0 : selection == .direction ? 8 * angleScale : 8
+                    HStack(spacing: panelSpacing) {
+                        ToolPreviewLayout(captionSpace: usesValueControl ? 0 : previewCaptionHeight + 6,
+                                          captionHeight: previewCaptionHeight) {
+                            ToolStrokePreview(style: controller.pencilStyle,
+                                              fillPreviewSize: CGSize(width: settingsGeometry.size.width,
+                                                                      height: max(1, settingsGeometry.size.height - 22)),
+                                              upcomingTexturedStyles: upcomingTexturedStyles)
+                                .overlay {
+                                    // The grid's own + cell stands in for the prompt on the strip.
+                                    if selection == .color && isAddingColor && !showsColorGrid {
+                                        Button {
+                                            openPalette()
+                                        } label: {
+                                            AddColorsPrompt()
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            .background {
+                                                // Overscan the largest viewport throughout page transitions;
+                                                // the shared viewport shape clips the excess below.
+                                                Color.black.opacity(0.85)
+                                                    .frame(width: settingsGeometry.size.width * 2,
+                                                           height: settingsGeometry.size.height * 2)
+                                            }
+                                            .contentShape(Rectangle())
                                         }
-                                        .contentShape(Rectangle())
+                                        .buttonStyle(StaticPalettePromptButtonStyle())
+                                        .transition(.opacity)
                                     }
-                                    .buttonStyle(StaticPalettePromptButtonStyle())
-                                    .transition(.opacity)
                                 }
-                            }
-                            .overlay {
-                                if let direction = tutorialSwipeDirection {
-                                    TutorialToolSwipeGuide(direction: direction)
-                                        .id(direction)
+                                .overlay {
+                                    if let direction = tutorialSwipeDirection {
+                                        TutorialToolSwipeGuide(direction: direction)
+                                            .id(direction)
+                                    }
                                 }
-                            }
-                            // Composite before clipping so the paper cannot leave
-                            // a separately antialiased bright edge under the overlay.
-                            .compositingGroup()
-                            .clipShape(ToolStrokePreview.viewportShape)
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
-                                       value: selection == .color && isAddingColor)
-                            .background {
-                                GeometryReader { previewGeometry in
-                                    Color.clear.preference(key: StrokePreviewHeightKey.self,
-                                                           value: previewGeometry.size.height)
+                                // Composite before clipping so the paper cannot leave
+                                // a separately antialiased bright edge under the overlay.
+                                .compositingGroup()
+                                .clipShape(ToolStrokePreview.viewportShape)
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
+                                           value: selection == .color && isAddingColor && !showsColorGrid)
+                                .background {
+                                    GeometryReader { previewGeometry in
+                                        Color.clear.preference(key: StrokePreviewHeightKey.self,
+                                                               value: previewGeometry.size.height)
+                                    }
                                 }
-                            }
-                        Text(usesValueControl ? "" : valueTitle)
-                            .font(.caption2)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(selection == .color && isAddingColor ? 0.5 : 0.7)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .frame(height: previewCaptionHeight)
-                            // Keep text replacement and its width out of the layout
-                            // animation; only the outer opacity should animate.
-                            .contentTransition(.identity)
-                            .transaction { transaction in transaction.animation = nil }
-                            // Reveal the caption after the viewport has made room.
-                            .opacity(usesValueControl ? 0 : 1)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.10)
-                                .delay(usesValueControl ? 0 : 0.18), value: usesValueControl)
-                            .accessibilityHidden(usesValueControl)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .animation(reduceMotion ? nil : .timingCurve(0.25, 0.1, 0.25, 1, duration: 0.28),
-                               value: usesValueControl)
-                    // Keep both panels alive: animate their space and contents together.
-                    GeometryReader { pickerGeometry in
-                        let selectionOffset = tutorial.isActive && strokePreviewHeight > 0
-                            ? (strokePreviewHeight - pickerGeometry.size.height) / 2 : 0
-                        ZStack {
-                            ToolInstrumentPicker(instruments: instruments, instrumentIndex: instrumentIndex,
-                                                 isActive: selection == .instrument,
-                                                 isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.instrument.rawValue),
-                                                 extendsBeyondViewport: tutorial.isActive,
-                                                 showsNavigationHints: !tutorial.isActive,
-                                                 tutorial: tutorial) { instrument in
-                                guard tutorial.allowsToolAdjustment(page: ToolSetting.instrument.rawValue) else { return }
-                                tutorial.activity()
-                                tutorial.record(.browsedTools)
-                                controller.selectInstrument(instrument)
-                                crownFocused = true
-                            }
-                            .frame(width: 40)
-                            .offset(y: selectionOffset)
-                            .opacity(selection == .instrument ? 1 : 0)
-                            .allowsHitTesting(selection == .instrument)
-                            .accessibilityHidden(selection != .instrument)
-
-                            ToolColorPicker(presets: colors, colorIndex: colorIndex, isActive: selection == .color,
-                                            isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue),
-                                            extendsBeyondViewport: tutorial.isActive,
-                                            showsNavigationHints: !tutorial.isActive,
-                                            includesAddButton: includesAddColor,
-                                            tutorial: tutorial) { index in
-                                guard tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue) else { return }
-                                tutorial.activity()
-                                selectColor(index)
-                                crownFocused = true
-                            }
+                            Text(usesValueControl ? "" : valueTitle)
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(selection == .color && isAddingColor ? 0.5 : 0.7)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .frame(height: previewCaptionHeight)
+                                // Keep text replacement and its width out of the layout
+                                // animation; only the outer opacity should animate.
+                                .contentTransition(.identity)
+                                .transaction { transaction in transaction.animation = nil }
+                                // Reveal the caption after the viewport has made room.
+                                .opacity(usesValueControl ? 0 : 1)
+                                .animation(reduceMotion ? nil : .easeOut(duration: 0.10)
+                                    .delay(usesValueControl ? 0 : 0.18), value: usesValueControl)
+                                .accessibilityHidden(usesValueControl)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .animation(reduceMotion ? nil : .timingCurve(0.25, 0.1, 0.25, 1, duration: 0.28),
+                                   value: usesValueControl)
+                        // Keep both panels alive: animate their space and contents together.
+                        GeometryReader { pickerGeometry in
+                            let selectionOffset = tutorial.isActive && strokePreviewHeight > 0
+                                ? (strokePreviewHeight - pickerGeometry.size.height) / 2 : 0
+                            ZStack {
+                                ToolInstrumentPicker(instruments: instruments, instrumentIndex: instrumentIndex,
+                                                     isActive: selection == .instrument,
+                                                     isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.instrument.rawValue),
+                                                     extendsBeyondViewport: tutorial.isActive,
+                                                     showsNavigationHints: !tutorial.isActive,
+                                                     tutorial: tutorial) { instrument in
+                                    guard tutorial.allowsToolAdjustment(page: ToolSetting.instrument.rawValue) else { return }
+                                    tutorial.activity()
+                                    tutorial.record(.browsedTools)
+                                    controller.selectInstrument(instrument)
+                                    crownFocused = true
+                                }
                                 .frame(width: 40)
                                 .offset(y: selectionOffset)
-                                .opacity(selection == .color ? 1 : 0)
-                                .allowsHitTesting(selection == .color)
-                                .accessibilityHidden(selection != .color)
+                                .opacity(selection == .instrument ? 1 : 0)
+                                .allowsHitTesting(selection == .instrument)
+                                .accessibilityHidden(selection != .instrument)
 
-                            ToolEraserModePicker(selectedMode: controller.pencilStyle.eraserMode,
-                                                isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.mode.rawValue)) { mode in
-                                guard tutorial.allowsToolAdjustment(page: ToolSetting.mode.rawValue) else { return }
-                                controller.pencilStyle.eraserMode = mode
-                                crownFocused = true
-                            }
-                                .frame(width: 40)
-                                .opacity(selection == .mode ? 1 : 0)
-                                .scaleEffect(reduceMotion || selection == .mode ? 1 : 0.35)
-                                .allowsHitTesting(selection == .mode)
-                                .accessibilityHidden(selection != .mode)
-
-
-                            if usesValueControl {
-                                valueControl()
-                                    .frame(height: pickerGeometry.size.height)
-                            }
-
-                            if !tutorial.isActive && selection == .direction {
-                                ToolDirectionControl(angle: controller.pencilStyle.reedAngle,
-                                                     isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.direction.rawValue),
-                                                     onAdjust: { adjustDirection(by: $0) })
+                                ToolColorPicker(presets: colors, colorIndex: colorIndex, isActive: selection == .color,
+                                                isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue),
+                                                extendsBeyondViewport: tutorial.isActive,
+                                                showsNavigationHints: !tutorial.isActive,
+                                                includesAddButton: includesAddColor,
+                                                tutorial: tutorial,
+                                                reservedBottomHeight: tutorial.isActive ? 0 : colorGridToggleSize + 2) { index in
+                                    guard tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue) else { return }
+                                    tutorial.activity()
+                                    selectColor(index)
+                                    crownFocused = true
+                                }
                                     .frame(width: 40)
-                                    .transition(.opacity)
+                                    .offset(y: selectionOffset)
+                                    .opacity(selection == .color && !showsColorGrid ? 1 : 0)
+                                    .allowsHitTesting(selection == .color && !showsColorGrid)
+                                    .accessibilityHidden(selection != .color || showsColorGrid)
+
+                                ToolEraserModePicker(selectedMode: controller.pencilStyle.eraserMode,
+                                                    isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.mode.rawValue)) { mode in
+                                    guard tutorial.allowsToolAdjustment(page: ToolSetting.mode.rawValue) else { return }
+                                    controller.pencilStyle.eraserMode = mode
+                                    crownFocused = true
+                                }
+                                    .frame(width: 40)
+                                    .opacity(selection == .mode ? 1 : 0)
+                                    .scaleEffect(reduceMotion || selection == .mode ? 1 : 0.35)
+                                    .allowsHitTesting(selection == .mode)
+                                    .accessibilityHidden(selection != .mode)
+
+
+                                if usesValueControl {
+                                    valueControl()
+                                        .frame(height: pickerGeometry.size.height)
+                                }
+
+                                if !tutorial.isActive && selection == .direction {
+                                    ToolDirectionControl(angle: controller.pencilStyle.reedAngle,
+                                                         isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.direction.rawValue),
+                                                         onAdjust: { adjustDirection(by: $0) })
+                                        .frame(width: 40)
+                                        .transition(.opacity)
+                                }
                             }
+                            .frame(width: pickerGeometry.size.width, height: pickerGeometry.size.height)
                         }
-                        .frame(width: pickerGeometry.size.width, height: pickerGeometry.size.height)
+                        .frame(width: panelWidth)
+                        .modifier(ToolPickerViewportClip(isEnabled: !tutorial.isActive))
                     }
-                    .frame(width: panelWidth)
-                    .modifier(ToolPickerViewportClip(isEnabled: !tutorial.isActive))
+                    .frame(width: settingsGeometry.size.width, height: settingsGeometry.size.height)
                 }
-                .frame(width: settingsGeometry.size.width, height: settingsGeometry.size.height)
+                // The grid replaces the viewport entirely.
+                .frame(height: showsColorGrid ? 0 : nil)
+                .opacity(showsColorGrid ? 0 : 1)
+                .allowsHitTesting(!showsColorGrid)
+                .accessibilityHidden(showsColorGrid)
+
+                if showsColorGrid {
+                    ToolColorGrid(presets: colors, selectedIndex: colorIndex, title: valueTitle,
+                                  topInset: topChromeHeight, bottomInset: colorGridToggleSize + 4,
+                                  includesAddButton: includesAddColor,
+                                  isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue)) { index in
+                        tutorial.activity()
+                        selectColor(index)
+                        crownFocused = true
+                    } onAdd: {
+                        openPalette()
+                    }
+                    // Scroll under the clock and toolbar, as watch lists do.
+                    .padding(.top, -topChromeHeight)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if selection == .color && !tutorial.isActive {
+                    colorGridToggle
+                        .transition(.opacity)
+                }
             }
             .animation(pageAnimation, value: selection)
+            .animation(gridAnimation, value: showsColorGrid)
 
             ToolSettingCarousel(availableSettings: availableSettings, selection: selection,
                                 isEnabled: { tutorial.allowsToolPage($0.rawValue) }, onSelect: select,
@@ -538,7 +605,13 @@ struct WatchToolSettingsView: View {
             DragGesture(minimumDistance: 20)
                 .onEnded { value in
                     guard !showsInformation, !showsPaletteCover else { return }
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard abs(value.translation.width) > abs(value.translation.height) else {
+                        // Swiping up on the Color page trades the viewport for every color.
+                        if value.translation.height < -30, selection == .color, !colorGridExpanded {
+                            setColorGridExpanded(true)
+                        }
+                        return
+                    }
                     guard let current = availableSettings.firstIndex(of: selection) else { return }
                     // Match the carousel’s mirrored order in Arabic and Hebrew.
                     let movesForward = layoutDirection == .rightToLeft

@@ -11,6 +11,8 @@ struct ToolColorPicker: View {
     var showsNavigationHints = true
     var includesAddButton = false
     @ObservedObject var tutorial = TutorialSession.inactive
+    /// Empty space under the counter for a control the settings draw over the column.
+    var reservedBottomHeight: CGFloat = 0
     private var itemCount: Int { presets.count + (includesAddButton ? 1 : 0) }
     let onSelect: (Int) -> Void
 
@@ -101,6 +103,10 @@ struct ToolColorPicker: View {
                     .font(.system(size: 9).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityLabel(L10n.format("Color %d of %d", colorIndex + 1, itemCount))
+            }
+            // The settings place the grid toggle here, at the same spot in both layouts.
+            if reservedBottomHeight > 0 {
+                Color.clear.frame(height: reservedBottomHeight)
             }
         }
     }
