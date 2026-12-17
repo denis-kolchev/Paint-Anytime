@@ -7,19 +7,23 @@ import UniformTypeIdentifiers
 /// The picture shown over the canvas to draw from. It belongs to the app, not to a
 /// drawing: documents and the project format never see it. The chosen gallery image is
 /// copied downscaled, so a later deletion in the gallery does not take the reference away
-/// and the canvas never holds a full-size gallery PNG in memory.
+/// and the canvas never holds a full-size gallery PNG in memory. A larger copy, in tiles
+/// (`ReferenceTiles`), serves only the full-screen view's deep zoom.
 @MainActor
 final class ReferenceImageStore: ObservableObject {
     static let shared = ReferenceImageStore()
     static let enabledKey = "watch.reference.enabled"
-    /// Larger than the biggest watch screen (502 px tall on Ultra), so the full-screen
-    /// view stays sharp; at most ~2.3 MB decoded.
+    /// Larger than the biggest watch screen (502 px tall on Ultra), so the canvas thumbnail
+    /// and the unzoomed full-screen view stay sharp; at most ~2.3 MB decoded.
     nonisolated static let maximumPixelSide = 768
 
     @Published var isEnabled: Bool {
         didSet { UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey) }
     }
     @Published private(set) var image: CGImage?
+    /// The full-resolution copy for deep zoom; nil while it is written, for an image no
+    /// larger than the preview, and for references imported before tiles existed.
+    @Published private(set) var tiles: ReferenceTiles?
     @Published private(set) var isImporting = false
     @Published var errorMessage: String?
     /// Where the full-screen view was zoomed and moved, kept between openings. Published:
@@ -37,9 +41,15 @@ final class ReferenceImageStore: ObservableObject {
         guard let url = Self.fileURL else { return }
         let expected = generation
         Task {
-            let loaded = await Task.detached(priority: .utility) { Self.decode(url) }.value
+            let (loaded, saved) = await Task.detached(priority: .utility) {
+                (Self.decode(url), ReferenceTiles.loadCurrent())
+            }.value
             guard generation == expected else { return }
             image = loaded
+            // Tiles of another picture (an import cut short) would show the wrong one.
+            if let loaded, let saved, Self.sameAspect(saved.pixelSize, CGSize(width: loaded.width, height: loaded.height)) {
+                tiles = saved
+            }
         }
     }
 
@@ -49,19 +59,25 @@ final class ReferenceImageStore: ObservableObject {
         let expected = generation
         isImporting = true
         defer { if generation == expected { isImporting = false } }
-        let imported = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let image = Self.thumbnail(source, maxPixelSide: Self.maximumPixelSide),
-                  let destination = Self.fileURL, Self.write(image, to: destination) else { return nil }
-            return image
+        tiles = nil
+        // One decode at the tiles' size: the preview is drawn from it. Peak ~16 MB for a
+        // 2048 px picture, the same as the gallery's zoomed original, and only here.
+        let imported = await Task.detached(priority: .userInitiated) { () -> (preview: CGImage, full: CGImage)? in
+            ReferenceTiles.removeAll()
+            guard let full = Self.thumbnail(source, maxPixelSide: ReferenceTiles.maximumPixelSide),
+                  let preview = Self.downscaled(full, maxPixelSide: Self.maximumPixelSide),
+                  let destination = Self.fileURL, Self.write(preview, to: destination) else { return nil }
+            return (preview, full)
         }.value
         guard generation == expected else { return false }
         guard let imported else {
             errorMessage = L10n.text("Could not open the image.")
             return false
         }
-        image = imported
+        image = imported.preview
         viewerState.reference = ReferenceViewport()
         isEnabled = true
+        writeTiles(of: imported.full, generation: expected)
         return true
     }
 
@@ -69,8 +85,37 @@ final class ReferenceImageStore: ObservableObject {
         generation += 1
         isImporting = false
         image = nil
+        tiles = nil
         viewerState.reference = ReferenceViewport()
         if let url = Self.fileURL { try? FileManager.default.removeItem(at: url) }
+        // Here, not later: a removal that ran after the next import's commit would
+        // delete that import's tiles.
+        ReferenceTiles.removeAll()
+    }
+
+    /// Cuts the full picture into tiles after the preview is on screen; the decoded
+    /// picture is released when they are written.
+    private func writeTiles(of full: CGImage, generation expected: Int) {
+        let previewSide = Self.maximumPixelSide
+        Task {
+            let written = await Task.detached(priority: .utility) {
+                ReferenceTiles.write(full, previewSide: previewSide)
+            }.value
+            guard let written else { return }
+            // Committed on the main actor, right after the check: no newer import or
+            // removal can come in between and be left with these tiles.
+            guard generation == expected, ReferenceTiles.commit(written) else {
+                // A newer image or a removal: these tiles belong to nothing.
+                Task.detached(priority: .utility) { ReferenceTiles.discard(written) }
+                return
+            }
+            tiles = written
+        }
+    }
+
+    nonisolated private static func sameAspect(_ a: CGSize, _ b: CGSize) -> Bool {
+        guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return false }
+        return abs(a.width / a.height - b.width / b.height) < 0.02
     }
 
     // MARK: - Files
@@ -99,6 +144,22 @@ final class ReferenceImageStore: ObservableObject {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// `image` drawn no larger than `maxPixelSide`; itself when it already fits.
+    nonisolated private static func downscaled(_ image: CGImage, maxPixelSide: Int) -> CGImage? {
+        let longest = max(image.width, image.height)
+        guard longest > maxPixelSide else { return image }
+        let ratio = Double(maxPixelSide) / Double(longest)
+        let width = max(1, Int((Double(image.width) * ratio).rounded()))
+        let height = max(1, Int((Double(image.height) * ratio).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
     nonisolated private static func write(_ image: CGImage, to url: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
@@ -113,23 +174,25 @@ final class ReferenceImageStore: ObservableObject {
 
 /// One picture's Crown zoom and screen offset in the full-screen view.
 struct ReferenceViewport: Equatable {
+    /// The Crown's stop: one of `CanvasZoomStops.all`, from 100% up, as on the canvas.
     var crownZoom = 1.0
     var offset = CGSize.zero
-    /// The Crown value with the 100% snap applied.
-    var zoom: Double { abs(crownZoom - 1) <= 0.075 ? 1 : crownZoom }
+    /// The Crown's stop with the canvas's 100% snap applied.
+    var zoom: Double { CanvasZoomStops.shown(crownZoom) }
 
     /// The part of a picture of `imageSize` pixels this viewport shows on a `screen` of
     /// points, as a rectangle in unit picture coordinates (origin top-left). The whole
     /// picture when nothing of it is on screen, or the screen is not known yet.
     func visibleRegion(imageSize: CGSize, screen: CGSize?) -> CGRect {
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        visiblePart(imageSize: imageSize, screen: screen) ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+
+    /// As `visibleRegion`, but nil when nothing of the picture is on screen.
+    func visiblePart(imageSize: CGSize, screen: CGSize?) -> CGRect? {
         guard let screen, screen.width > 0, screen.height > 0,
-              imageSize.width > 0, imageSize.height > 0, zoom > 0 else { return whole }
+              imageSize.width > 0, imageSize.height > 0, zoom > 0 else { return nil }
         // The picture scaled to fit and centered, as the full-screen view lays it out.
-        let fit = min(screen.width / imageSize.width, screen.height / imageSize.height)
-        let fitted = CGSize(width: imageSize.width * fit, height: imageSize.height * fit)
-        let picture = CGRect(x: (screen.width - fitted.width) / 2, y: (screen.height - fitted.height) / 2,
-                             width: fitted.width, height: fitted.height)
+        let picture = GalleryArtworkLayout.frame(imageSize: imageSize, viewport: screen, fitsViewport: true)
         // The screen in that unzoomed frame: zoom about the screen center, then the offset.
         let visibleSize = CGSize(width: screen.width / zoom, height: screen.height / zoom)
         let center = CGPoint(x: screen.width / 2 - offset.width / zoom,
@@ -137,7 +200,7 @@ struct ReferenceViewport: Equatable {
         let visible = CGRect(x: center.x - visibleSize.width / 2, y: center.y - visibleSize.height / 2,
                              width: visibleSize.width, height: visibleSize.height)
         let shown = visible.intersection(picture)
-        guard !shown.isNull, shown.width > 0.5, shown.height > 0.5 else { return whole }
+        guard !shown.isNull, shown.width > 0.5 / zoom, shown.height > 0.5 / zoom else { return nil }
         return CGRect(x: (shown.minX - picture.minX) / picture.width,
                       y: (shown.minY - picture.minY) / picture.height,
                       width: shown.width / picture.width, height: shown.height / picture.height)

@@ -587,8 +587,15 @@ struct GalleryFullscreenPage: View {
     private func pageImage(_ bitmap: GalleryBitmap) -> some View {
         let frame = GalleryArtworkLayout.frame(imageSize: bitmap.originalSize,
                                                viewport: size, fitsViewport: fitsViewport)
+        // Deep in the Crown zoom the photo's own pixels show as sharp squares, as on the
+        // canvas. Only an image with every pixel of the file: a downsampled one would show
+        // false blocks.
+        let showsPixels = bitmap.isFullResolution && zoom.isZoomed && bitmap.image.width > 0
+            && PictureZoom.showsPixels(pointsPerPixel: frame.width / CGFloat(bitmap.image.width),
+                                       zoom: Double(zoom.scale), displayScale: displayScale)
         return Image(decorative: bitmap.image, scale: 1)
             .resizable()
+            .pixelGrid(showsPixels)
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY)
     }

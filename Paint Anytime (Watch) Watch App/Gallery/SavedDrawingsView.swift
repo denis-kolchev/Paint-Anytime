@@ -1127,7 +1127,7 @@ struct SavedDrawingsView: View {
                 crownTurnZoomsPhoto = true
                 crownPosition = value
                 var zoom = photoZoom
-                // A click marks reaching 8× or the fitted photo.
+                // A click marks reaching the deepest zoom or the fitted photo.
                 if zoom.zoom(byCrown: delta, imageSize: bitmap.originalSize, viewport: galleryViewport) {
                     WKInterfaceDevice.current().play(.click)
                 }
