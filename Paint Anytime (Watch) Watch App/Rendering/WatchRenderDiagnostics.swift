@@ -945,6 +945,7 @@ nonisolated struct DryUpdateCounts {
     var ownVisited = 0, ownVisitedJoin = 0, claimed = 0, takenFromJoin = 0
     var coverVisited = 0, coverTested = 0, coverChanged = 0
     var touched = 0, baseBuilt = 0, safelyInside = 0, probedAll = 0, changed = 0
+    var rebuildSplit = DryRebuildSplit()
 
     mutating func add(_ other: DryUpdateCounts) {
         calls += max(1, other.calls)
@@ -957,6 +958,7 @@ nonisolated struct DryUpdateCounts {
         coverVisited += other.coverVisited; coverTested += other.coverTested; coverChanged += other.coverChanged
         touched += other.touched; baseBuilt += other.baseBuilt; safelyInside += other.safelyInside
         probedAll += other.probedAll; changed += other.changed
+        rebuildSplit.add(other.rebuildSplit)
     }
 
     /// "reg 0.2 own 3.1 cover 6.0 rebuild 4.2 · poly 2s+2j · own 5200(j 3100) +900 ←0
@@ -968,6 +970,7 @@ nonisolated struct DryUpdateCounts {
             + " · own \(ownVisited)(j \(ownVisitedJoin)) +\(claimed) ←\(takenFromJoin)"
             + " · cover \(coverVisited)/\(coverTested) Δ\(coverChanged)"
             + " · touched \(touched) base \(baseBuilt) (safe \(safelyInside), probe \(probedAll)) Δ\(changed)"
+            + " · " + rebuildSplit.text(rebuildNS: rebuildNS, touched: touched, built: baseBuilt, probed: probedAll)
     }
 
     /// Per-frame average of `frames` frames.
@@ -982,7 +985,68 @@ nonisolated struct DryUpdateCounts {
         out.coverVisited = coverVisited / n; out.coverTested = coverTested / n; out.coverChanged = coverChanged / n
         out.touched = touched / n; out.baseBuilt = baseBuilt / n; out.safelyInside = safelyInside / n
         out.probedAll = probedAll / n; out.changed = changed / n
+        out.rebuildSplit = rebuildSplit.divided(by: n)
         return out
+    }
+}
+
+/// Where step 3 of `DryGrainField.update` (rebuild) spends its time, from clock laps per cell.
+nonisolated struct DryRebuildSplit {
+    /// Chunk lookup, cell read, seed and center.
+    var lookNS: UInt64 = 0
+    /// `OwnerBase` for a new owner polygon, `owners` times.
+    var ownerNS: UInt64 = 0
+    var owners = 0
+    /// `buildBase`: outline, paper gap, pigment.
+    var baseNS: UInt64 = 0
+    /// `probeAll` for fresh cells near the edge.
+    var probeNS: UInt64 = 0
+    /// Coverage table, band and the cell write back.
+    var bandNS: UInt64 = 0
+    /// Change test and bucket insert.
+    var markNS: UInt64 = 0
+    /// One clock read; each lap above includes one.
+    var clockNS: UInt64 = 0
+    /// `probeAll`: polygon tests, those Core Graphics decided, tile scans and candidates listed.
+    var probeTests = 0, probePaths = 0, probeScans = 0, probeCandidates = 0
+
+    mutating func add(_ other: DryRebuildSplit) {
+        lookNS &+= other.lookNS; ownerNS &+= other.ownerNS; owners += other.owners
+        baseNS &+= other.baseNS; probeNS &+= other.probeNS
+        bandNS &+= other.bandNS; markNS &+= other.markNS
+        clockNS = max(clockNS, other.clockNS)
+        probeTests += other.probeTests; probePaths += other.probePaths
+        probeScans += other.probeScans; probeCandidates += other.probeCandidates
+    }
+
+    func divided(by n: Int) -> DryRebuildSplit {
+        let u = UInt64(max(1, n))
+        var out = self
+        out.lookNS /= u; out.ownerNS /= u; out.owners = owners / max(1, n)
+        out.baseNS /= u; out.probeNS /= u; out.bandNS /= u; out.markNS /= u
+        let m = max(1, n)
+        out.probeTests = probeTests / m; out.probePaths = probePaths / m
+        out.probeScans = probeScans / m; out.probeCandidates = probeCandidates / m
+        return out
+    }
+
+    /// "split look 0.8 owner 0.1×3 base 2.9 (0.9µs) probe 1.2 (1.4µs) band 0.4 mark 0.3 · other 0.2 · clk 42ns".
+    func text(rebuildNS: UInt64, touched: Int, built: Int, probed: Int) -> String {
+        typealias L = BrushTimingLog
+        func perCell(_ ns: UInt64, _ count: Int) -> String {
+            guard count > 0 else { return "—" }
+            return String((Double(ns) / Double(count) / 100).rounded() / 10) + "µs"
+        }
+        let laps = lookNS &+ ownerNS &+ baseNS &+ probeNS &+ bandNS &+ markNS
+        let other = rebuildNS > laps ? rebuildNS - laps : 0
+        return "split look \(L.ms(lookNS)) (\(perCell(lookNS, touched)))"
+            + " owner \(L.ms(ownerNS))×\(owners)"
+            + " base \(L.ms(baseNS)) (\(perCell(baseNS, built)))"
+            + " probe \(L.ms(probeNS)) (\(perCell(probeNS, probed)))"
+            + " [test \(probeTests) cg \(probePaths) scan \(probeScans)×\(probeScans > 0 ? probeCandidates / probeScans : 0)]"
+            + " band \(L.ms(bandNS)) (\(perCell(bandNS, touched)))"
+            + " mark \(L.ms(markNS)) (\(perCell(markNS, touched)))"
+            + " other \(L.ms(other)) · clk \(clockNS)ns"
     }
 }
 
