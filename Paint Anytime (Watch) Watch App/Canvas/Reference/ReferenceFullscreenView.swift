@@ -63,6 +63,8 @@ struct ReferenceFullscreenView: View {
     @State private var panOrigin: CGSize?
     /// Where the eyedropper's finger is on screen, to resample it when the zoom changes.
     @State private var sampleLocation: CGPoint?
+    /// The eyedropper gesture under way: under the finger or by the handle.
+    @State private var sampleGesture: EyedropperHandle.Gesture?
     @FocusState private var crownFocused: Bool
     /// The viewport of the picture on screen.
     private var viewport: ReferenceViewport {
@@ -91,12 +93,15 @@ struct ReferenceFullscreenView: View {
                         .contentShape(Rectangle())
                         .onTapGesture(perform: toggleCleanViewing)
                         .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                            updateSample(at: value.location, size: geometry.size)
-                        }, including: isSampling ? .all : .subviews)
+                            dragSample(value, size: geometry.size)
+                        }.onEnded { _ in sampleGesture = nil }, including: isSampling ? .all : .subviews)
                         // The picture moves under the finger at any zoom, as the canvas in its move mode.
                         .gesture(panGesture, including: !isSampling ? .all : .subviews)
                     if isSampling, let sample {
-                        ReferenceLoupe(sample: sample, point: screenPoint(sample.point, size: geometry.size), zoom: zoom)
+                        let loupe = screenPoint(sample.point, size: geometry.size)
+                        ReferenceLoupe(sample: sample, point: loupe, zoom: zoom)
+                        EyedropperHandleBadge(loupe: loupe, screen: geometry.size,
+                                              pinned: sampleGesture?.handleSide)
                     }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -513,6 +518,21 @@ struct ReferenceFullscreenView: View {
         isSampling = false
         sample = nil
         sampleLocation = nil
+        sampleGesture = nil
+    }
+
+    /// The canvas eyedropper's gesture: the handle moves the loupe by the finger's travel,
+    /// a touch elsewhere samples under the finger.
+    private func dragSample(_ value: DragGesture.Value, size: CGSize) {
+        guard isSampling else { return }
+        let gesture = sampleGesture ?? EyedropperHandle.Gesture.begin(
+            at: value.startLocation, loupe: sample.map { screenPoint($0.point, size: size) }, screen: size)
+        if sampleGesture == nil {
+            sampleGesture = gesture
+            if gesture.handleSide != nil { WKInterfaceDevice.current().play(.click) }
+        }
+        updateSample(at: gesture.location(finger: value.location, translation: value.translation, screen: size),
+                     size: size)
     }
 
     private func updateSample(at location: CGPoint, size: CGSize) {

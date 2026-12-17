@@ -158,3 +158,99 @@ struct EyedropperLoupe: View {
             .overlay { Rectangle().stroke(.white, lineWidth: 1).frame(width: side, height: side) }
     }
 }
+
+/// The eyedropper's move handle, as the lasso selection's: a badge just outside the loupe.
+/// Dragging it moves the loupe by the finger's travel, so the finger never covers the
+/// sampled pixel; a touch anywhere else still jumps the loupe under the finger.
+enum EyedropperHandle {
+    enum Side: CaseIterable { case below, above, right, left }
+
+    static let badgeSize: CGFloat = 22
+    static let hitRadius = WatchLassoGeometry.handleHitRadius
+    /// Loupe center to handle center: the badge clears the loupe's shadow.
+    static let distance: CGFloat = EyedropperLoupe.diameter / 2 + 6 + badgeSize / 2
+
+    static func point(loupe: CGPoint, side: Side) -> CGPoint {
+        switch side {
+        case .below: CGPoint(x: loupe.x, y: loupe.y + distance)
+        case .above: CGPoint(x: loupe.x, y: loupe.y - distance)
+        case .right: CGPoint(x: loupe.x + distance, y: loupe.y)
+        case .left: CGPoint(x: loupe.x - distance, y: loupe.y)
+        }
+    }
+
+    /// Below the loupe, so the finger rests under what it samples; the first side that
+    /// keeps the whole badge on screen otherwise. `pinned` holds the side during a drag.
+    static func side(loupe: CGPoint, screen: CGSize, pinned: Side?) -> Side {
+        if let pinned { return pinned }
+        let visible = CGRect(origin: .zero, size: screen).insetBy(dx: badgeSize / 2, dy: badgeSize / 2)
+        return Side.allCases.first { visible.contains(point(loupe: loupe, side: $0)) } ?? .below
+    }
+
+    /// How one eyedropper gesture moves the loupe, decided where it starts.
+    enum Gesture: Equatable {
+        /// The loupe follows the finger.
+        case direct
+        /// The loupe moves by the handle's travel.
+        case handle(Drag)
+
+        /// The handle drag, if the gesture began on the handle; else a direct one.
+        static func begin(at start: CGPoint, loupe: CGPoint?, screen: CGSize) -> Gesture {
+            grab(at: start, loupe: loupe, screen: screen).map { .handle($0) } ?? .direct
+        }
+
+        var handleSide: Side? {
+            if case .handle(let drag) = self { drag.side } else { nil }
+        }
+
+        /// Where the sample goes for a finger at `location`, `translation` from its start.
+        func location(finger location: CGPoint, translation: CGSize, screen: CGSize) -> CGPoint {
+            switch self {
+            case .direct: location
+            case .handle(let drag): drag.location(translation: translation, screen: screen)
+            }
+        }
+    }
+
+    /// A drag on the handle, started at `start` (screen points) with the loupe at `loupe`;
+    /// nil when the touch is not on it.
+    static func grab(at start: CGPoint, loupe: CGPoint?, screen: CGSize) -> Drag? {
+        guard let loupe else { return nil }
+        let side = side(loupe: loupe, screen: screen, pinned: nil)
+        let handle = point(loupe: loupe, side: side)
+        guard hypot(start.x - handle.x, start.y - handle.y) <= hitRadius else { return nil }
+        return Drag(origin: loupe, side: side)
+    }
+
+    struct Drag: Equatable {
+        /// The loupe's center when the handle was grabbed.
+        let origin: CGPoint
+        let side: Side
+
+        /// Where the sample goes after the finger travelled `translation`, kept on screen.
+        func location(translation: CGSize, screen: CGSize) -> CGPoint {
+            CGPoint(x: min(screen.width, max(0, origin.x + translation.width)),
+                    y: min(screen.height, max(0, origin.y + translation.height)))
+        }
+    }
+}
+
+/// The handle's badge: the lasso's move badge, beside the loupe.
+struct EyedropperHandleBadge: View {
+    let loupe: CGPoint
+    let screen: CGSize
+    let pinned: EyedropperHandle.Side?
+
+    var body: some View {
+        let side = EyedropperHandle.side(loupe: loupe, screen: screen, pinned: pinned)
+        Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: EyedropperHandle.badgeSize, height: EyedropperHandle.badgeSize)
+            .background(Color(red: 0.16, green: 0.67, blue: 0.87), in: Circle())
+            .overlay { Circle().strokeBorder(.white, lineWidth: 1) }
+            .position(EyedropperHandle.point(loupe: loupe, side: side))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}

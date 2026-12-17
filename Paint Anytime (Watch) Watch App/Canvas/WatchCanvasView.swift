@@ -66,6 +66,8 @@ struct WatchCanvasView: View {
     }
     @State private var offset = CGSize.zero
     @State private var panOrigin: CGSize?
+    /// The eyedropper gesture under way: under the finger or by the handle.
+    @State private var eyedropperGesture: EyedropperHandle.Gesture?
     @State private var acceptsCurrentGesture: Bool?
     @State private var lassoGestureStartBounds: CGRect?
     @State private var blockedEraserLayerID: UUID?
@@ -558,6 +560,8 @@ struct WatchCanvasView: View {
                     EyedropperLoupe(image: loupeImage, pixelSide: eyedropper.loupePixelSide,
                                     color: eyedropper.loupeColor)
                         .position(loupePoint)
+                    EyedropperHandleBadge(loupe: loupePoint, screen: geometry.size,
+                                          pinned: eyedropperGesture?.handleSide)
                 }
             }
             .overlay {
@@ -685,6 +689,7 @@ struct WatchCanvasView: View {
                 }
                 lasso.cancelGesture()
                 panOrigin = nil
+                eyedropperGesture = nil
                 acceptsCurrentGesture = nil
                 protectedStartControl = nil
                 endGuideInteraction()
@@ -778,7 +783,15 @@ struct WatchCanvasView: View {
             return
         }
         if isMovingCanvas && isEyedropperActive {
-            updateSample(at: value.location, size: geometry.size)
+            let gesture = eyedropperGesture ?? EyedropperHandle.Gesture.begin(
+                at: value.startLocation, loupe: eyedropper.loupePoint, screen: geometry.size)
+            if eyedropperGesture == nil {
+                eyedropperGesture = gesture
+                // Confirm the grab once, as the lasso's handles do.
+                if gesture.handleSide != nil { WKInterfaceDevice.current().play(.click) }
+            }
+            updateSample(at: gesture.location(finger: value.location, translation: value.translation,
+                                              screen: geometry.size), size: geometry.size)
             return
         }
         if isMovingCanvas {
@@ -855,7 +868,7 @@ struct WatchCanvasView: View {
             // A tap, not a stroke: it belongs to the control it started on.
             onProtectedTap(control)
         }
-        defer { acceptsCurrentGesture = nil; protectedStartControl = nil; panOrigin = nil; lassoGestureStartBounds = nil; endGuideInteraction() }
+        defer { acceptsCurrentGesture = nil; protectedStartControl = nil; panOrigin = nil; eyedropperGesture = nil; lassoGestureStartBounds = nil; endGuideInteraction() }
         guard acceptsInput && acceptsCurrentGesture == true else { return }
         if guideDrag != nil { return }
         if lasso.isActive {
