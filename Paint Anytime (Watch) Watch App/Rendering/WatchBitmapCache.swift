@@ -320,8 +320,11 @@ nonisolated extension WatchBitmapRenderer {
                                     into dry: inout ActiveDry, scale: CGFloat, canvas: CGRect,
                                     stages: (UInt64, UInt64, UInt64), counters: (Int, Int, Int, Int),
                                     previousCount: Int) -> Bool {
+            let before = (fill.boxCount, fill.boxPixelCount, fill.sampleRowCount)
             guard let result = fill.fillChanged(pixels, field: field, stroke: stroke, geometry: dry.geometry,
                                                 frame: dry.frame, scale: scale) else { return false }
+            let raster = DryRasterCounts(boxes: fill.boxCount &- before.0, boxPixels: fill.boxPixelCount &- before.1,
+                                         rows: fill.sampleRowCount &- before.2)
             let (tiles, grains, rasterNS, compositeNS) = result
             let grained = stages.2 &+ rasterNS
             let drawn = grained &+ compositeNS
@@ -334,7 +337,7 @@ nonisolated extension WatchBitmapRenderer {
                                        grainHits: grains,
                                        probes: dry.geometry.coverageProbeCount - counters.2,
                                        contours: dry.geometry.contourBuildCount - counters.3,
-                                       full: previousCount == 0)
+                                       full: previousCount == 0, raster: raster)
             return true
         }
 

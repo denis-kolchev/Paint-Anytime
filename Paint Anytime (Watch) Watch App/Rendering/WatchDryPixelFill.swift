@@ -289,6 +289,8 @@ nonisolated extension WatchStrokeDrawing {
         private var capacity = 0
         /// Current work box in pixels (top-left origin).
         private(set) var boxX = 0, boxY = 0, boxWidth = 0, boxHeight = 0
+        /// Running totals for `-BrushTimingLog`; the caller takes differences.
+        private(set) var boxCount = 0, boxPixelCount = 0, sampleRowCount = 0
 
         /// Copies the frame's current pixels as the committed ink; nil unless the frame
         /// is a float RGBA bitmap.
@@ -318,6 +320,8 @@ nonisolated extension WatchStrokeDrawing {
             }
             masks.update(repeating: 0, count: needed)
             boxX = x; boxY = y; boxWidth = width; boxHeight = height
+            boxCount &+= 1
+            boxPixelCount &+= width * height
         }
 
         /// Add a convex grain quad (pixel coordinates) to `band`'s sample masks, clipped
@@ -327,6 +331,7 @@ nonisolated extension WatchStrokeDrawing {
             let t0 = max(Int((minY * 8 - 0.5).rounded(.up)), boxY * 8)
             let t1 = min(Int((maxY * 8 - 0.5).rounded(.up)) - 1, (boxY + boxHeight) * 8 - 1)
             guard t0 <= t1 else { return }
+            sampleRowCount &+= t1 - t0 + 1
             let sampleMinX = boxX * 8, sampleMaxX = (boxX + boxWidth) * 8 - 1
             let plane = boxWidth * boxHeight
             let bandBase = masks + band * plane
@@ -357,7 +362,8 @@ nonisolated extension WatchStrokeDrawing {
         }
 
         /// x where edge p→q crosses the sample row `y` (half-open in y, so a vertex on the
-        /// row counts once per side).
+        /// row counts once per side). Dividing once per quad instead (2026-12-17) measured no
+        /// gain on the watch (~0.9–1.0 µs per grain either way) and is left out.
         @inline(__always)
         private static func cross(_ p: SIMD2<Float>, _ q: SIMD2<Float>, _ y: Float,
                                   _ low: inout Float, _ high: inout Float) {

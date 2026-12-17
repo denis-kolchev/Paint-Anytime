@@ -590,7 +590,8 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     /// new input samples, tiles redrawn and the geometry counters' deltas.
     /// `full`: the frame drew the whole stroke from a fresh buffer.
     static func dryFrame(stages: [UInt64], incremental: Bool, pixel: Bool = false, samples: Int, tiles: Int,
-                         grainsBuilt: Int, grainHits: Int, probes: Int, contours: Int, full: Bool = false) {
+                         grainsBuilt: Int, grainHits: Int, probes: Int, contours: Int, full: Bool = false,
+                         raster: DryRasterCounts = DryRasterCounts()) {
         guard isRecording, stages.count == 6, stages[0] != 0 else { return }
         let spans: [RenderSpan] = [.dryPrep, .dryUpdate, .dryGrains, .dryDraw, .dryPublish]
         shared.locked {
@@ -611,7 +612,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
                     prep: stages[1] &- stages[0], update: stages[2] &- stages[1], grain: stages[3] &- stages[2],
                     fill: stages[4] &- stages[3], publish: stages[5] &- stages[4], samples: samples, tiles: tiles,
                     grains: grainsBuilt, drawn: grainHits, probes: probes, full: full, pixel: pixel,
-                    incremental: incremental)
+                    incremental: incremental, raster: raster)
             }
             // Full redraws inside a shape gesture: the snap frame and the exact render on lift.
             guard full, shared.shape.isOpen(stages[0]), stages[0] >= shared.shape.snapAt else { return }
@@ -990,6 +991,30 @@ nonisolated struct DryUpdateCounts {
     }
 }
 
+/// Work of `DryPixelFill` in one frame (`-BrushTimingLog`).
+nonisolated struct DryRasterCounts {
+    /// Work boxes (one per changed 32 px tile) and their pixels.
+    var boxes = 0, boxPixels = 0
+    /// Sample rows (8 per pixel) walked by grain quads.
+    var rows = 0
+
+    mutating func add(_ other: DryRasterCounts) {
+        boxes += other.boxes; boxPixels += other.boxPixels; rows += other.rows
+    }
+
+    /// "boxes 12 (9800 px) rows 160000 (17/quad, 0.05µs/row) 0.9µs/quad".
+    func text(frames: Int, grainNS: UInt64, quads: Int) -> String {
+        let n = max(1, frames)
+        func micro(_ ns: UInt64, _ count: Int) -> String {
+            guard count > 0 else { return "—" }
+            return String((Double(ns) / Double(count) / 10).rounded() / 100) + "µs"
+        }
+        let perQuad = quads > 0 ? String(rows / quads) : "—"
+        return "boxes \(boxes / n) (\(boxPixels / n) px) rows \(rows / n) (\(perQuad)/quad, \(micro(grainNS, rows))/row)"
+            + " \(micro(grainNS, quads))/quad"
+    }
+}
+
 /// Where step 3 of `DryGrainField.update` (rebuild) spends its time, from clock laps per cell.
 nonisolated struct DryRebuildSplit {
     /// Chunk lookup, cell read, seed and center.
@@ -1056,6 +1081,7 @@ nonisolated struct BrushStrokeTiming {
         var prep, update, grain, fill, publish: UInt64
         var samples, tiles, grains, drawn, probes: Int
         var full, pixel, incremental: Bool
+        var raster = DryRasterCounts()
     }
 
     struct Frame {
@@ -1153,6 +1179,12 @@ nonisolated struct BrushStrokeTiming {
                 + " grains \(perFrame(\.grains)) new \(perFrame(\.drawn)) \(pixel ? "drawn" : "hit")"
                 + " probes \(perFrame(\.probes)) · full \(dry.filter(\.full).count)/\(dry.count)"
                 + " · begin \(begins.count)× \(L.ms(begins.total)) max \(L.ms(begins.maximum))")
+            if pixel {
+                var raster = DryRasterCounts()
+                for frame in dry { raster.add(frame.raster) }
+                lines.append("\(tag) raster per frame " + raster.text(frames: n, grainNS: dry.reduce(UInt64(0)) { $0 &+ $1.grain },
+                                                                     quads: dry.reduce(0) { $0 + $1.drawn }))
+            }
         }
 
         let updates = frames.compactMap(\.update)
@@ -1203,6 +1235,7 @@ nonisolated struct BrushStrokeTiming {
                 text += " (upd \(L.ms(dry.update)) grain \(L.ms(dry.grain)) fill \(L.ms(dry.fill))"
                     + " pub \(L.ms(dry.publish)) pts \(dry.samples) tiles \(dry.tiles) drawn \(dry.drawn)"
                     + (dry.full ? " FULL)" : ")")
+                if dry.pixel { text += " · " + dry.raster.text(frames: 1, grainNS: dry.grain, quads: dry.drawn) }
             }
             if let update = frame.update { text += " · " + update.text }
             lines.append(text)
