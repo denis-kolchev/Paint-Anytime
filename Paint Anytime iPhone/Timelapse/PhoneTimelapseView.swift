@@ -96,8 +96,9 @@ private struct PhoneTimelapsePlayback: View {
     let export: () -> Void
     @Environment(\.displayScale) private var displayScale
 
-    /// Enough frames for 0.5× of a long drawing at 30 frames a second.
-    private static let frameLimit = 720
+    /// Enough frames for 0.1× of a long drawing (2 minutes) at 30 frames a second, so
+    /// the slowest speed still shows one stroke at a time instead of jumping.
+    private static let frameLimit = 3600
 
     init(project: TimelapseVideo.Project, projectURL: URL, pixels: CGFloat, screenScale: CGFloat,
          export: @escaping () -> Void) {

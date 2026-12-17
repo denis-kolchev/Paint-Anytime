@@ -87,6 +87,7 @@ nonisolated struct TimelapseSequence {
 /// there are; the other speeds divide that time, so 1× means the same in the player and
 /// in the exported file.
 nonisolated enum TimelapseSpeed: String, CaseIterable, Identifiable {
+    case tenth = "0.1"
     case half = "0.5"
     case normal = "1"
     case double = "2"
@@ -99,6 +100,7 @@ nonisolated enum TimelapseSpeed: String, CaseIterable, Identifiable {
 
     var multiplier: Double {
         switch self {
+        case .tenth: 0.1
         case .half: 0.5
         case .normal: 1
         case .double: 2
@@ -106,7 +108,7 @@ nonisolated enum TimelapseSpeed: String, CaseIterable, Identifiable {
         }
     }
 
-    /// "0.5×", "1×"… with the app language's decimal separator. Main actor: the watch
+    /// "0.1×", "0.5×", "1×"… with the app language's decimal separator. Main actor: the watch
     /// target isolates the app language there.
     @MainActor var title: String {
         multiplier.formatted(.number.locale(Locale(identifier: AppLanguage.currentCode))) + "×"
