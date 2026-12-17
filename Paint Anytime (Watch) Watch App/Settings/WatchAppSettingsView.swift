@@ -440,14 +440,32 @@ struct TutorialCanvasSettingsView: View {
 struct MenuCanvasActionButton: View {
     let action: CanvasQuickAction
     @ObservedObject var controller: CanvasController
+    /// Clear arrives here already confirmed: the menu asks over itself, so the canvas
+    /// appears only once the drawing is cleared.
     let perform: (CanvasQuickAction) -> Void
+    @State private var confirmsClear = false
 
     var body: some View {
-        Button { perform(action) } label: {
+        Button {
+            if action == .clear && controller.needsDiscardConfirmation {
+                confirmsClear = true
+            } else {
+                perform(action)
+            }
+        } label: {
             CanvasQuickActionLabel(action: action, instrument: controller.pencilStyle.instrument)
         }
         // Mirrors the canvas, which ignores Clear on an empty drawing.
         .disabled(action == .clear && !controller.canClear)
+        .fullScreenCover(isPresented: $confirmsClear) {
+            DestructiveConfirmationView(title: L10n.text("Clear the canvas?"),
+                                        confirmTitle: L10n.text("Clear")) {
+                confirmsClear = false
+            } onConfirm: {
+                // The menu closes with the confirmation still over it.
+                perform(.clear)
+            }
+        }
     }
 }
 

@@ -586,8 +586,12 @@ struct CanvasMorphPanels: View {
                     showsLayers = true
                 } label: { Image(systemName: "square.3.layers.3d") }
                 morphButton("Clear canvas", height: rowHeight, isUnavailable: !controller.canClear) {
-                    collapse { showsContentActions = false }
+                    // Collapse only once the canvas is cleared: cancelling the
+                    // confirmation returns to the open menu.
                     session.requestCanvasAction(.clear)
+                    if session.pendingCanvasAction == nil {
+                        collapse { showsContentActions = false }
+                    }
                 } label: { BroomIcon() }
             }
         } collapsed: {

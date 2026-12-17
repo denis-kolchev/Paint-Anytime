@@ -226,6 +226,15 @@ struct ContentView: View {
             }, onFinish: {
                 showsAppSettings = false
             }, opensTutorialChapters: opensTutorialChapters, transition: galleryTransition, onCanvasAction: { action in
+                if action == .clear {
+                    // The menu has confirmed it: clear behind the menu so its dismissal
+                    // reveals the empty canvas with the controls already folded.
+                    controller.cancelStroke()
+                    if controller.canClear { session.performCanvasAction(.clear) }
+                    foldMorphsWithoutAnimation()
+                    showsAppSettings = false
+                    return
+                }
                 pendingMenuAction = action
                 showsAppSettings = false
             }, onInsertText: { text in
@@ -294,6 +303,11 @@ struct ContentView: View {
             DestructiveConfirmationView(title: action.title, confirmTitle: L10n.text("Clear")) {
                 session.pendingCanvasAction = nil
             } onConfirm: {
+                // Fold the menu behind the confirmation, so its dismissal
+                // reveals the cleared canvas with the menu already closed.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { showsContentActions = false }
                 session.pendingCanvasAction = nil
                 session.performCanvasAction(action)
             }

@@ -9,8 +9,8 @@ struct CanvasMenuView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
-    /// Runs Save and Clear; the caller closes the menu first. Without it the page
-    /// offers neither.
+    /// Runs Save and Clear and closes the menu; Clear is confirmed over the menu
+    /// before it is called. Without it the page offers neither.
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var showsEditor = false
