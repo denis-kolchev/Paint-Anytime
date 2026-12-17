@@ -23,10 +23,18 @@ struct WatchWelcomeView: View {
     /// From the swap until the circle has opened: secondary chrome (the lesson card)
     /// waits, so its material does not render while the circle animates.
     @State private var irisHoldsRevealedContent = false
+    /// TestFlight builds show the developer's pages once per build: first on first launch,
+    /// before the language, otherwise before the editor.
+    @State private var developerNoteIsDue = false
+    /// The first page waits for the TestFlight check, so it does not jump from the
+    /// language list to the developer's pages.
+    @State private var welcomeIsReady = false
+    /// The developer's pages cover the editor at launch, as the welcome flow does.
+    @State private var showsDeveloperNote = false
 
     /// The list opens first, the detected language on top. A different choice is not
     /// applied yet: the question asks in that language, and only ✓ switches the app.
-    private enum WelcomePage { case language, confirmLanguage, offer, later }
+    private enum WelcomePage { case language, confirmLanguage, developerNote, offer, later }
     /// The language tapped in the list, awaiting confirmation. Kept after ✓ or ✕ so the
     /// confirmation can still fade out with it.
     @State private var chosenLanguageCode: String?
@@ -37,10 +45,10 @@ struct WatchWelcomeView: View {
         NavigationStack {
             ZStack {
                 // Keep the real editor alive, including its document, undo history and camera.
-                ContentView(launchRequest: $launchRequest, isActive: onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !onboarding.preparesTutorial)
-                    .opacity(onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil ? 1 : 0)
-                    .allowsHitTesting(onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !onboarding.preparesTutorial)
-                    .accessibilityHidden(!onboarding.hasCompletedWelcome || onboarding.tutorialFolder != nil)
+                ContentView(launchRequest: $launchRequest, isActive: showsEditor && !onboarding.preparesTutorial)
+                    .opacity(showsEditor ? 1 : 0)
+                    .allowsHitTesting(showsEditor && !onboarding.preparesTutorial)
+                    .accessibilityHidden(!showsEditor)
 
                 if let tutorialFolder = onboarding.tutorialFolder {
                     // The first-launch run starts with the first chapter and asks before the rest.
@@ -75,9 +83,18 @@ struct WatchWelcomeView: View {
                     .allowsHitTesting(!onboarding.preparesTutorial)
                     .transition(.opacity)
                     .onAppear {
+                        guard welcomeIsReady else { return }
                         withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.6)) { showsWelcomeContent = true }
                     }
                     .onDisappear { showsWelcomeContent = false }
+                } else if showsDeveloperNote {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        WatchDeveloperNoteView(finishTitle: L10n.text("Continue"), onFinish: finishDeveloperNote)
+                    }
+                    .toolbar { centeredClockSlots }
+                    .requestsHiddenClock(hidesClockForIris)
+                    .transition(.opacity)
                 }
             }
             // The same crossfade as a tutorial started from the editor menu. Yes on the welcome
@@ -128,6 +145,7 @@ struct WatchWelcomeView: View {
             irisAwaitsTutorial = false
             Task { @MainActor in await openIrisAfterPause() }
         }
+        .task { await checkDeveloperNote() }
         .alert(L10n.text("Tutorial"), isPresented: $onboarding.tutorialError) {
             Button(L10n.text("OK"), role: .cancel) {}
         } message: {
@@ -145,10 +163,62 @@ struct WatchWelcomeView: View {
             irisHoldsRevealedContent = false
             irisReadiness.reset()
             irisFraction = 1
+            // Debug Start over: the developer's pages open the flow again, as from TestFlight.
+            DeveloperNote.reset()
+            showsDeveloperNote = false
+            welcomeIsReady = false
             withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
                 onboarding.restartWelcome()
             }
+            Task { @MainActor in await checkDeveloperNote() }
         }
+    }
+
+    /// Decides whether the flow opens with the developer's pages, then shows the first page.
+    /// Release builds ask StoreKit once per build; a slow answer never keeps the screen black.
+    @MainActor private func checkDeveloperNote() async {
+        let timeout = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            revealWelcome()
+        }
+        developerNoteIsDue = await DeveloperNote.isDue()
+        timeout.cancel()
+        if developerNoteIsDue {
+            if !onboarding.hasCompletedWelcome {
+                // A late answer still opens the pages if nothing was chosen yet;
+                // otherwise they wait for the next launch.
+                if !welcomeIsReady {
+                    welcomePage = .developerNote
+                } else if welcomePage == .language, chosenLanguageCode == nil {
+                    show(.developerNote)
+                }
+            } else if onboarding.tutorialFolder == nil {
+                // Returning to an app already set up: the pages come before the editor.
+                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { showsDeveloperNote = true }
+            }
+        }
+        revealWelcome()
+    }
+
+    /// Fades the first welcome page in once its content is decided.
+    @MainActor private func revealWelcome() {
+        guard !welcomeIsReady else { return }
+        welcomeIsReady = true
+        guard !onboarding.hasCompletedWelcome else { return }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.6)) { showsWelcomeContent = true }
+    }
+
+    /// The editor shows once the welcome flow, the tutorial and the developer's pages are done.
+    private var showsEditor: Bool {
+        onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !showsDeveloperNote
+    }
+
+    /// Continue on the last launch page: the welcome flow's iris opens onto the editor.
+    private func finishDeveloperNote() {
+        DeveloperNote.markShown()
+        developerNoteIsDue = false
+        runThroughIris { showsDeveloperNote = false }
     }
 
     /// watchOS centers the system clock when both top toolbar corners hold an item,
@@ -163,7 +233,7 @@ struct WatchWelcomeView: View {
     private func pageTransition(for page: WelcomePage) -> AnyTransition {
         // A scaling page is laid out without its ignored safe area until the transition
         // ends: the List shows black bands and the OK button jumps down on the last frame.
-        let scales = !reduceMotion && page != .language && page != .later
+        let scales = !reduceMotion && page != .language && page != .later && page != .developerNote
         let insertion: AnyTransition = scales ? .opacity.combined(with: .scale(scale: 0.94)) : .opacity
         return .asymmetric(
             insertion: insertion.animation(.easeInOut(duration: reduceMotion ? 0.25 : 0.35).delay(0.05)),
@@ -334,6 +404,12 @@ struct WatchWelcomeView: View {
                                      },
                                      // Kept alive under the confirmation, so ✕ returns to the same offset.
                                      isCovered: welcomePage == .confirmLanguage)
+        case .developerNote:
+            WatchDeveloperNoteView(finishTitle: L10n.text("Next")) {
+                DeveloperNote.markShown()
+                developerNoteIsDue = false
+                show(.language)
+            }
         case .offer:
             WelcomeQuestion(text: L10n.text("Would you like a short tour?")) {
                 startTutorial()

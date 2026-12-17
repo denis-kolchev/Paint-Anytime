@@ -127,6 +127,13 @@ enum L10n {
         String(format: text(key, in: code), locale: Locale(identifier: code), arguments: arguments)
     }
 
+    /// Counted text such as "\(count) months", with the plural rules of `code`.
+    /// The string catalog's plural variations need the localization API, not `format`.
+    static func counted(_ value: String.LocalizationValue, in code: String) -> String {
+        String(localized: value, bundle: bundle(for: code) ?? bundle(for: "en") ?? .main,
+               locale: Locale(identifier: code))
+    }
+
     /// Accepts a fraction (0.5 = 50%) and follows the selected app language.
     static func percent(_ fraction: Double) -> String {
         fraction.formatted(.percent.precision(.fractionLength(0))

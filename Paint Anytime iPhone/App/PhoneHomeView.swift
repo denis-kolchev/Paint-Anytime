@@ -42,6 +42,9 @@ struct PhoneHomeView: View {
     @State private var showingInboxError = false
     @State private var projectMessage: String?
     @State private var watchDestination: PaintDeepLink?
+    /// TestFlight builds open the developer's pages once per build, and list them in More.
+    @State private var showsDeveloperNote = false
+    @State private var isTestFlight = false
     /// True when iPhone Duo puts its vertical bar on the leading edge, as when
     /// folded in landscape. The More button then stays beside the title.
     @State private var verticalBarIsLeading = false
@@ -98,7 +101,7 @@ struct PhoneHomeView: View {
             .onDisappear { resetGalleryZoom() }
             // Restarts when the app or the gallery stops being in front, so the
             // request never interrupts a drawing.
-            .task(id: scenePhase == .active && navigationPath.isEmpty && selectedDrawing == nil) {
+            .task(id: scenePhase == .active && navigationPath.isEmpty && selectedDrawing == nil && !showsDeveloperNote) {
                 await requestReviewIfDue()
             }
             .navigationTitle("Watch Gallery")
@@ -232,6 +235,16 @@ struct PhoneHomeView: View {
         .ignoresSafeArea(.container, edges: .all)
         .onOpenURL(perform: openURL)
         .accessibilityHidden(watchDestination != nil)
+        .task {
+            isTestFlight = await DeveloperNote.isTestFlight()
+            if await DeveloperNote.isDue() { showsDeveloperNote = true }
+        }
+        .fullScreenCover(isPresented: $showsDeveloperNote) {
+            PhoneDeveloperNoteView {
+                DeveloperNote.markShown()
+                showsDeveloperNote = false
+            }
+        }
         .overlay {
             if let watchDestination {
                 PhoneWatchDestinationView(destination: watchDestination) {
@@ -397,6 +410,7 @@ struct PhoneHomeView: View {
             synchronize: { photoInbox.synchronize() },
             isPreparingPhoto: preparingPhoto,
             isImportingProject: photoshopImport != nil)
+        if isTestFlight { menu.developerNote = { showsDeveloperNote = true } }
         #if DEBUG
         // Sorted 1, 3, 5: zooming in moves to fewer columns.
         let options = columnOptions.sorted()
@@ -418,7 +432,9 @@ struct PhoneHomeView: View {
     private func requestReviewIfDue() async {
         guard scenePhase == .active else { return }
         PhoneReviewPrompt.recordActiveDay()
-        guard navigationPath.isEmpty, selectedDrawing == nil, PhoneReviewPrompt.isDue() else { return }
+        // Never over the developer's pages.
+        guard navigationPath.isEmpty, selectedDrawing == nil, !showsDeveloperNote,
+              PhoneReviewPrompt.isDue() else { return }
         // Let the gallery settle after launch before the system sheet appears.
         try? await Task.sleep(for: .seconds(2))
         guard !Task.isCancelled, PhoneReviewPrompt.isDue() else { return }

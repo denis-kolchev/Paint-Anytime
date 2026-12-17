@@ -41,6 +41,7 @@
 		AF1060160000000000000001 /* Shared/Drawing/BrushGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060160000000000000002 /* Shared/Drawing/BrushGeometry.swift */; };
 		AF1060170000000000000001 /* Shared/Drawing/FountainPenGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */; };
 		AF1060180000000000000001 /* Shared/App/AppReleaseFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */; };
+		AF1080010000000000000001 /* Shared/App/DeveloperNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */; };
 		AF1060190000000000000001 /* Shared/Localization/AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */; };
 		AF1070010000000000000001 /* Shared/Timelapse/TimelapseSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */; };
 		AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */; };
@@ -145,6 +146,7 @@
 		AF1060160000000000000002 /* Shared/Drawing/BrushGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Drawing/BrushGeometry.swift; sourceTree = SOURCE_ROOT; };
 		AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Drawing/FountainPenGeometry.swift; sourceTree = SOURCE_ROOT; };
 		AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/AppReleaseFeatures.swift; sourceTree = SOURCE_ROOT; };
+		AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/DeveloperNote.swift; sourceTree = SOURCE_ROOT; };
 		AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Localization/AppLanguage.swift; sourceTree = SOURCE_ROOT; };
 		AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseSequence.swift; sourceTree = SOURCE_ROOT; };
 		AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseRenderer.swift; sourceTree = SOURCE_ROOT; };
@@ -233,6 +235,7 @@
 				AF1060160000000000000002 /* Shared/Drawing/BrushGeometry.swift */,
 				AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */,
 				AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */,
+				AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */,
 				AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */,
 				AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */,
 				AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */,
@@ -489,6 +492,7 @@
 				AF1060160000000000000001 /* Shared/Drawing/BrushGeometry.swift in Sources */,
 				AF1060170000000000000001 /* Shared/Drawing/FountainPenGeometry.swift in Sources */,
 				AF1060180000000000000001 /* Shared/App/AppReleaseFeatures.swift in Sources */,
+				AF1080010000000000000001 /* Shared/App/DeveloperNote.swift in Sources */,
 				AF1060190000000000000001 /* Shared/Localization/AppLanguage.swift in Sources */,
 				AF1070010000000000000001 /* Shared/Timelapse/TimelapseSequence.swift in Sources */,
 				AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */,

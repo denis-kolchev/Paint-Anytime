@@ -163,6 +163,8 @@ struct PhoneGalleryMoreMenu: View {
     var zoomIn: (() -> Void)?
     var zoomOut: (() -> Void)?
     var showsZoomItems = false
+    /// TestFlight builds: opens the developer's pages again. Nil hides it.
+    var developerNote: (() -> Void)?
     /// Debug builds only: shows the App Store review request at once. Nil hides it.
     var requestReview: (() -> Void)?
     /// Debug builds only: the in-app language, normally taken from the watch. Nil hides it.
@@ -185,6 +187,12 @@ struct PhoneGalleryMoreMenu: View {
             Divider()
             Button(action: synchronize) {
                 Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+            }
+            if let developerNote {
+                Divider()
+                Button(action: developerNote) {
+                    Label(L10n.text("From the Developer"), systemImage: "person.wave.2")
+                }
             }
             if showsZoomItems {
                 Divider()
