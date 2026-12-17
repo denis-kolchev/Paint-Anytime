@@ -178,9 +178,9 @@ struct ReferenceFullscreenView: View {
             if removed { dismiss() }
         }
         .onAppear(perform: restoreCanvasViewport)
-        // Kept for the next opening; the store resets the reference's on a new image.
-        .onChange(of: referenceViewport) { _, viewport in store.viewerState.reference = viewport }
-        .onChange(of: canvasViewport) { _, viewport in store.viewerState.canvas = viewport }
+        // Kept for the next opening, once, on the way out: `viewerState` is published, so a
+        // write on every frame of a pan updated this cover and the canvas thumbnail twice.
+        .onDisappear(perform: saveViewports)
         // A full-screen cover is outside the app root's clock host, so it brings its own,
         // like the canvas editor.
         .requestsHiddenClock(isCleanViewing)
@@ -509,6 +509,18 @@ struct ReferenceFullscreenView: View {
         guard isSampling, let image = shownImage else { return }
         sampleLocation = location
         sample = ReferenceColorSample(image: image, location: fittedPoint(location, size: size), frame: size) ?? sample
+    }
+
+    /// Hands the zooms and positions to the store for the next opening and the canvas
+    /// thumbnail. A removed reference keeps the store's reset.
+    private func saveViewports() {
+        var state = store.viewerState
+        if store.image != nil { state.reference = referenceViewport }
+        state.canvas = canvasViewport
+        // One publish, and none when nothing moved.
+        if state.reference != store.viewerState.reference || state.canvas != store.viewerState.canvas {
+            store.viewerState = state
+        }
     }
 
     /// Another drawing size makes the saved canvas zoom meaningless: start it over.
