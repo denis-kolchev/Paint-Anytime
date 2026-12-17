@@ -555,7 +555,8 @@ struct WatchCanvasView: View {
             }
             .overlay {
                 if isEyedropperActive, let loupeImage = eyedropper.loupeImage, let loupePoint = eyedropper.loupePoint {
-                    EyedropperLoupe(image: loupeImage)
+                    EyedropperLoupe(image: loupeImage, pixelSide: eyedropper.loupePixelSide,
+                                    color: eyedropper.loupeColor)
                         .position(loupePoint)
                 }
             }

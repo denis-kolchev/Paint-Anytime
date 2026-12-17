@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WatchKit
 
@@ -95,7 +96,7 @@ struct ReferenceFullscreenView: View {
                         // The picture moves under the finger at any zoom, as the canvas in its move mode.
                         .gesture(panGesture, including: !isSampling ? .all : .subviews)
                     if isSampling, let sample {
-                        ReferenceLoupe(sample: sample, point: screenPoint(sample.point, size: geometry.size))
+                        ReferenceLoupe(sample: sample, point: screenPoint(sample.point, size: geometry.size), zoom: zoom)
                     }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -119,6 +120,13 @@ struct ReferenceFullscreenView: View {
                                                   isPanning: panOrigin != nil, hasCanvas: canvasImage != nil,
                                                   updateTiles: { updateTiles(size: geometry.size) },
                                                   updateCanvasDetail: { await updateCanvasDetail(size: geometry.size) }))
+                .onReceive(tileCache.$images) { _ in
+                    // Published before the change: sample on the next turn, with it.
+                    Task { @MainActor in resampleForNewPixels(size: geometry.size) }
+                }
+                .onChange(of: canvasDetail.map { ObjectIdentifier($0.image) }) {
+                    resampleForNewPixels(size: geometry.size)
+                }
                 .overlay(alignment: .bottomLeading) {
                     ReferenceMorphActions(state: morphState,
                                           canvasOrigin: geometry.frame(in: .global).origin,
@@ -508,9 +516,45 @@ struct ReferenceFullscreenView: View {
     }
 
     private func updateSample(at location: CGPoint, size: CGSize) {
-        guard isSampling, let image = shownImage else { return }
+        guard isSampling else { return }
+        let layers = sampleLayers(size: size)
+        guard !layers.isEmpty else { return }
         sampleLocation = location
-        sample = ReferenceColorSample(image: image, location: fittedPoint(location, size: size), frame: size) ?? sample
+        sample = ReferenceColorSample(layers: layers, location: fittedPoint(location, size: size)) ?? sample
+    }
+
+    /// What the eyedropper samples, layered as `referencePicture` and `canvasPicture` draw
+    /// it: the screen-sized picture, then the decoded full-resolution tiles or the canvas
+    /// rendered at the zoom.
+    private func sampleLayers(size: CGSize) -> [ReferenceSampleLayer] {
+        guard let image = shownImage else { return [] }
+        let rect = GalleryArtworkLayout.frame(imageSize: CGSize(width: image.width, height: image.height),
+                                              viewport: size, fitsViewport: true)
+        var layers = [ReferenceSampleLayer(image: image, rect: rect)]
+        if showsCanvas, canvasImage != nil {
+            if let detail = canvasDetail, let paper = canvasPaper, paper.width > 0 {
+                let fit = rect.width / paper.width
+                layers.append(ReferenceSampleLayer(image: detail.image, rect: CGRect(
+                    x: rect.minX + detail.origin.x * fit, y: rect.minY + detail.origin.y * fit,
+                    width: CGFloat(detail.image.width) / detail.scale * fit,
+                    height: CGFloat(detail.image.height) / detail.scale * fit)))
+            }
+        } else if let tiles = store.tiles {
+            let tileFit = rect.width / tiles.pixelSize.width
+            for tile in tileCache.images(of: tiles) {
+                let pixels = tiles.rect(tile.index)
+                layers.append(ReferenceSampleLayer(image: tile.image, rect: CGRect(
+                    x: rect.minX + pixels.minX * tileFit, y: rect.minY + pixels.minY * tileFit,
+                    width: pixels.width * tileFit, height: pixels.height * tileFit)))
+            }
+        }
+        return layers
+    }
+
+    /// Samples again once finer pixels arrive under the finger: a decoded tile, or the
+    /// canvas rendered at the zoom.
+    private func resampleForNewPixels(size: CGSize) {
+        if isSampling, let sampleLocation { updateSample(at: sampleLocation, size: size) }
     }
 
     /// Hands the zooms and positions to the store for the next opening and the canvas
@@ -746,75 +790,91 @@ private struct ReferenceMorphActions: View {
     }
 }
 
-/// One eyedropper reading of a picture shown scaled to fit: the pixel under the finger,
-/// its color, and the canvas eyedropper's 11 × 11 lens crop centered on it. Locations are
-/// in the unzoomed frame; the view maps the Crown zoom in and out.
+/// A raster the full-screen view shows, placed in the unzoomed frame.
+struct ReferenceSampleLayer {
+    let image: CGImage
+    /// Where it is drawn, in points of the unzoomed frame.
+    let rect: CGRect
+}
+
+/// One eyedropper reading of the picture on screen: the pixel under the finger, its
+/// color, and the canvas eyedropper's 11 × 11 lens crop centered on it. Locations are in
+/// the unzoomed frame; the view maps the Crown zoom in and out.
+///
+/// The picture is layered as on screen: the whole picture first, then finer rasters over
+/// parts of it (the full-resolution reference tiles, the canvas rendered at the zoom).
+/// The finest layer under the finger sets the pixel grid, so the sampled pixel, its color
+/// and the loupe's frame match what the screen shows, not the screen-sized preview.
 struct ReferenceColorSample {
     let color: SIMD4<Float>
     let lens: CGImage
     /// Center of the sampled pixel in the unzoomed frame.
     let point: CGPoint
+    /// Points one sampled pixel covers in the unzoomed frame.
+    let pixelSide: CGFloat
 
-    init?(image: CGImage, location: CGPoint, frame: CGSize) {
-        let width = CGFloat(image.width), height = CGFloat(image.height)
-        guard width > 0, height > 0, frame.width > 0, frame.height > 0 else { return nil }
-        // Points per pixel and the picture's rectangle inside the frame (scaledToFit).
-        let fit = min(frame.width / width, frame.height / height)
-        let origin = CGPoint(x: (frame.width - width * fit) / 2, y: (frame.height - height * fit) / 2)
+    /// `layers` runs from the whole picture, which bounds sampling, to the finest.
+    init?(layers: [ReferenceSampleLayer], location: CGPoint) {
+        guard let base = layers.first, base.rect.width > 0, base.rect.height > 0 else { return nil }
+        let bounds = base.rect
         // Dragging beyond the picture keeps sampling its nearest edge pixel.
-        let x = min(image.width - 1, max(0, Int(floor((location.x - origin.x) / fit))))
-        let y = min(image.height - 1, max(0, Int(floor((location.y - origin.y) / fit))))
-        point = CGPoint(x: origin.x + (CGFloat(x) + 0.5) * fit, y: origin.y + (CGFloat(y) + 0.5) * fit)
+        let inside = CGPoint(x: min(bounds.maxX.nextDown, max(bounds.minX, location.x)),
+                             y: min(bounds.maxY.nextDown, max(bounds.minY, location.y)))
+        guard let grid = layers.last(where: { $0.rect.contains(inside) && $0.image.width > 0 && $0.image.height > 0 })
+        else { return nil }
+        let fitX = grid.rect.width / CGFloat(grid.image.width)
+        let fitY = grid.rect.height / CGFloat(grid.image.height)
+        let x = min(grid.image.width - 1, max(0, Int(floor((inside.x - grid.rect.minX) / fitX))))
+        let y = min(grid.image.height - 1, max(0, Int(floor((inside.y - grid.rect.minY) / fitY))))
+        point = CGPoint(x: grid.rect.minX + (CGFloat(x) + 0.5) * fitX, y: grid.rect.minY + (CGFloat(y) + 0.5) * fitY)
+        pixelSide = fitX
 
+        // The lens in `grid`'s pixels, top-down, the sampled pixel at (5, 5).
+        func lensRect(_ rect: CGRect) -> CGRect {
+            let left = (rect.minX - grid.rect.minX) / fitX - CGFloat(x) + 5
+            let top = (rect.minY - grid.rect.minY) / fitY - CGFloat(y) + 5
+            let width = rect.width / fitX, height = rect.height / fitY
+            return CGRect(x: left, y: 11 - top - height, width: width, height: height)
+        }
+        let lensBounds = CGRect(x: 0, y: 0, width: 11, height: 11)
+        var rgba = [UInt8](repeating: 0, count: 11 * 11 * 4)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return nil }
-        var rgba = [UInt8](repeating: 0, count: 4)
-        let sampled = rgba.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
-                bitsPerComponent: 8, bytesPerRow: 4, space: space,
+              let lens = rgba.withUnsafeMutableBytes({ bytes -> CGImage? in
+            guard let context = CGContext(data: bytes.baseAddress, width: 11, height: 11,
+                bitsPerComponent: 8, bytesPerRow: 44, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-            else { return false }
+            else { return nil }
+            context.setFillColor(CGColor(gray: 0.16, alpha: 1))
+            context.fill(lensBounds)
             // Transparent pixels read as black over the cover's black backdrop.
             context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        guard sampled else { return nil }
-        color = SIMD4(Float(rgba[0]) / 255, Float(rgba[1]) / 255, Float(rgba[2]) / 255, 1)
-
-        guard let context = CGContext(data: nil, width: 11, height: 11, bitsPerComponent: 8,
-            bytesPerRow: 44, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.setFillColor(CGColor(gray: 0.16, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 11, height: 11))
-        context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: CGFloat(5 - x), y: CGFloat(5 - (image.height - 1 - y)),
-                                       width: width, height: height))
-        guard let lens = context.makeImage() else { return nil }
+            context.fill(lensRect(bounds))
+            context.interpolationQuality = .none
+            for layer in layers {
+                let rect = lensRect(layer.rect)
+                if rect.intersects(lensBounds) { context.draw(layer.image, in: rect) }
+            }
+            return context.makeImage()
+        }) else { return nil }
         self.lens = lens
+        // The lens center is the sampled pixel, drawn the same way as the screen.
+        let center = (5 * 11 + 5) * 4
+        color = SIMD4(Float(rgba[center]) / 255, Float(rgba[center + 1]) / 255, Float(rgba[center + 2]) / 255, 1)
     }
 }
 
-/// The canvas eyedropper's lens: 88 pt, white ring and the center pixel's frame.
+/// The canvas eyedropper's loupe (`EyedropperLoupe`) over the reference's sampled pixel.
 private struct ReferenceLoupe: View {
     let sample: ReferenceColorSample
     /// The sampled pixel's center on screen, under the zoom.
     let point: CGPoint
+    let zoom: Double
 
     var body: some View {
-        Image(decorative: sample.lens, scale: 1)
-            .resizable().interpolation(.none)
-            .frame(width: 88, height: 88)
-            .clipShape(Circle())
-            .overlay { Circle().strokeBorder(.white, lineWidth: 3) }
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.4), radius: 3, x: 0, y: 0)
-            .overlay {
-                Rectangle().stroke(.black, lineWidth: 3).frame(width: 8, height: 8)
-                    .overlay { Rectangle().stroke(.white, lineWidth: 1).frame(width: 8, height: 8) }
-            }
+        let color = sample.color
+        EyedropperLoupe(image: sample.lens, pixelSide: sample.pixelSide * CGFloat(zoom),
+                        color: CGColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                                       blue: CGFloat(color.z), alpha: 1))
             .position(point)
-            .allowsHitTesting(false)
     }
 }
