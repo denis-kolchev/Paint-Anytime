@@ -218,20 +218,26 @@ struct WatchLayersView: View {
                 resetDrag()
             }
         }
-        .overlay(alignment: .bottom) {
-            if isSelecting {
-                LayerSelectionActions(
-                    selectedCount: selectedLayerIDs.count,
-                    layerCount: controller.document.layers.count,
-                    onDuplicate: {
-                        controller.duplicateLayers(selectedLayerIDs)
-                        setSelecting(false)
-                    },
-                    onMerge: mergeSelectedLayers,
-                    onDelete: { confirmsSelectionDeletion = true })
-                    .padding(.bottom, 4)
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+        .overlay {
+            // Low on the screen like the lasso's panel (`MorphControls`): its center sits
+            // 30 pt above the screen's bottom edge, outside the safe area.
+            ZStack(alignment: .bottom) {
+                Color.clear
+                if isSelecting {
+                    LayerSelectionActions(
+                        selectedCount: selectedLayerIDs.count,
+                        layerCount: controller.document.layers.count,
+                        onDuplicate: {
+                            controller.duplicateLayers(selectedLayerIDs)
+                            setSelecting(false)
+                        },
+                        onMerge: mergeSelectedLayers,
+                        onDelete: { confirmsSelectionDeletion = true })
+                        .padding(.bottom, 30 - GalleryMorphState.buttonDiameter / 2)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                }
             }
+            .ignoresSafeArea(edges: .bottom)
         }
         .overlay {
             if showsActions {
