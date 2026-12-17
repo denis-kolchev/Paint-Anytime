@@ -199,6 +199,8 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
     /// The free camera's ✓: back to drawing, opening the color editor after an eyedropper pick.
     case finishCamera
     case currentColor, currentWidth, currentOpacity
+    /// Text opens the text editor; Fill ↔ tool switches to Fill and back to the tool before it.
+    case text, fillToggle
 
     var id: String { rawValue }
     var title: String {
@@ -227,6 +229,8 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
         case .autosave: "Autosave"
         case .sketchAssist: "Complete strokes"
         case .eraserToggle: "Eraser ↔ tool"
+        case .fillToggle: "Fill ↔ tool"
+        case .text: "Text"
         case .currentColor: "Current color"
         case .currentWidth: "Current width"
         case .currentOpacity: "Current opacity"
@@ -266,6 +270,9 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
         case .autosave: AutosaveSettings.symbolName
         case .sketchAssist: "sparkles"
         case .eraserToggle: "eraser"
+        // Drawn as the Fill tool (ToolIcon); the symbol is a fallback.
+        case .fillToggle: "drop.fill"
+        case .text: "textformat"
         // Drawn from the brush itself (BrushSummaryIcon); the symbols are fallbacks.
         case .currentColor: "circle.inset.filled"
         case .currentWidth: "lineweight"
@@ -284,8 +291,8 @@ enum CanvasQuickAction: String, Codable, CaseIterable, Identifiable, Hashable {
     /// and file actions, then settings opened once in a while. An estimate, not
     /// measured usage: the app collects no analytics.
     private static let usageOrder: [CanvasQuickAction] = [
-        .brush, .undo, .redo, .eraserToggle, .currentColor, .currentWidth, .currentOpacity, .eyedropper, .palettes, .layers, .lasso,
-        .save, .clear, .gallery, .reference, .share, .sketchAssist, .more, .closeMorph,
+        .brush, .undo, .redo, .eraserToggle, .fillToggle, .currentColor, .currentWidth, .currentOpacity, .eyedropper, .palettes,
+        .layers, .lasso, .text, .save, .clear, .gallery, .reference, .share, .sketchAssist, .more, .closeMorph,
         .perspectiveGuides, .canvasSize, .display, .visiblePalettes, .blending, .toolSynchronization,
         .canvasEditor, .autosave, .language, .tutorial, .reportBug
     ]

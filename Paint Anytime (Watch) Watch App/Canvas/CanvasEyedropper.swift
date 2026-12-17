@@ -118,39 +118,52 @@ struct EyedropperLoupe: View {
 
     static func showsRing(pixelSide: CGFloat) -> Bool { pixelSide >= cellSide }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        Group {
-            if Self.showsRing(pixelSide: pixelSide), let color {
-                ring(color)
-            } else {
-                lens
-            }
-        }
-        .allowsHitTesting(false)
+        let showsRing = Self.showsRing(pixelSide: pixelSide) && color != nil
+        // One view for both looks, so switching morphs instead of swapping views.
+        EyedropperLoupeMorph(image: image, pixelSide: pixelSide,
+                             color: color ?? CGColor(gray: 1, alpha: 1),
+                             progress: showsRing ? 1 : 0)
+            // Keyed on the look only: zoom and sampling still update the loupe at once.
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: showsRing)
+            .allowsHitTesting(false)
+    }
+}
+
+/// The loupe between the lens (`progress` 0) and the ring (1): the ring of the sampled
+/// colour grows inward from the white rim as the magnified pixels fade, and the pixel
+/// frame resizes from a lens cell to the pixel's true on-screen size.
+private struct EyedropperLoupeMorph: View, Animatable {
+    let image: CGImage
+    let pixelSide: CGFloat
+    let color: CGColor
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
     }
 
-    private var lens: some View {
-        Image(decorative: image, scale: 1)
-            .resizable().interpolation(.none)
-            .frame(width: Self.diameter, height: Self.diameter)
-            .clipShape(Circle())
-            .overlay { Circle().strokeBorder(.white, lineWidth: 3) }
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.4), radius: 3, x: 0, y: 0)
-            .overlay { pixelFrame(side: Self.cellSide) }
-    }
-
-    private func ring(_ color: CGColor) -> some View {
+    var body: some View {
+        let ringWidth = EyedropperLoupe.ringWidth * progress
+        let frameSide = EyedropperLoupe.cellSide + (pixelSide - EyedropperLoupe.cellSide) * progress
         ZStack {
-            Circle().strokeBorder(Color(cgColor: color), lineWidth: Self.ringWidth)
+            Image(decorative: image, scale: 1)
+                .resizable().interpolation(.none)
+                .clipShape(Circle())
+                .opacity(1 - progress)
+            Circle().strokeBorder(Color(cgColor: color), lineWidth: ringWidth)
             Circle().strokeBorder(.white, lineWidth: 3)
-            Circle().inset(by: Self.ringWidth - 1).strokeBorder(.white, lineWidth: 1.5)
+            Circle().inset(by: max(0, ringWidth - 1)).strokeBorder(.white, lineWidth: 1.5)
+                .opacity(progress)
         }
-        .frame(width: Self.diameter, height: Self.diameter)
+        .frame(width: EyedropperLoupe.diameter, height: EyedropperLoupe.diameter)
         .compositingGroup()
         .shadow(color: .black.opacity(0.4), radius: 3, x: 0, y: 0)
         // Above the ring, so a pixel wider than the opening stays outlined.
-        .overlay { pixelFrame(side: pixelSide).allowsHitTesting(false) }
+        .overlay { pixelFrame(side: frameSide) }
     }
 
     private func pixelFrame(side: CGFloat) -> some View {

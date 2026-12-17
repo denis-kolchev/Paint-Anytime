@@ -146,7 +146,9 @@ struct ContentView: View {
             .environment(\.colorScheme, .dark)
         }
         .modifier(QuickSettingsPresentation(action: $quickSettings, controller: controller,
-                                            viewportSize: canvasSize))
+                                            viewportSize: canvasSize,
+                                            onInsertText: { pendingText = $0 },
+                                            onDismiss: insertPendingText))
         .modifier(ReferencePresentation(isPresented: $showsReferenceFullscreen, controller: controller,
                                         viewportSize: canvasSize))
         .modifier(SketchAssistRequirementsAlert(isPresented: $showsSketchAssistRequirements))
@@ -878,9 +880,10 @@ struct ContentView: View {
             galleryLaunchID = UUID()
             showsGallery = true
         case .language, .canvasSize, .toolSynchronization, .visiblePalettes, .blending,
-             .perspectiveGuides, .canvasEditor, .autosave, .share, .reference, .display:
+             .perspectiveGuides, .canvasEditor, .autosave, .share, .reference, .display, .text:
             quickSettings = action
         case .eraserToggle: controller.toggleEraser()
+        case .fillToggle: controller.toggleFill()
         // Close only collapses the morph (above).
         case .closeMorph: break
         case .sketchAssist:
@@ -924,7 +927,7 @@ struct ContentView: View {
     }
 
     /// An action of the free camera's custom layout. ✓ and the eyedropper work as the built-in
-    /// camera controls do; Undo, Redo and the eraser toggle act without leaving the camera.
+    /// camera controls do; Undo, Redo and the eraser and fill toggles act without leaving the camera.
     /// Any other action closes the camera, dropping an unconfirmed eyedropper pick, and then
     /// runs as on the canvas.
     private func performCameraAction(_ action: CanvasQuickAction) {
@@ -949,6 +952,7 @@ struct ContentView: View {
         case .redo:
             if controller.canRedo { controller.redo() }
         case .eraserToggle: controller.toggleEraser()
+        case .fillToggle: controller.toggleFill()
         case .closeMorph, .nothing: break
         default:
             pendingCameraAction = action

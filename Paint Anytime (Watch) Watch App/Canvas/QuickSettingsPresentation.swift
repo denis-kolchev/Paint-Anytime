@@ -8,6 +8,10 @@ struct QuickSettingsPresentation: ViewModifier {
     // re-evaluate this modifier.
     let controller: CanvasController
     let viewportSize: CGSize
+    /// Keeps the text the editor made; the canvas places it once the sheet is gone.
+    let onInsertText: (CanvasText) -> Void
+    /// Runs after the settings sheet closes, when the canvas can show the inserted text.
+    let onDismiss: () -> Void
 
     private var settingsAction: Binding<CanvasQuickAction?> {
         Binding(get: { action == .canvasEditor ? nil : action }, set: { action = $0 })
@@ -19,8 +23,9 @@ struct QuickSettingsPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: settingsAction) { action in
-                CanvasQuickSettingsView(action: action, controller: controller, viewportSize: viewportSize)
+            .sheet(item: settingsAction, onDismiss: onDismiss) { action in
+                CanvasQuickSettingsView(action: action, controller: controller, viewportSize: viewportSize,
+                                        onInsertText: onInsertText)
             }
             // The canvas and free camera cards, full screen like the editor they open:
             // a sheet's clock band would take the taps of its Reset and Save buttons.

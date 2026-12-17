@@ -967,6 +967,7 @@ struct CanvasQuickActionLabel: View {
             switch action {
             case .clear: BroomIcon()
             case .brush, .eraserToggle: ToolIcon(instrument: instrument)
+            case .fillToggle: ToolIcon(instrument: .fill)
             case .canvasEditor: CanvasLayoutIcon()
             case .palettes: CurrentPaletteIcon()
             case .finishCamera: Image(systemName: action.symbol).foregroundStyle(.green)

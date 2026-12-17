@@ -208,6 +208,11 @@ struct CanvasQuickActionIcon: View {
             else if action == .clear { BroomIcon() }
             // The eraser toggle shows the tool in hand: the eraser while erasing.
             else if action == .brush || action == .eraserToggle { ToolIcon(instrument: instrument) }
+            // The fill toggle always shows Fill, green while Fill is in hand.
+            else if action == .fillToggle {
+                ToolIcon(instrument: .fill)
+                    .foregroundStyle(instrument == .fill ? AnyShapeStyle(.green) : AnyShapeStyle(.foreground))
+            }
             else if action == .canvasEditor { CanvasLayoutIcon() }
             else if action == .palettes { CurrentPaletteIcon() }
             else if let kind = action.brushSummaryKind { BrushSummaryIcon(kind: kind) }
