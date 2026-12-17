@@ -174,12 +174,18 @@ struct InkPaletteBrowser: View {
             }
             if !tutorial.isActive {
                 if browsing || currentID == addID {
-                    // Occupy the cancellation slot so watchOS does not insert its own close button.
+                    // Top-leading: the palette's information. The slot stays occupied
+                    // even without it so watchOS does not insert its own close button.
                     ToolbarItem(placement: .cancellationAction) {
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        if showsInformationButton {
+                            Button { showsInformation = true } label: { Image(systemName: "info") }
+                                .accessibilityLabel(L10n.text("Information"))
+                        } else {
+                            Color.clear
+                                .frame(width: 1, height: 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                 } else if editing {
                     ToolbarItem(placement: .cancellationAction) {
@@ -430,9 +436,6 @@ struct InkPaletteBrowser: View {
                     .accessibilityHidden(tutorial.isActive || currentID == addID || movingID != nil)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: currentID == addID)
                     .frame(width: width)
-                    .overlay(alignment: .trailing) {
-                        informationButton(diameter: min(32, buttonHeight), width: width)
-                    }
                 }
                 .padding(.bottom, bottomPadding)
                 .padding(.top, tutorial.isActive ? tutorialTop : 0)
@@ -451,25 +454,9 @@ struct InkPaletteBrowser: View {
             .overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
     }
 
-    /// Bottom-trailing corner, next to the centered Edit button.
-    private func informationButton(diameter: CGFloat, width: CGFloat) -> some View {
-        let isShown = !tutorial.isActive && currentID != addID && movingID == nil && pendingDeletionID == nil
-        return Button { showsInformation = true } label: {
-            Image(systemName: "info")
-                .font(.body.weight(.medium))
-                .frame(width: diameter, height: diameter)
-                // The circle is small, so the tap area reaches a little past it.
-                .contentShape(Circle().inset(by: -6))
-        }
-        .buttonStyle(.plain)
-        .background { carouselButtonBackground }
-        // Stay close to Edit: the display's rounded corner would cut a button at the very edge.
-        .padding(.trailing, max(0, width * 0.27 - 6 - diameter))
-        .opacity(isShown ? 1 : 0)
-        .allowsHitTesting(isShown)
-        .accessibilityHidden(!isShown)
-        .accessibilityLabel(L10n.text("Information"))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isShown)
+    /// Information in the top-leading toolbar slot, for a saved palette at rest.
+    private var showsInformationButton: Bool {
+        currentID != addID && movingID == nil && pendingDeletionID == nil
     }
 
     private func titleOpacity(for id: String, stride: CGFloat) -> Double {

@@ -73,8 +73,10 @@ struct CanvasEditorBrowser: View {
                 .highPriorityGesture(pageGesture(stride: stride))
                 .animation(pageAnimation, value: translation)
 
-                carouselButton(L10n.text("Edit"), height: buttonHeight) { editing = current }
-                    .padding(.horizontal, 10)
+                // The palette carousel's Edit size.
+                carouselButton(L10n.text("Edit"), width: width * 0.46, height: buttonHeight) {
+                    editing = current
+                }
             }
             .padding(.bottom, bottomPadding)
             .frame(width: width, height: viewport.size.height)
@@ -122,16 +124,15 @@ struct CanvasEditorBrowser: View {
         return Double(max(0, 1 - abs(position - CGFloat(index))))
     }
 
-    private func carouselButton(_ title: String, height: CGFloat,
+    private func carouselButton(_ title: String, width: CGFloat, height: CGFloat,
                                 action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.body.weight(.medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
+                .padding(.horizontal, 12)
+                .frame(width: width, height: height)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
