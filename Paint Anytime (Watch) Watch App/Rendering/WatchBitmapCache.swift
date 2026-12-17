@@ -59,6 +59,8 @@ nonisolated extension WatchBitmapRenderer {
 
         /// Publish a committed snapshot, retaining the replaced one for Undo/Redo.
         private func commit(ink: InkSnapshot, image: CGImage?, strokes: [StrokeVersion], key nextKey: CacheKey) {
+            // Any new committed state outdates the kept dry buffers; `promoteLiveDry` keeps them again.
+            spareDry = nil
             if let oldKey = key, let oldInk = committedInk, let oldImage = committedImage,
                committedStrokes != strokes || !Self.compatible(oldKey, nextKey) {
                 previousStates.insert(CommittedState(key: oldKey, ink: oldInk, image: oldImage,
@@ -94,6 +96,19 @@ nonisolated extension WatchBitmapRenderer {
 
         private var activeDry: ActiveDry?
         private(set) var activeDryBuildCount = 0
+        /// Buffers of the pencil/crayon stroke promoted last: `frame` holds exactly `ink`
+        /// (the committed ink image made from it), `display` that ink over white paper.
+        /// The next dry stroke over that same ink starts from them instead of allocating
+        /// and redrawing both full-canvas bitmaps (`-BrushTimingLog` 2026-12-17: 7–32 ms
+        /// at the start of every stroke on the watch). The images share memory with the
+        /// contexts copy-on-write, so keeping them costs nothing until the next stroke draws.
+        private struct SpareDry {
+            let ink: CGImage
+            let frame: CGContext
+            let display: CGContext
+        }
+        private var spareDry: SpareDry?
+        private(set) var reusedDryBufferCount = 0
         private(set) var lastDryDirtyArea: CGFloat = 0
         private struct ActiveDry {
             var stroke: Stroke
@@ -325,13 +340,26 @@ nonisolated extension WatchBitmapRenderer {
 
         /// A new dry gesture copies committed ink into its float frame and display bitmap.
         private func beginDry(_ stroke: Stroke, base: InkSnapshot) -> Bool {
-            guard let frame = WatchBitmapRenderer.makeFloatContext(width: base.image.width,
-                                                                   height: base.image.height) else { return false }
-            frame.draw(base.image, in: CGRect(x: 0, y: 0, width: base.image.width, height: base.image.height))
-            guard let display = WatchBitmapRenderer.makeDisplayContext(width: frame.width, height: frame.height) else { return false }
-            display.setFillColor(CGColor(gray: 1, alpha: 1))
-            display.fill(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
-            display.draw(base.image, in: CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+            let spare = spareDry
+            spareDry = nil
+            let frame: CGContext, display: CGContext
+            if let spare, spare.ink === base.image {
+                // The previous dry stroke's buffers already hold exactly this committed ink.
+                frame = spare.frame
+                display = spare.display
+                reusedDryBufferCount += 1
+            } else {
+                guard let newFrame = WatchBitmapRenderer.makeFloatContext(width: base.image.width,
+                                                                          height: base.image.height) else { return false }
+                newFrame.draw(base.image, in: CGRect(x: 0, y: 0, width: base.image.width, height: base.image.height))
+                guard let newDisplay = WatchBitmapRenderer.makeDisplayContext(width: newFrame.width,
+                                                                              height: newFrame.height) else { return false }
+                newDisplay.setFillColor(CGColor(gray: 1, alpha: 1))
+                newDisplay.fill(CGRect(x: 0, y: 0, width: newFrame.width, height: newFrame.height))
+                newDisplay.draw(base.image, in: CGRect(x: 0, y: 0, width: newFrame.width, height: newFrame.height))
+                frame = newFrame
+                display = newDisplay
+            }
             let geometry = WatchStrokeDrawing.DryGeometry()
             // The renderer is chosen once per gesture, so a toggle never mixes the two.
             var pixelFill: WatchStrokeDrawing.DryPixelFill?
@@ -558,6 +586,7 @@ nonisolated extension WatchBitmapRenderer {
                    image: usesScreenTiles ? activeDry?.display.makeImage() : display,
                    strokes: versions, key: nextKey)
             appendCount += 1
+            if let dry = activeDry { spareDry = SpareDry(ink: ink, frame: dry.frame, display: dry.display) }
             activeDry = nil
             activeImage = nil
         }

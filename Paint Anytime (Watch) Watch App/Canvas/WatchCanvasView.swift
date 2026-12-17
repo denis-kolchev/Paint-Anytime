@@ -836,6 +836,7 @@ struct WatchCanvasView: View {
                     toward: canvasPoint(value.location, size: geometry.size), tolerance: tolerance)
             }
             controller.beginStroke(at: sample(at: ruled(start), time: value.time))
+            if BrushTimingLog.isEnabled { RenderDiagnostics.strokeBegan(strokeTimingInfo()) }
         }
         controller.continueStroke(at: sample(
             at: ruled(canvasPoint(value.location, size: geometry.size)), time: value.time))
@@ -905,6 +906,7 @@ struct WatchCanvasView: View {
         // Read before the gesture's cleanup clears the ruler.
         let followedGuide = guides.activeRuler != nil
         if controller.isShapeSnapped { RenderDiagnostics.shapeLifted() }
+        RenderDiagnostics.strokeLifted()
         controller.endStroke(at: sample(
             at: ruled(canvasPoint(value.location, size: geometry.size)), time: value.time))
         if controller.document.strokes.count > previousCount {
@@ -915,6 +917,15 @@ struct WatchCanvasView: View {
             tutorial.record(.stroke)
             tutorial.finishedStroke(in: controller.selectedLayer)
         }
+    }
+
+    /// Head of the `-BrushTimingLog` stroke summary: brush and scene the stroke starts in.
+    private func strokeTimingInfo() -> String {
+        let style = controller.pencilStyle
+        func short(_ value: Double) -> String { String((value * 100).rounded() / 100) }
+        return "\(style.instrument) w\(short(Double(style.width))) op\(short(Double(style.effectiveOpacity)))"
+            + " · zoom \(short(zoom)) tiles \(tileSet.tiles.count)"
+            + " · layers \(controller.document.layers.count) strokes \(controller.document.strokes.count)"
     }
 
     private func protectedControl(at point: CGPoint, canvasFrame: CGRect) -> CanvasToolbarControl? {

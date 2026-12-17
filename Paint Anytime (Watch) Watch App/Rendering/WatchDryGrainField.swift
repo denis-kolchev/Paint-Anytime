@@ -88,6 +88,11 @@ nonisolated extension WatchStrokeDrawing {
         func update(_ geometry: DryGeometry, stroke: Stroke) {
             let reset = geometry.generation != generation || geometry.polygons.count < polygonCount
             guard reset || geometry.polygons.count > polygonCount else { return }
+            // `-BrushTimingLog` / HUD: where update's time goes (all zero when not recording).
+            let recording = RenderDiagnostics.isRecording
+            var counts = DryUpdateCounts()
+            counts.reset = reset
+            let started = RenderDiagnostics.begin()
             changedRects.removeAll(keepingCapacity: true)
             changedBuckets.removeAll(keepingCapacity: true)
             if reset {
@@ -119,6 +124,7 @@ nonisolated extension WatchStrokeDrawing {
                     for x in minX...maxX { probeTiles[SIMD2(x, y), default: []].append(Int32(polygonIndex)) }
                 }
             }
+            let registered = RenderDiagnostics.begin()
 
             // 1. Ownership, in dryTexture's order: segments first, then corner fans.
             let ordered = added.filter { !geometry.isJoin[$0] } + added.filter { geometry.isJoin[$0] }
@@ -126,17 +132,21 @@ nonisolated extension WatchStrokeDrawing {
                 let bounds = footprints.bounds[polygonIndex]
                 guard !bounds.isNull, !bounds.isEmpty else { continue }
                 let polygonIsJoin = geometry.isJoin[polygonIndex]
+                if recording { if polygonIsJoin { counts.joins += 1 } else { counts.segments += 1 } }
                 forEachCell(in: geometry.polygons[polygonIndex], expand: 0) { x, y, seed in
+                    if recording { counts.ownVisited += 1; if polygonIsJoin { counts.ownVisitedJoin += 1 } }
                     let key = Self.chunkKey(x, y), local = Self.localIndex(x, y)
                     if let chunk = chunk(key, create: false), chunk.cells[local].owner >= 0 {
                         // A new segment only takes a cell from an older corner fan.
                         guard !polygonIsJoin, geometry.isJoin[Int(chunk.cells[local].owner)],
                               footprints.contains(Self.center(x, y, seed: seed), in: polygonIndex) else { return }
                         chunk.cells[local].owner = Int32(polygonIndex)
+                        if recording { counts.takenFromJoin += 1 }
                         touch(chunk, local, x, y, current)
                     } else {
                         guard footprints.contains(Self.center(x, y, seed: seed), in: polygonIndex),
                               let chunk = chunk(key, create: true) else { return }
+                        if recording { counts.claimed += 1 }
                         chunk.cells[local].owner = Int32(polygonIndex)
                         chunk.cells[local].probes = 0
                         chunk.cells[local].freshStamp = current
@@ -145,15 +155,18 @@ nonisolated extension WatchStrokeDrawing {
                 }
             }
 
+            let owned = RenderDiagnostics.begin()
             // 2. Coverage of older cells: test only probes still outside, against new polygons.
             for polygonIndex in added {
                 let polygonBounds = footprints.bounds[polygonIndex]
                 guard !polygonBounds.isNull, !polygonBounds.isEmpty else { continue }
                 forEachCell(in: geometry.polygons[polygonIndex], expand: feather) { x, y, seed in
+                    if recording { counts.coverVisited += 1 }
                     guard let chunk = chunk(Self.chunkKey(x, y), create: false) else { return }
                     let local = Self.localIndex(x, y)
                     let cell = chunk.cells[local]
                     guard cell.owner >= 0, cell.freshStamp != current, cell.probes != 0xFF else { return }
+                    if recording { counts.coverTested += 1 }
                     let center = Self.center(x, y, seed: seed)
                     var mask = cell.probes
                     for bit in 0..<8 where mask & (1 << bit) == 0 {
@@ -164,11 +177,13 @@ nonisolated extension WatchStrokeDrawing {
                         if footprints.contains(point, in: polygonIndex) { mask |= 1 << bit }
                     }
                     guard mask != cell.probes else { return }
+                    if recording { counts.coverChanged += 1 }
                     chunk.cells[local].probes = mask
                     touch(chunk, local, x, y, current)
                 }
             }
 
+            let covered = RenderDiagnostics.begin()
             // 3. Rebuild grains whose owner or coverage changed. The outline, paper gap and
             //    pigment depend on the owner only; a probe change reuses them.
             for cell in touched {
@@ -181,11 +196,14 @@ nonisolated extension WatchStrokeDrawing {
                 let ownerChanged = entry.baseOwner != entry.owner
                 if ownerChanged {
                     let safelyInside = buildBase(&entry, center: center, seed: seed, stroke: stroke, geometry: geometry)
+                    if recording { counts.baseBuilt += 1 }
                     if safelyInside {
                         entry.probes = 0xFF
+                        if recording { counts.safelyInside += 1 }
                     } else if entry.freshStamp == current {
                         entry.probes = probeAll(center, owner: Int(entry.owner), footprints: footprints)
                         probeCount += 8
+                        if recording { counts.probedAll += 1 }
                     }
                 }
                 // Copy of dryTexture's coverage test; it and the gap test are independent.
@@ -198,12 +216,22 @@ nonisolated extension WatchStrokeDrawing {
                 let changed = entry.band != previous.band || (entry.band != Cell.noGrain && ownerChanged &&
                     (entry.a != previous.a || entry.b != previous.b || entry.c != previous.c || entry.d != previous.d))
                 if changed {
+                    if recording { counts.changed += 1 }
                     changedBuckets.insert(SIMD2(Int(floor(Double(cell.x) * Self.cellSize / Double(Self.bucketSize))),
                                                 Int(floor(Double(cell.y) * Self.cellSize / Double(Self.bucketSize)))))
                 }
             }
             geometry.grainBuildCount += touched.count
             geometry.coverageProbeCount += probeCount
+            if recording, started != 0 {
+                let rebuilt = RenderDiagnostics.begin()
+                counts.touched = touched.count
+                counts.registerNS = registered &- started
+                counts.ownNS = owned &- registered
+                counts.coverNS = covered &- owned
+                counts.rebuildNS = rebuilt &- covered
+                RenderDiagnostics.dryGrainsUpdated(counts)
+            }
         }
 
         /// Paper rectangles to redraw after `update`, each covering the changed grains'

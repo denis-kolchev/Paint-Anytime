@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import Dispatch
+import os
 
 /// One switch for the canvas speed HUD and the per-stage render switches in the ⋯ menu.
 /// Off: the menu and HUD disappear and every stage runs its shipping default, nothing
@@ -207,6 +208,10 @@ nonisolated enum RenderCounter: Int, CaseIterable, Sendable {
 nonisolated final class RenderDiagnostics: @unchecked Sendable {
     static let shared = RenderDiagnostics()
 
+    /// Spans and counters are recorded: debug builds (HUD), or any build launched with
+    /// `-BrushTimingLog YES` (per-stroke console summary, `BrushTimingLog`).
+    static let isRecording = RenderDebug.isEnabled || BrushTimingLog.isEnabled
+
     private struct Accumulator {
         var total: UInt64 = 0
         var count = 0
@@ -268,6 +273,16 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     private var lastWorkNS: UInt64 = 0
     /// The latest hold-to-shape gesture; kept until the next snap.
     private var shape = ShapeTimeline()
+    /// `-BrushTimingLog`: the stroke being drawn, until its committed ink is published.
+    private var stroke: BrushStrokeTiming?
+    /// A lifted stroke whose ink was not shown when the next one began: its commit frame was
+    /// replaced by the new stroke's live frame, which then brings the ink (`promoteLiveDry`).
+    private var liftedStroke: BrushStrokeTiming?
+    private var strokeNumber = 0
+    private var strokeProbeStarted = false
+    /// Per renderer call, read by the next published live frame.
+    private var lastQueueNS: UInt64 = 0
+    private var lastBackNS: UInt64 = 0
 
     /// One hold-to-shape gesture, from the hold timer to the committed ink after the lift.
     /// All times in ms. "+N" values are measured from the snap (or from the lift).
@@ -318,16 +333,16 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// Start of a span; 0 when diagnostics are compiled out.
     @inline(__always) static func begin() -> UInt64 {
-        RenderDebug.isEnabled ? now() : 0
+        isRecording ? now() : 0
     }
 
     @inline(__always) static func end(_ span: RenderSpan, _ start: UInt64) {
-        guard RenderDebug.isEnabled, start != 0 else { return }
+        guard isRecording, start != 0 else { return }
         shared.record(span, now() &- start)
     }
 
     @inline(__always) static func measure<T>(_ span: RenderSpan, _ body: () throws -> T) rethrows -> T {
-        guard RenderDebug.isEnabled else { return try body() }
+        guard isRecording else { return try body() }
         let start = now()
         defer { shared.record(span, now() &- start) }
         return try body()
@@ -336,12 +351,13 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     /// Start of the gesture handler: records how old the system touch event already is.
     /// Returns the start of the `.input` span.
     static func inputBegan(eventTime: Date) -> UInt64 {
-        guard RenderDebug.isEnabled else { return 0 }
+        guard isRecording else { return 0 }
         let start = now()
         let ageNS = UInt64(eventAge(eventTime) * 1_000_000_000)
         shared.locked {
             shared.spans[RenderSpan.event.rawValue].add(ageNS)
             shared.lastEventAt = start &- min(start, ageNS)
+            if shared.stroke?.liftAt == 0 { shared.stroke?.eventAge.add(ageNS) }
         }
         return start
     }
@@ -359,14 +375,14 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// The handler applied the sample to the stroke; the next live submit closes `.dispatch`.
     static func sampleApplied() {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         shared.locked { shared.lastAppliedAt = now() }
     }
 
     /// Called when a frame is queued. Returns the touch-event time the frame answers
     /// (0 for frames without a live stroke) for the end-to-end figure.
     static func frameSubmitted(live: Bool) -> UInt64 {
-        guard RenderDebug.isEnabled else { return 0 }
+        guard isRecording else { return 0 }
         return shared.locked { () -> UInt64 in
             let time = now()
             if shared.shape.isOpen(time) {
@@ -386,8 +402,35 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     }
 
     static func framePublished(live: Bool, submittedAt: UInt64, eventAt: UInt64 = 0, tiles: Int = 0) {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         let end = now()
+        let finished = shared.locked { () -> [String] in
+            var lines: [String] = []
+            // Any frame queued after its lift shows the earlier stroke's ink.
+            if let lifted = shared.liftedStroke, submittedAt >= lifted.liftAt {
+                var lifted = lifted
+                shared.liftedStroke = nil
+                lifted.inkNS = end &- lifted.liftAt
+                lifted.inkWorkNS = shared.lastWorkNS
+                lines = lifted.summary(endedAt: lifted.liftAt)
+            }
+            guard let liftAt = shared.stroke?.liftAt else { return lines }
+            if live {
+                // Mutated in place: a copy would duplicate the frame list on every frame.
+                if liftAt == 0 || submittedAt < liftAt {
+                    shared.stroke?.addFrame(publishedAt: end, eventAt: eventAt, work: shared.lastWorkNS,
+                                            queue: shared.lastQueueNS, back: shared.lastBackNS, screenTiles: tiles)
+                }
+                return lines
+            }
+            // The first committed frame queued after the lift carries the stroke's ink.
+            guard liftAt != 0, submittedAt >= liftAt, var stroke = shared.stroke else { return lines }
+            shared.stroke = nil
+            stroke.inkNS = end &- liftAt
+            stroke.inkWorkNS = shared.lastWorkNS
+            return lines + stroke.summary(endedAt: end)
+        }
+        if !finished.isEmpty { BrushTimingLog.emit(finished) }
         shared.locked {
             if live { shared.liveFrames += 1 } else { shared.committedFrames += 1 }
             if shared.shape.isOpen(end), submittedAt >= shared.shape.snapAt {
@@ -418,7 +461,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// End of a renderer-actor frame call started at `start`.
     static func workEnded(_ start: UInt64) {
-        guard RenderDebug.isEnabled, start != 0 else { return }
+        guard isRecording, start != 0 else { return }
         let end = now()
         shared.locked {
             shared.spans[RenderSpan.work.rawValue].add(end &- start)
@@ -429,11 +472,13 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// The main-actor continuation after a renderer call started running.
     static func resumedOnMain() {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         let end = now()
         shared.locked {
+            shared.lastBackNS = 0
             if shared.workEndedAt != 0, end > shared.workEndedAt {
                 shared.spans[RenderSpan.back.rawValue].add(end &- shared.workEndedAt)
+                shared.lastBackNS = end &- shared.workEndedAt
             }
             shared.workEndedAt = 0
         }
@@ -441,20 +486,23 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// A pending frame was replaced by a newer one before rendering started.
     static func frameCoalesced() {
-        guard RenderDebug.isEnabled else { return }
-        shared.locked { shared.coalescedFrames += 1 }
+        guard isRecording else { return }
+        shared.locked {
+            shared.coalescedFrames += 1
+            if shared.stroke?.liftAt == 0 { shared.stroke?.drops += 1 }
+        }
     }
 
     /// One evaluation of a view body that the canvas depends on.
     static func bodyEvaluated(_ counter: RenderCounter = .raster) {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         shared.locked { shared.bodies[counter.rawValue] += 1 }
     }
 
     /// Main-thread responsiveness: every 50 ms a utility queue posts a block to the main
     /// queue and records how long it waited. Catches any main-actor work, not only drawing.
     func startMainProbe() {
-        guard RenderDebug.isEnabled else { return }
+        guard Self.isRecording else { return }
         locked {
             probeUsers += 1
             guard probeTimer == nil else { return }
@@ -501,6 +549,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
             self.locked {
                 if self.wokeAt != 0, time > self.wokeAt {
                     self.mainSlices.add(time &- self.wokeAt)
+                    self.stroke?.mainSlices.add(time &- self.wokeAt)
                     if self.shape.isOpen(time) {
                         self.shape.sliceMaxMS = max(self.shape.sliceMaxMS, Self.ms(time &- self.wokeAt))
                     }
@@ -531,6 +580,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
             self.locked {
                 self.probeInFlight = false
                 self.mainLag.add(lag)
+                self.stroke?.mainLag.add(lag)
                 if self.shape.isOpen(sent) { self.shape.lagMaxMS = max(self.shape.lagMaxMS, Self.ms(lag)) }
             }
         }
@@ -541,7 +591,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     /// `full`: the frame drew the whole stroke from a fresh buffer.
     static func dryFrame(stages: [UInt64], incremental: Bool, pixel: Bool = false, samples: Int, tiles: Int,
                          grainsBuilt: Int, grainHits: Int, probes: Int, contours: Int, full: Bool = false) {
-        guard RenderDebug.isEnabled, stages.count == 6, stages[0] != 0 else { return }
+        guard isRecording, stages.count == 6, stages[0] != 0 else { return }
         let spans: [RenderSpan] = [.dryPrep, .dryUpdate, .dryGrains, .dryDraw, .dryPublish]
         shared.locked {
             for (index, span) in spans.enumerated() {
@@ -556,6 +606,13 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
             shared.dryGrainHits += grainHits
             shared.dryProbes += probes
             shared.dryContours += contours
+            if shared.stroke?.liftAt == 0 {
+                shared.stroke?.pendingDry = BrushStrokeTiming.Dry(
+                    prep: stages[1] &- stages[0], update: stages[2] &- stages[1], grain: stages[3] &- stages[2],
+                    fill: stages[4] &- stages[3], publish: stages[5] &- stages[4], samples: samples, tiles: tiles,
+                    grains: grainsBuilt, drawn: grainHits, probes: probes, full: full, pixel: pixel,
+                    incremental: incremental)
+            }
             // Full redraws inside a shape gesture: the snap frame and the exact render on lift.
             guard full, shared.shape.isOpen(stages[0]), stages[0] >= shared.shape.snapAt else { return }
             let text = "\(Int(ms(stages[2] &- stages[0])))+\(Int(ms(stages[3] &- stages[2])))"
@@ -571,10 +628,14 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// A live dry buffer was set up (`start` from `begin()`).
     static func dryBegan(_ start: UInt64) {
-        guard RenderDebug.isEnabled, start != 0 else { return }
+        guard isRecording, start != 0 else { return }
         let end = now()
         shared.locked {
             shared.spans[RenderSpan.dryBegin.rawValue].add(end &- start)
+            if shared.stroke != nil {
+                shared.stroke?.pendingBeginNS &+= end &- start
+                shared.stroke?.begins.add(end &- start)
+            }
             guard shared.shape.isOpen(end), start >= shared.shape.snapAt else { return }
             let value = ms(end &- start)
             if shared.shape.liftAt != 0 {
@@ -591,7 +652,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     /// The hold recognizer ran. `scheduledAt`: when the hold timer was set (finger stopped).
     /// `kind` is nil when nothing snapped; a snap starts a new shape timeline.
     static func shapeRecognized(_ start: UInt64, scheduledAt: UInt64, kind: String?, points: Int) {
-        guard RenderDebug.isEnabled, start != 0 else { return }
+        guard isRecording, start != 0 else { return }
         let end = now()
         shared.locked {
             guard let kind else {
@@ -608,7 +669,7 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// The finger lifted from a snapped shape.
     static func shapeLifted() {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         let time = now()
         shared.locked {
             guard shared.shape.isOpen(time), shared.shape.liftAt == 0 else { return }
@@ -618,9 +679,12 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
 
     /// How the lifted shape became committed ink (`path`), from `start`. First call per lift wins.
     static func shapeCommitted(_ path: String, _ start: UInt64) {
-        guard RenderDebug.isEnabled, start != 0 else { return }
+        guard isRecording, start != 0 else { return }
         let end = now()
         shared.locked {
+            if let lift = shared.stroke?.liftAt, lift != 0, start >= lift, shared.stroke?.commit.isEmpty == true {
+                shared.stroke?.commit = "\(path) \(BrushTimingLog.ms(end &- start))"
+            }
             guard shared.shape.isOpen(end), shared.shape.liftAt != 0, start >= shared.shape.liftAt,
                   shared.shape.commit == "—" else { return }
             shared.shape.commit = "\(path) \(Int(ms(end &- start)))"
@@ -652,26 +716,79 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
     }
 
     static func setPath(_ name: String) {
-        guard RenderDebug.isEnabled else { return }
-        shared.locked { shared.path = name }
+        guard isRecording else { return }
+        shared.locked {
+            shared.path = name
+            if shared.stroke?.liftAt == 0 { shared.stroke?.paths.insert(name) }
+        }
+    }
+
+    /// `-BrushTimingLog`: a stroke started under the finger. `info` describes the brush and
+    /// the scene (build it only when `BrushTimingLog.isEnabled`). A previous stroke whose
+    /// committed ink never published (cancelled, discarded) is summarized now, without the ink.
+    static func strokeBegan(_ text: String) {
+        guard BrushTimingLog.isEnabled else { return }
+        let start = now()
+        let (previous, startsProbe) = shared.locked { () -> ([String], Bool) in
+            // Older strokes still waiting for ink are summarized without it.
+            var previous = shared.liftedStroke?.summary(endedAt: shared.liftedStroke?.liftAt ?? start) ?? []
+            shared.liftedStroke = nil
+            if let current = shared.stroke {
+                if current.liftAt != 0 {
+                    shared.liftedStroke = current
+                } else {
+                    previous += current.summary(endedAt: start) // Cancelled, never lifted.
+                }
+            }
+            shared.strokeNumber += 1
+            shared.stroke = BrushStrokeTiming(number: shared.strokeNumber, info: text, startedAt: start)
+            let startsProbe = !shared.strokeProbeStarted
+            shared.strokeProbeStarted = true
+            return (previous, startsProbe)
+        }
+        // The main-thread probe runs from the first stroke on while the log is on.
+        if startsProbe { shared.startMainProbe() }
+        if !previous.isEmpty { BrushTimingLog.emit(previous) }
+    }
+
+    /// One `DryGrainField.update` that did work: its steps and counters, kept for the
+    /// stroke's next shown frame (`-BrushTimingLog` only).
+    static func dryGrainsUpdated(_ counts: DryUpdateCounts) {
+        guard BrushTimingLog.isEnabled else { return }
+        shared.locked {
+            guard shared.stroke?.liftAt == 0 else { return }
+            if shared.stroke?.pendingUpdate == nil { shared.stroke?.pendingUpdate = DryUpdateCounts() }
+            shared.stroke?.pendingUpdate?.add(counts)
+        }
+    }
+
+    /// The finger lifted; the next committed frame closes the stroke's summary.
+    static func strokeLifted() {
+        guard BrushTimingLog.isEnabled else { return }
+        let time = now()
+        shared.locked {
+            if shared.stroke?.liftAt == 0 { shared.stroke?.liftAt = time }
+        }
     }
 
     /// How the lasso preview is drawn: exact or approximate textures (with their scales),
     /// preparing, or replay of the document per move (and why). Kept until the next change.
     /// Zoom tile state of the canvas (`WatchCanvasView.reportTiles`).
     static func setZoomTiles(_ text: String) {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         shared.locked { shared.zoomTilePath = text }
     }
 
     static func setSelectionPath(_ text: String) {
-        guard RenderDebug.isEnabled else { return }
+        guard isRecording else { return }
         shared.locked { shared.selectionPath = text }
     }
 
     private func record(_ span: RenderSpan, _ value: UInt64) {
         locked {
             spans[span.rawValue].add(value)
+            if span == .queue { lastQueueNS = value }
+            if span == .input, stroke?.liftAt == 0 { stroke?.input.add(value) }
             let time = Self.now()
             guard shape.isOpen(time), shape.liftAt == 0 else { return }
             switch span {
@@ -763,5 +880,269 @@ nonisolated final class RenderDiagnostics: @unchecked Sendable {
             windowStart = now
             return text
         }
+    }
+}
+
+// MARK: - Per-stroke console log
+
+/// Per-stroke timing in the Xcode console, lines prefixed `BRUSH #n` (filter the console
+/// by `BRUSH`). Off unless the app is launched with `-BrushTimingLog YES`: the
+/// "Brush Profiling" scheme passes it in Release, where Swift loops run at shipping speed
+/// (Debug -Onone inflates the grain stages several times). Every brush is logged, so
+/// pencil and pastel can be compared with monoline under the same conditions.
+/// Times in ms; one summary per stroke, printed when its committed ink is shown:
+/// - head: brush, width, opacity, zoom, zoom tiles, layers, strokes in the document; render paths.
+/// - time: finger down → lift; touches handled (rate, handler avg/max, touch event age avg);
+///   live frames shown (rate), frames replaced before rendering (drop); gaps between shown
+///   frames over 25 / 50 ms, the longest, and finger down → first frame.
+/// - avg/p90/max: e2e touch → frame shown; renderer work; queue wait; wait for the main
+///   thread after the work.
+/// - dry (pencil/pastel): per-frame averages of the stages and counters, frames that
+///   redrew the whole stroke (full), dry buffer starts (count, total, max).
+/// - quarters: the gesture cut in four by time: work / e2e / frames / grains drawn in each,
+///   to see cost growing with the stroke's length.
+/// - main: probe wait max, busy share and longest busy slice of the main thread.
+/// - lift: lift → committed ink shown, its renderer work, how the ink was made.
+/// - slow: the three slowest frames (work over 16 ms): index, time from finger down, parts.
+nonisolated enum BrushTimingLog {
+    static let isEnabled = UserDefaults.standard.bool(forKey: "BrushTimingLog")
+    static let logger = Logger(subsystem: "com.deniskolchev.paintanytime.canvas", category: "brush")
+
+    static func emit(_ lines: [String]) {
+        for line in lines { logger.notice("\(line, privacy: .public)") }
+    }
+
+    /// Milliseconds: one decimal under 10, whole above. No String(format:): its Int
+    /// specifiers failed at run time on the watch (arm64_32).
+    static func ms(_ ns: UInt64) -> String { ms(Double(ns) / 1_000_000) }
+    static func ms(_ value: Double) -> String {
+        guard value.isFinite else { return "—" }
+        if value >= 10 { return String(Int(value.rounded())) }
+        return String((value * 10).rounded() / 10)
+    }
+
+    struct Stat {
+        var total: UInt64 = 0
+        var count = 0
+        var maximum: UInt64 = 0
+        mutating func add(_ value: UInt64) { total &+= value; count += 1; maximum = max(maximum, value) }
+        var average: UInt64 { count == 0 ? 0 : total / UInt64(count) }
+    }
+}
+
+/// Inside one or more `DryGrainField.update` calls: time per step and what each step did.
+/// 1 register: new polygons into the 2 pt probe tiles. 2 own: cells inside new polygons
+/// (visited, of them by corner fans; claimed empty cells; cells a segment took from a fan).
+/// 3 cover: cells within the feather of new polygons (visited; with probes left to test;
+/// whose probe bits changed). 4 rebuild: touched cells (owner rebuilt, of them safely inside
+/// vs probed 8× again; grains whose drawn band or outline changed).
+nonisolated struct DryUpdateCounts {
+    var calls = 0
+    var resets = 0
+    var reset = false
+    var segments = 0, joins = 0
+    var registerNS: UInt64 = 0, ownNS: UInt64 = 0, coverNS: UInt64 = 0, rebuildNS: UInt64 = 0
+    var ownVisited = 0, ownVisitedJoin = 0, claimed = 0, takenFromJoin = 0
+    var coverVisited = 0, coverTested = 0, coverChanged = 0
+    var touched = 0, baseBuilt = 0, safelyInside = 0, probedAll = 0, changed = 0
+
+    mutating func add(_ other: DryUpdateCounts) {
+        calls += max(1, other.calls)
+        resets += other.resets + (other.reset ? 1 : 0)
+        segments += other.segments; joins += other.joins
+        registerNS &+= other.registerNS; ownNS &+= other.ownNS
+        coverNS &+= other.coverNS; rebuildNS &+= other.rebuildNS
+        ownVisited += other.ownVisited; ownVisitedJoin += other.ownVisitedJoin
+        claimed += other.claimed; takenFromJoin += other.takenFromJoin
+        coverVisited += other.coverVisited; coverTested += other.coverTested; coverChanged += other.coverChanged
+        touched += other.touched; baseBuilt += other.baseBuilt; safelyInside += other.safelyInside
+        probedAll += other.probedAll; changed += other.changed
+    }
+
+    /// "reg 0.2 own 3.1 cover 6.0 rebuild 4.2 · poly 2s+2j · own 5200(j 3100) +900 ←0
+    ///  · cover 9000/1200 Δ300 · touched 1200 base 900 (safe 600, probe 300) Δ1100".
+    var text: String {
+        typealias L = BrushTimingLog
+        return "reg \(L.ms(registerNS)) own \(L.ms(ownNS)) cover \(L.ms(coverNS)) rebuild \(L.ms(rebuildNS))"
+            + " · poly \(segments)s+\(joins)j\(resets > 0 ? " RESET×\(resets)" : "")"
+            + " · own \(ownVisited)(j \(ownVisitedJoin)) +\(claimed) ←\(takenFromJoin)"
+            + " · cover \(coverVisited)/\(coverTested) Δ\(coverChanged)"
+            + " · touched \(touched) base \(baseBuilt) (safe \(safelyInside), probe \(probedAll)) Δ\(changed)"
+    }
+
+    /// Per-frame average of `frames` frames.
+    func divided(by frames: Int) -> DryUpdateCounts {
+        let n = max(1, frames), u = UInt64(n)
+        var out = DryUpdateCounts()
+        out.calls = calls / n; out.resets = resets
+        out.segments = segments / n; out.joins = joins / n
+        out.registerNS = registerNS / u; out.ownNS = ownNS / u; out.coverNS = coverNS / u; out.rebuildNS = rebuildNS / u
+        out.ownVisited = ownVisited / n; out.ownVisitedJoin = ownVisitedJoin / n
+        out.claimed = claimed / n; out.takenFromJoin = takenFromJoin / n
+        out.coverVisited = coverVisited / n; out.coverTested = coverTested / n; out.coverChanged = coverChanged / n
+        out.touched = touched / n; out.baseBuilt = baseBuilt / n; out.safelyInside = safelyInside / n
+        out.probedAll = probedAll / n; out.changed = changed / n
+        return out
+    }
+}
+
+/// One stroke from finger down to its committed ink, kept by `RenderDiagnostics` under its lock.
+nonisolated struct BrushStrokeTiming {
+    struct Dry {
+        var prep, update, grain, fill, publish: UInt64
+        var samples, tiles, grains, drawn, probes: Int
+        var full, pixel, incremental: Bool
+    }
+
+    struct Frame {
+        /// Shown, ns after finger down.
+        var at: UInt64
+        var e2e: UInt64
+        var work: UInt64
+        var queue: UInt64
+        var back: UInt64
+        /// Dry buffer start inside this frame's work.
+        var begin: UInt64
+        var dry: Dry?
+        var update: DryUpdateCounts?
+    }
+
+    let number: Int
+    let info: String
+    let startedAt: UInt64
+    var liftAt: UInt64 = 0
+    var input = BrushTimingLog.Stat()
+    var eventAge = BrushTimingLog.Stat()
+    var frames: [Frame] = []
+    var drops = 0
+    var screenTilesMax = 0
+    var paths: Set<String> = []
+    var pendingDry: Dry?
+    var pendingUpdate: DryUpdateCounts?
+    var pendingBeginNS: UInt64 = 0
+    var begins = BrushTimingLog.Stat()
+    var mainLag = BrushTimingLog.Stat()
+    var mainSlices = BrushTimingLog.Stat()
+    var commit = ""
+    var inkNS: UInt64?
+    var inkWorkNS: UInt64 = 0
+
+    init(number: Int, info: String, startedAt: UInt64) {
+        self.number = number
+        self.info = info
+        self.startedAt = startedAt
+    }
+
+    mutating func addFrame(publishedAt: UInt64, eventAt: UInt64, work: UInt64, queue: UInt64, back: UInt64,
+                           screenTiles: Int) {
+        frames.append(Frame(at: publishedAt &- min(publishedAt, startedAt),
+                            e2e: eventAt != 0 && publishedAt > eventAt ? publishedAt &- eventAt : 0,
+                            work: work, queue: queue, back: back, begin: pendingBeginNS, dry: pendingDry,
+                            update: pendingUpdate))
+        pendingDry = nil
+        pendingUpdate = nil
+        pendingBeginNS = 0
+        screenTilesMax = max(screenTilesMax, screenTiles)
+    }
+
+    func summary(endedAt: UInt64) -> [String] {
+        typealias L = BrushTimingLog
+        let tag = "BRUSH #\(number)"
+        let liveEnd = liftAt != 0 ? liftAt : endedAt
+        let durationNS = liveEnd &- min(liveEnd, startedAt)
+        let duration = Double(durationNS) / 1_000_000_000
+        func rate(_ count: Int) -> String { duration > 0 ? String(Int((Double(count) / duration).rounded())) : "—" }
+        func stats(_ values: [UInt64]) -> String {
+            let sorted = values.filter { $0 > 0 }.sorted()
+            guard let last = sorted.last else { return "—" }
+            let total = sorted.reduce(UInt64(0), &+)
+            let p90 = sorted[min(sorted.count - 1, sorted.count * 9 / 10)]
+            return "\(L.ms(total / UInt64(sorted.count)))/\(L.ms(p90))/\(L.ms(last))"
+        }
+        // Gaps between shown live frames; the first frame's own delay is reported apart.
+        var gaps: [UInt64] = []
+        for index in frames.indices.dropFirst() { gaps.append(frames[index].at &- frames[index - 1].at) }
+        let hitches = gaps.filter { $0 > 25_000_000 }.count
+        let long = gaps.filter { $0 > 50_000_000 }.count
+
+        var lines = [
+            "\(tag) \(info) · \(paths.sorted().joined(separator: "+"))",
+            "\(tag) time \(L.ms(durationNS))"
+                + " · touches \(input.count) (\(rate(input.count))/s, handler \(L.ms(input.average))/\(L.ms(input.maximum)),"
+                + " age \(L.ms(eventAge.average)))"
+                + " · frames \(frames.count) (\(rate(frames.count))/s) drop \(drops)"
+                + " · gaps >25 \(hitches) >50 \(long) max \(L.ms(gaps.max() ?? 0))"
+                + " · first \(frames.first.map { L.ms($0.at) } ?? "—")",
+            "\(tag) avg/p90/max e2e \(stats(frames.map(\.e2e))) · work \(stats(frames.map(\.work)))"
+                + " · q \(stats(frames.map(\.queue))) · back \(stats(frames.map(\.back)))",
+        ]
+
+        let dry = frames.compactMap(\.dry)
+        if !dry.isEmpty || begins.count > 0 {
+            let n = max(1, dry.count)
+            func avg(_ value: (Dry) -> UInt64) -> String { L.ms(dry.reduce(UInt64(0)) { $0 &+ value($1) } / UInt64(n)) }
+            func perFrame(_ value: (Dry) -> Int) -> String { String(dry.reduce(0) { $0 + value($1) } / n) }
+            let pixel = dry.last?.pixel ?? false
+            let mode = dry.last.map { $0.pixel ? "px" : $0.incremental ? "inc" : "old" } ?? "—"
+            lines.append("\(tag) dry·\(mode) per frame prep \(avg(\.prep)) upd \(avg(\.update)) grain \(avg(\.grain))"
+                + " fill \(avg(\.fill)) pub \(avg(\.publish)) · pts \(perFrame(\.samples)) tiles \(perFrame(\.tiles))"
+                + " grains \(perFrame(\.grains)) new \(perFrame(\.drawn)) \(pixel ? "drawn" : "hit")"
+                + " probes \(perFrame(\.probes)) · full \(dry.filter(\.full).count)/\(dry.count)"
+                + " · begin \(begins.count)× \(L.ms(begins.total)) max \(L.ms(begins.maximum))")
+        }
+
+        let updates = frames.compactMap(\.update)
+        if !updates.isEmpty {
+            var total = DryUpdateCounts()
+            for update in updates { total.add(update) }
+            lines.append("\(tag) upd per frame " + total.divided(by: updates.count).text)
+            // The first three updated frames: where the start of a stroke spends its time.
+            for (index, frame) in frames.enumerated() where frame.update != nil {
+                guard let update = frame.update, index < 3 else { break }
+                lines.append("\(tag) upd #\(index) +\(L.ms(frame.at)) pts \(frame.dry?.samples ?? 0) " + update.text)
+            }
+        }
+
+        if frames.count >= 8, let lastAt = frames.last?.at {
+            let span = max(1, lastAt)
+            var parts = Array(repeating: [Frame](), count: 4)
+            for frame in frames { parts[min(3, Int(frame.at * 4 / span))].append(frame) }
+            func column(_ value: (Frame) -> UInt64) -> String {
+                parts.map { part in
+                    part.isEmpty ? "—" : L.ms(part.reduce(UInt64(0)) { $0 &+ value($1) } / UInt64(part.count))
+                }.joined(separator: " ")
+            }
+            var text = "\(tag) quarters work \(column(\.work)) · e2e \(column(\.e2e))"
+                + " · frames \(parts.map { String($0.count) }.joined(separator: " "))"
+            if !dry.isEmpty {
+                text += " · drawn " + parts.map { part in
+                    let parts = part.compactMap(\.dry)
+                    return parts.isEmpty ? "—" : String(parts.reduce(0) { $0 + $1.drawn } / parts.count)
+                }.joined(separator: " ")
+            }
+            lines.append(text)
+        }
+
+        let busy = duration > 0 ? Int((Double(mainSlices.total) / 1_000_000_000 / duration * 100).rounded()) : 0
+        lines.append("\(tag) main lag max \(L.ms(mainLag.maximum)) · busy \(busy)% slice max \(L.ms(mainSlices.maximum))"
+            + " · screen tiles max \(screenTilesMax)")
+        lines.append("\(tag) lift ink " + (inkNS.map { "+\(L.ms($0)) work \(L.ms(inkWorkNS))" } ?? "— (not shown)")
+            + (commit.isEmpty ? "" : " · \(commit)"))
+
+        // The three slowest frames (work over 16 ms), one line each: os_log truncates long lines.
+        let slow = frames.enumerated().sorted { $0.element.work > $1.element.work }.prefix(3)
+        for item in slow where item.element.work > 16_000_000 {
+            let frame = item.element
+            var text = "\(tag) slow #\(item.offset) +\(L.ms(frame.at)) work \(L.ms(frame.work))"
+            if frame.begin > 0 { text += " begin \(L.ms(frame.begin))" }
+            if let dry = frame.dry {
+                text += " (upd \(L.ms(dry.update)) grain \(L.ms(dry.grain)) fill \(L.ms(dry.fill))"
+                    + " pub \(L.ms(dry.publish)) pts \(dry.samples) tiles \(dry.tiles) drawn \(dry.drawn)"
+                    + (dry.full ? " FULL)" : ")")
+            }
+            if let update = frame.update { text += " · " + update.text }
+            lines.append(text)
+        }
+        return lines
     }
 }
