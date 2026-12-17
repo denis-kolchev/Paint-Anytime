@@ -5,7 +5,6 @@ import SwiftUI
 struct LayerSelectionActions: View {
     let selectedCount: Int
     let layerCount: Int
-    let isMerging: Bool
     var onDuplicate: () -> Void
     var onMerge: () -> Void
     var onDelete: () -> Void
@@ -16,20 +15,13 @@ struct LayerSelectionActions: View {
         HStack(spacing: 0) {
             action("plus.square.on.square", label: "Duplicate",
                    enabled: selectedCount >= 1, perform: onDuplicate)
-            if isMerging {
-                ProgressView()
-                    .frame(height: diameter)
-                    .frame(maxWidth: .infinity)
-            } else {
-                action("arrow.triangle.merge", label: "Merge layers",
-                       enabled: selectedCount >= 2, perform: onMerge)
-            }
+            action("arrow.triangle.merge", label: "Merge layers",
+                   enabled: selectedCount >= 2, perform: onMerge)
             // At least one layer always remains.
             action("trash", label: "Delete", enabled: selectedCount >= 1 && selectedCount < layerCount,
                    role: .destructive, perform: onDelete)
         }
         .frame(width: diameter * 3, height: diameter)
-        .disabled(isMerging)
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .fixedSize()

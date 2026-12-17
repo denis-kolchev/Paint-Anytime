@@ -14,8 +14,9 @@ import UniformTypeIdentifiers
 ///   1  controller, model, structural invariants, JSON and project round trip;
 ///   2  plus layer merges (`LayerMerge`) and lasso edits (`WatchLassoBuilder`);
 ///   3  plus pictures: the long-lived renderer the canvas uses (layer caches, history
-///      frames, live stroke) against a fresh render of the same document, and the
-///      look of merged layers against the layers before the merge.
+///      frames, live stroke) against a fresh render of the same document.
+/// Merging joins strokes as moving them would, so its look may change on purpose; the
+/// merged layer's strokes are checked instead.
 /// Failing sequences are shrunk and saved as JSON; `--replay` runs them again.
 /// Run through `Tests/fuzz-history.sh`.
 
@@ -143,7 +144,6 @@ struct RunConfig: Codable {
     var scale: Double
     var stage: Int
     var renderTolerance: Int
-    var mergeTolerance: Int
     var roundTripEveryStep: Bool
     /// Render a frame with the live stroke halfway through each stroke (nil: yes), as the
     /// canvas does while the finger moves; it primes the renderer's incremental stroke caches.
@@ -761,36 +761,19 @@ final class Execution {
     }
 
     private func merge(_ ids: Set<UUID>) async throws {
-        guard let plan = LayerMerge.plan(ids, in: controller.document) else {
+        guard let merge = LayerMerge.merge(ids, in: controller.document) else {
             // The app offers Merge only for two or more layers; nothing to do.
             return
         }
-        let size = canvasSize, renderScale = self.scale
-        var merged = plan.base
-        if let baked = plan.baked {
-            let result = await Task.detached { LayerMerge.bake(baked, size: size, scale: renderScale) }.value
-            guard let result else {
-                try report("merge-bake-failed", "LayerMerge.bake returned nil for \(summary(baked))")
-                return
-            }
-            if case .stroke(let stroke) = result { merged.strokes.append(stroke) }
-        }
-        var lookBefore: CGImage?
-        if config.stage >= 3 { lookBefore = await coldRender(controller.document) }
-        let layers = controller.document.layers
-        let mergedIndices = layers.indices.filter { plan.ids.contains(layers[$0].id) }
-        let skipsVisibleLayer = mergedIndices.first.map { first in
-            (first...mergedIndices.last!).contains { !plan.ids.contains(layers[$0].id) && layers[$0].isVisible && !layers[$0].strokes.isEmpty }
-        } ?? false
-        try await edit { $0.mergeLayers(plan.ids, into: merged) }
-        note(plan.baked == nil ? "merge kept strokes" : "merge baked")
-        if let lookBefore, let lookAfter = await coldRender(controller.document),
-           let problem = imageDifference(lookBefore, lookAfter, tolerance: config.mergeTolerance) {
-            // The merged layer takes the topmost one's place: a visible layer between merged
-            // ones that is not merged itself ends up below them (as in Photoshop).
-            let kind = skipsVisibleLayer ? "merge-look-across-unmerged" : "merge-look"
-            try report(kind, "merged layers look different: \(problem)",
-                       images: [("before", lookBefore), ("after", lookAfter)])
+        // Visible merged layers' strokes, bottom to top, as moving them would leave them.
+        let expected = controller.document.layers
+            .filter { merge.ids.contains($0.id) && $0.isVisible }
+            .flatMap { $0.strokes.map(\.id) }
+        try await edit { $0.mergeLayers(merge.ids, into: merge.layer) }
+        note("merge joined strokes")
+        let actual = controller.document.layers.first { $0.id == merge.layer.id }?.strokes.map(\.id)
+        if actual != expected {
+            try report("merge-strokes", "merged layer holds \(actual?.count ?? 0) strokes, expected \(expected.count) in order")
         }
     }
 
@@ -1076,7 +1059,6 @@ struct FuzzOptions {
     var stage = 3
     var scale = 1.0
     var renderTolerance = 2
-    var mergeTolerance = 8
     var roundTripEveryStep = true
     var liveFrames = true
     var traces = false
@@ -1103,7 +1085,6 @@ struct FuzzOptions {
             case "--stage": options.stage = min(3, max(1, Int(value()) ?? options.stage))
             case "--scale": options.scale = max(0.5, Double(value()) ?? options.scale)
             case "--render-tolerance": options.renderTolerance = max(0, Int(value()) ?? options.renderTolerance)
-            case "--merge-tolerance": options.mergeTolerance = max(0, Int(value()) ?? options.mergeTolerance)
             case "--roundtrip-on-load": options.roundTripEveryStep = false
             case "--no-live-frames": options.liveFrames = false
             case "--trace": options.traces = true
@@ -1169,7 +1150,7 @@ struct HistoryFuzz {
             else if uptime() - started >= options.seconds { break }
             let config = RunConfig(width: Double(rng.int(32...96)), height: Double(rng.int(32...96)), scale: options.scale,
                                    stage: options.stage, renderTolerance: options.renderTolerance,
-                                   mergeTolerance: options.mergeTolerance, roundTripEveryStep: options.roundTripEveryStep,
+                                   roundTripEveryStep: options.roundTripEveryStep,
                                    liveFrames: options.liveFrames)
             var generator = Generator(rng: SplitMix64(state: rng.next()), config: config)
             let ops = generator.sequence(length: rng.int(1...options.length))

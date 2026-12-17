@@ -6,9 +6,9 @@
 # Options: --seconds S (default 120), --iterations N (sequences), --seed N (repeat a run),
 #          --length N (operations per sequence, default 40),
 #          --stage 1|2|3 (1: history model, invariants, round trip; 2: + merge and lasso;
-#                         3: + cached vs fresh render and merge look; default 3),
+#                         3: + cached vs fresh render; default 3),
 #          --scale N (render scale, default 1), --render-tolerance N (default 2),
-#          --merge-tolerance N (default 8), --roundtrip-on-load (JSON round trip only on save/load),
+#          --roundtrip-on-load (JSON round trip only on save/load),
 #          --ignore kind,kind (count these without stopping), --shrink-runs N (default 400),
 #          --replay FILE... (run saved sequences again).
 #

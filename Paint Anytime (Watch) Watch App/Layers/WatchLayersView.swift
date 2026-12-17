@@ -16,13 +16,11 @@ struct WatchLayersView: View {
     var showsTitle = true
     var onEditLayer: ((UUID) -> Void)? = nil
     @Environment(\.tutorialHintReservedHeight) private var tutorialHintReservedHeight
-    @Environment(\.displayScale) private var displayScale
     private let rowSpacing: CGFloat = 4
     // Selection mode, as in the gallery: cards toggle membership for the bottom panel's actions.
     @State private var isSelecting = false
     @State private var selectedLayerIDs: Set<UUID> = []
     @State private var confirmsSelectionDeletion = false
-    @State private var mergeTask: Task<Void, Never>?
     /// The tutorial hosts its own +, and has no selection lesson.
     private var showsActions: Bool { showsAddButton && !tutorial.isActive }
     /// The bottom panel acts on the selected layers, so it exists only in selection mode.
@@ -224,7 +222,7 @@ struct WatchLayersView: View {
             if isSelecting {
                 LayerSelectionActions(
                     selectedCount: selectedLayerIDs.count,
-                    layerCount: controller.document.layers.count, isMerging: mergeTask != nil,
+                    layerCount: controller.document.layers.count,
                     onDuplicate: {
                         controller.duplicateLayers(selectedLayerIDs)
                         setSelecting(false)
@@ -237,7 +235,7 @@ struct WatchLayersView: View {
         }
         .overlay {
             if showsActions {
-                LayerListMorphPanel(state: morphState, isSelecting: isSelecting, isDisabled: mergeTask != nil,
+                LayerListMorphPanel(state: morphState, isSelecting: isSelecting,
                                     selectedLayerName: controller.selectedLayer.displayName,
                                     onSelect: { setSelecting(true) },
                                     onAdd: { controller.addLayer() },
@@ -250,8 +248,6 @@ struct WatchLayersView: View {
         }
         .onDisappear {
             resetDrag()
-            mergeTask?.cancel()
-            mergeTask = nil
         }
         .task(id: grabHintLayer) { await runGrabHint() }
         .layersNavigationTitle(showsTitle)
@@ -262,7 +258,6 @@ struct WatchLayersView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     LayerListMorphButton(state: morphState, isSelecting: isSelecting,
                                          onCancelSelection: { setSelecting(false) })
-                        .disabled(mergeTask != nil)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // Layer edits apply as they are made, so ✓ only leaves the list.
@@ -270,7 +265,6 @@ struct WatchLayersView: View {
                         Image(systemName: "checkmark").foregroundStyle(.green)
                     }
                     .watchToolbarButtonStyle()
-                    .disabled(mergeTask != nil)
                     .accessibilityLabel(L10n.text("Done"))
                 }
             }
@@ -393,7 +387,7 @@ struct WatchLayersView: View {
 
     /// A clipping mask needs a layer below; the tutorial and selection mode keep layers as they are.
     private func canClip(_ id: UUID) -> Bool {
-        guard !isSelecting, !tutorial.isActive, mergeTask == nil,
+        guard !isSelecting, !tutorial.isActive,
               let index = controller.document.layers.firstIndex(where: { $0.id == id }) else { return false }
         return index > 0
     }
@@ -627,7 +621,7 @@ struct WatchLayersView: View {
 
     /// Any layer card can be swiped (the bottom one only resists); the paper cannot.
     private func clipSwipeCandidate(at location: CGPoint) -> UUID? {
-        guard !isSelecting, !tutorial.isActive, mergeTask == nil else { return nil }
+        guard !isSelecting, !tutorial.isActive else { return nil }
         return rowFrames.first { id, frame in id != canvasRowID && frame.contains(location) }?.key
     }
 
@@ -656,31 +650,11 @@ struct WatchLayersView: View {
         if selectedLayerIDs.contains(id) { selectedLayerIDs.remove(id) } else { selectedLayerIDs.insert(id) }
     }
 
-    /// Layers above an opaque lowest layer are baked into one image off the main actor
-    /// (`LayerMerge`); the result applies only if the drawing has not changed meanwhile.
+    /// Joins the selected layers' strokes into one layer (`LayerMerge`), as moving them would.
     private func mergeSelectedLayers() {
-        guard mergeTask == nil, let plan = LayerMerge.plan(selectedLayerIDs, in: controller.document) else { return }
-        let revision = controller.documentRevision
-        let size = canvasSize, scale = displayScale
-        mergeTask = Task { @MainActor in
-            var merged = plan.base
-            if let baked = plan.baked {
-                let work = Task.detached(priority: .userInitiated) {
-                    LayerMerge.bake(baked, size: size, scale: scale)
-                }
-                let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                guard !Task.isCancelled else { return }
-                guard controller.documentRevision == revision, let result else {
-                    mergeTask = nil
-                    WKInterfaceDevice.current().play(.failure)
-                    return
-                }
-                if case .stroke(let stroke) = result { merged.strokes.append(stroke) }
-            }
-            controller.mergeLayers(plan.ids, into: merged)
-            mergeTask = nil
-            setSelecting(false)
-        }
+        guard let merge = LayerMerge.merge(selectedLayerIDs, in: controller.document) else { return }
+        controller.mergeLayers(merge.ids, into: merge.layer)
+        setSelecting(false)
     }
 
     private func move(_ id: UUID, up: Bool) {

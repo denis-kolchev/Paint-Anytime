@@ -42,7 +42,6 @@ struct LayerListMorphButton: View {
 struct LayerListMorphPanel: View {
     let state: GalleryMorphState
     let isSelecting: Bool
-    let isDisabled: Bool
     /// The drawing layer, outlined in the list; Rename applies to it.
     let selectedLayerName: String
     var onSelect: () -> Void
@@ -107,7 +106,6 @@ struct LayerListMorphPanel: View {
         .frame(width: diameter)
         .buttonStyle(CanvasMorphButtonStyle())
         .modifier(CanvasMorphGlass(isInteractive: false))
-        .opacity(isDisabled ? 0.45 : 1)
     }
 
     private func row(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
