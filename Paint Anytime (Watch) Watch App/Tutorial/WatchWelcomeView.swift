@@ -31,6 +31,9 @@ struct WatchWelcomeView: View {
     @State private var welcomeIsReady = false
     /// The developer's pages cover the editor at launch, as the welcome flow does.
     @State private var showsDeveloperNote = false
+    /// Here, not in the pages, because their forward arrow sits in this host's toolbar.
+    @State private var developerNotePage = 0
+    @State private var developerNoteArrowIsShown = false
 
     /// The list opens first, the detected language on top. A different choice is not
     /// applied yet: the question asks in that language, and only ✓ switches the app.
@@ -77,7 +80,11 @@ struct WatchWelcomeView: View {
                     }
                     .opacity(showsWelcomeContent ? 1 : 0)
                     // On the container, not the pages, so the slots stay put while pages crossfade.
-                    .toolbar { centeredClockSlots }
+                    .toolbar {
+                        clockSlots(forward: welcomePage == .developerNote
+                                   ? developerNoteArrow(lastLabel: L10n.text("Next"), onFinish: finishWelcomeDeveloperNote)
+                                   : nil)
+                    }
                     .requestsHiddenClock(hidesClockForIris)
                     // The question stays visible while the tutorial prepares, as the menu does.
                     .allowsHitTesting(!onboarding.preparesTutorial)
@@ -90,9 +97,12 @@ struct WatchWelcomeView: View {
                 } else if showsDeveloperNote {
                     ZStack {
                         Color.black.ignoresSafeArea()
-                        WatchDeveloperNoteView(finishTitle: L10n.text("Continue"), onFinish: finishDeveloperNote)
+                        WatchDeveloperNoteView(page: $developerNotePage, arrowIsShown: $developerNoteArrowIsShown)
                     }
-                    .toolbar { centeredClockSlots }
+                    .toolbar {
+                        clockSlots(forward: developerNoteArrow(lastLabel: L10n.text("Continue"),
+                                                               onFinish: finishDeveloperNote))
+                    }
                     .requestsHiddenClock(hidesClockForIris)
                     .transition(.opacity)
                 }
@@ -166,6 +176,7 @@ struct WatchWelcomeView: View {
             // Debug Start over: the developer's pages open the flow again, as from TestFlight.
             DeveloperNote.reset()
             showsDeveloperNote = false
+            developerNotePage = 0
             welcomeIsReady = false
             withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
                 onboarding.restartWelcome()
@@ -221,11 +232,37 @@ struct WatchWelcomeView: View {
         runThroughIris { showsDeveloperNote = false }
     }
 
+    /// Next on a launch-flow developer page: the pages hand over to the language question.
+    private func finishWelcomeDeveloperNote() {
+        DeveloperNote.markShown()
+        developerNoteIsDue = false
+        show(.language)
+    }
+
+    /// The developer pages' forward arrow: the next page, then `onFinish` on the last one.
+    /// Nil until the page's reading time has passed.
+    private func developerNoteArrow(lastLabel: String, onFinish: @escaping () -> Void) -> WatchDeveloperNoteArrow? {
+        guard developerNoteArrowIsShown else { return nil }
+        let isLast = developerNotePage >= WatchDeveloperNoteView.pageCount - 1
+        return WatchDeveloperNoteArrow(label: isLast ? lastLabel : L10n.text("Next")) {
+            // Hidden at once, so a second tap cannot skip the next page unread.
+            developerNoteArrowIsShown = false
+            if isLast {
+                onFinish()
+            } else {
+                developerNotePage += 1
+            }
+        }
+    }
+
     /// watchOS centers the system clock when both top toolbar corners hold an item,
-    /// as on the tutorial's tools page. These slots are invisible and inert.
-    @ToolbarContentBuilder private var centeredClockSlots: some ToolbarContent {
+    /// as on the tutorial's tools page. These slots are invisible and inert, except
+    /// that `forward` takes the trailing slot, at the same size, so the clock stays put.
+    @ToolbarContentBuilder private func clockSlots(forward: WatchDeveloperNoteArrow? = nil) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) { ClockCenteringSlot() }
-        ToolbarItem(placement: .topBarTrailing) { ClockCenteringSlot() }
+        ToolbarItem(placement: .topBarTrailing) {
+            if let forward { forward } else { ClockCenteringSlot() }
+        }
     }
 
     /// A crossfade: the previous page fades out over most of the time the next one
@@ -405,11 +442,8 @@ struct WatchWelcomeView: View {
                                      // Kept alive under the confirmation, so ✕ returns to the same offset.
                                      isCovered: welcomePage == .confirmLanguage)
         case .developerNote:
-            WatchDeveloperNoteView(finishTitle: L10n.text("Next")) {
-                DeveloperNote.markShown()
-                developerNoteIsDue = false
-                show(.language)
-            }
+            WatchDeveloperNoteView(page: $developerNotePage, arrowIsShown: $developerNoteArrowIsShown,
+                                   isVisible: showsWelcomeContent)
         case .offer:
             WelcomeQuestion(text: L10n.text("Would you like a short tour?")) {
                 startTutorial()

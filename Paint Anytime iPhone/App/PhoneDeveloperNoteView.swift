@@ -65,6 +65,8 @@ struct PhoneDeveloperNoteView: View {
                 .font(.title.bold())
             Text(developmentTime)
                 .font(.title3)
+            Text(DeveloperNote.effort())
+                .font(.title3)
         case 1:
             Text(DeveloperNote.supportRequest())
                 .font(.title3)

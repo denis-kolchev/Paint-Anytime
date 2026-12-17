@@ -4657,6 +4657,186 @@
         }
       }
     },
+    "Every brush, tool and lesson in it took many hours of work." : {
+      "comment" : "Developer's pages for TestFlight testers, after \"I've been making Paint Anytime for %@.\": \"it\" is the app. Explains the work behind it, before the request to buy it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كل فرشاة وأداة ودرس فيه استغرق ساعات طويلة من العمل."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всяка четка, инструмент и урок в него струват много часове работа."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Každý štětec, nástroj a lekce v něm stály mnoho hodin práce."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver pensel, hvert værktøj og hver lektion i den har krævet mange timers arbejde."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeder Pinsel, jedes Werkzeug und jede Lektion darin hat viele Stunden Arbeit gekostet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Κάθε πινέλο, εργαλείο και μάθημα σε αυτό χρειάστηκε πολλές ώρες δουλειάς."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every brush, tool and lesson in it took many hours of work."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada pincel, herramienta y lección ha llevado muchas horas de trabajo."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jokainen sivellin, työkalu ja oppitunti on vaatinut monta tuntia työtä."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaque pinceau, outil et leçon a demandé de nombreuses heures de travail."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כל מברשת, כלי ושיעור בה דרשו שעות רבות של עבודה."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minden ecset, eszköz és lecke sok óra munkát igényelt."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setiap kuas, alat, dan pelajaran di dalamnya butuh berjam-jam kerja."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogni pennello, strumento e lezione ha richiesto molte ore di lavoro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラシ、ツール、レッスンのひとつひとつに、長い時間をかけてきました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브러시, 도구, 레슨 하나하나에 많은 시간을 들였습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver pensel, hvert verktøy og hver leksjon har krevd mange timers arbeid."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elk penseel, elk gereedschap en elke les heeft vele uren werk gekost."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Każdy pędzel, narzędzie i lekcja to wiele godzin pracy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada pincel, ferramenta e lição levou muitas horas de trabalho."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada pincel, ferramenta e lição exigiu muitas horas de trabalho."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Каждая кисть, инструмент и урок в нём — это много часов работы."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varje pensel, verktyg och lektion i den har krävt många timmars arbete."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พู่กัน เครื่องมือ และบทเรียนทุกชิ้นในแอปนี้ต้องใช้เวลาทำงานหลายชั่วโมง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İçindeki her fırça, araç ve ders saatlerce emek istedi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кожен пензель, інструмент і урок у ньому — це багато годин роботи."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mỗi cọ vẽ, công cụ và bài học trong đó đều tốn nhiều giờ làm việc."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中的每一支画笔、每一个工具和每一节课，都花费了许多小时的工作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中的每一支筆刷、每一個工具和每一堂課，都花費了許多小時的工作。"
+          }
+        }
+      }
+    },
     "Export" : {
       "comment" : "Timelapse player toolbar: opens the export window (format and speed).",
       "extractionState" : "manual",
@@ -18664,182 +18844,182 @@
         }
       }
     },
-    "This is a TestFlight beta. If you enjoy Paint Anytime, please support it by buying it on the App Store." : {
-      "comment" : "Developer's page, shown only in TestFlight builds.",
+    "This is a free TestFlight beta. If you enjoy Paint Anytime, please buy it on the App Store: that lets me keep working on it." : {
+      "comment" : "Developer's page, shown only in TestFlight builds. Follows the page on the work behind the app; \"it\" is the app.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "هذه نسخة تجريبية من TestFlight. إذا أعجبك Paint Anytime، فادعمه بشرائه من App Store."
+            "value" : "هذه نسخة تجريبية مجانية من TestFlight. إذا أعجبك Paint Anytime، فاشترِه من App Store، فهذا ما يتيح لي مواصلة العمل عليه."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Това е бета версия от TestFlight. Ако Paint Anytime ви харесва, подкрепете приложението, като го купите от App Store."
+            "value" : "Това е безплатна бета версия от TestFlight. Ако Paint Anytime ви харесва, купете го от App Store – така ще мога да продължа да работя по него."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toto je beta verze z TestFlightu. Pokud se vám Paint Anytime líbí, podpořte aplikaci jejím zakoupením v App Storu."
+            "value" : "Toto je bezplatná beta verze z TestFlightu. Pokud se vám Paint Anytime líbí, kupte si ho v App Storu – díky tomu na něm můžu dál pracovat."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dette er en TestFlight-beta. Hvis du kan lide Paint Anytime, så støt appen ved at købe den i App Store."
+            "value" : "Dette er en gratis TestFlight-beta. Hvis du kan lide Paint Anytime, så køb den i App Store – det gør, at jeg kan blive ved med at arbejde på den."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dies ist eine TestFlight-Beta. Wenn dir Paint Anytime gefällt, unterstütze die App bitte, indem du sie im App Store kaufst."
+            "value" : "Dies ist eine kostenlose TestFlight-Beta. Wenn dir Paint Anytime gefällt, kauf die App bitte im App Store – so kann ich weiter daran arbeiten."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Αυτή είναι μια έκδοση beta του TestFlight. Αν σας αρέσει το Paint Anytime, υποστηρίξτε το αγοράζοντάς το από το App Store."
+            "value" : "Αυτή είναι μια δωρεάν έκδοση beta του TestFlight. Αν σας αρέσει το Paint Anytime, αγοράστε το από το App Store – έτσι μπορώ να συνεχίσω να δουλεύω πάνω του."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This is a TestFlight beta. If you enjoy Paint Anytime, please support it by buying it on the App Store."
+            "value" : "This is a free TestFlight beta. If you enjoy Paint Anytime, please buy it on the App Store: that lets me keep working on it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta es una beta de TestFlight. Si te gusta Paint Anytime, apóyala comprándola en el App Store."
+            "value" : "Esta es una beta gratuita de TestFlight. Si te gusta Paint Anytime, cómprala en el App Store: así podré seguir trabajando en ella."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tämä on TestFlight-beta. Jos pidät Paint Anytimesta, tue sovellusta ostamalla se App Storesta."
+            "value" : "Tämä on ilmainen TestFlight-beta. Jos pidät Paint Anytimesta, osta se App Storesta – niin voin jatkaa sen kehittämistä."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ceci est une bêta TestFlight. Si Paint Anytime vous plaît, soutenez l’app en l’achetant sur l’App Store."
+            "value" : "Ceci est une bêta TestFlight gratuite. Si Paint Anytime vous plaît, achetez l’app sur l’App Store : c’est ce qui me permet de continuer à y travailler."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "זו גרסת בטא מ‑TestFlight. אם Paint Anytime מוצא חן בעיניכם, תמכו בו ברכישה ב‑App Store."
+            "value" : "זו גרסת בטא חינמית מ‑TestFlight. אם Paint Anytime מוצא חן בעיניכם, קנו אותו ב‑App Store – כך אוכל להמשיך לעבוד עליו."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ez egy TestFlight béta. Ha tetszik a Paint Anytime, támogasd azzal, hogy megveszed az App Store-ban."
+            "value" : "Ez egy ingyenes TestFlight béta. Ha tetszik a Paint Anytime, vedd meg az App Store-ban – így tovább dolgozhatok rajta."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ini adalah versi beta TestFlight. Jika Anda menyukai Paint Anytime, dukung aplikasi ini dengan membelinya di App Store."
+            "value" : "Ini adalah versi beta TestFlight gratis. Jika Anda menyukai Paint Anytime, belilah di App Store: itulah yang membuat saya bisa terus mengerjakannya."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questa è una beta di TestFlight. Se Paint Anytime ti piace, sostienila acquistandola sull’App Store."
+            "value" : "Questa è una beta gratuita di TestFlight. Se Paint Anytime ti piace, acquistala sull’App Store: così potrò continuare a lavorarci."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これはTestFlightのベータ版です。Paint Anytimeを気に入っていただけたら、App Storeで購入して応援してください。"
+            "value" : "これは無料のTestFlightベータ版です。Paint Anytimeを気に入っていただけたら、App Storeで購入してください。それが開発を続ける支えになります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TestFlight 베타 버전입니다. Paint Anytime이 마음에 드신다면 App Store에서 구입해 응원해 주세요."
+            "value" : "무료 TestFlight 베타 버전입니다. Paint Anytime이 마음에 드신다면 App Store에서 구입해 주세요. 그래야 계속 개발할 수 있습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dette er en TestFlight-beta. Hvis du liker Paint Anytime, kan du støtte appen ved å kjøpe den i App Store."
+            "value" : "Dette er en gratis TestFlight-beta. Hvis du liker Paint Anytime, kan du kjøpe appen i App Store – da kan jeg fortsette å jobbe med den."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dit is een TestFlight-bèta. Vind je Paint Anytime leuk? Steun de app dan door hem in de App Store te kopen."
+            "value" : "Dit is een gratis TestFlight-bèta. Vind je Paint Anytime leuk? Koop de app dan in de App Store: zo kan ik eraan blijven werken."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To jest wersja beta z TestFlight. Jeśli lubisz Paint Anytime, wesprzyj aplikację, kupując ją w App Store."
+            "value" : "To jest bezpłatna wersja beta z TestFlight. Jeśli lubisz Paint Anytime, kup aplikację w App Store – dzięki temu mogę dalej nad nią pracować."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta é uma versão beta do TestFlight. Se você gosta do Paint Anytime, apoie o app comprando-o na App Store."
+            "value" : "Esta é uma versão beta gratuita do TestFlight. Se você gosta do Paint Anytime, compre o app na App Store: é isso que me permite continuar trabalhando nele."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta é uma beta do TestFlight. Se gosta do Paint Anytime, apoie a app comprando-a na App Store."
+            "value" : "Esta é uma beta gratuita do TestFlight. Se gosta do Paint Anytime, compre a app na App Store: é isso que me permite continuar a trabalhar nela."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Это бета-версия из TestFlight. Если вам нравится Paint Anytime, поддержите приложение — купите его в App Store."
+            "value" : "Это бесплатная бета в TestFlight. Если приложение вам нравится, купите его в App Store — это позволит мне продолжать над ним работать."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det här är en TestFlight-beta. Om du gillar Paint Anytime kan du stödja appen genom att köpa den i App Store."
+            "value" : "Det här är en gratis TestFlight-beta. Om du gillar Paint Anytime, köp appen i App Store – det gör att jag kan fortsätta arbeta på den."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "นี่คือเวอร์ชันเบต้าจาก TestFlight ถ้าคุณชอบ Paint Anytime ช่วยสนับสนุนด้วยการซื้อแอปใน App Store นะครับ"
+            "value" : "นี่คือเวอร์ชันเบต้าฟรีจาก TestFlight ถ้าคุณชอบ Paint Anytime ช่วยซื้อแอปใน App Store นะครับ เพื่อให้ผมพัฒนาต่อไปได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu bir TestFlight beta sürümüdür. Paint Anytime'ı beğendiyseniz App Store'dan satın alarak destek olabilirsiniz."
+            "value" : "Bu ücretsiz bir TestFlight beta sürümüdür. Paint Anytime'ı beğendiyseniz App Store'dan satın alın; bu, üzerinde çalışmaya devam etmemi sağlar."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Це бета-версія з TestFlight. Якщо вам подобається Paint Anytime, підтримайте застосунок — купіть його в App Store."
+            "value" : "Це безплатна бета-версія з TestFlight. Якщо вам подобається Paint Anytime, купіть його в App Store — це дасть мені змогу далі над ним працювати."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đây là bản beta trên TestFlight. Nếu bạn thích Paint Anytime, hãy ủng hộ bằng cách mua ứng dụng trên App Store."
+            "value" : "Đây là bản beta miễn phí trên TestFlight. Nếu bạn thích Paint Anytime, hãy mua ứng dụng trên App Store: điều đó giúp tôi tiếp tục phát triển nó."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这是 TestFlight 测试版。如果你喜欢 Paint Anytime，请在 App Store 购买来支持它。"
+            "value" : "这是免费的 TestFlight 测试版。如果你喜欢 Paint Anytime，请在 App Store 购买：这能让我继续开发它。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這是 TestFlight 測試版。如果你喜歡 Paint Anytime，請在 App Store 購買來支持它。"
+            "value" : "這是免費的 TestFlight 測試版。如果你喜歡 Paint Anytime，請在 App Store 購買：這能讓我繼續開發它。"
           }
         }
       }

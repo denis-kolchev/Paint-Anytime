@@ -5,8 +5,6 @@ struct WatchAppSettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.restartWelcome) private var restartWelcome
     @State private var confirmsStartOver = false
-    /// TestFlight builds list the developer's pages in Help.
-    @State private var showsDeveloperNoteRow = false
     private let supportEmail = "paintanytime.app@gmail.com"
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
@@ -164,13 +162,6 @@ struct WatchAppSettingsView: View {
             Button(action: reportBug) {
                 Label(L10n.text("Report a bug"), systemImage: "envelope")
             }
-            if showsDeveloperNoteRow {
-                NavigationLink {
-                    WatchDeveloperNotePage()
-                } label: {
-                    Label(L10n.text("From the Developer"), systemImage: "person.wave.2")
-                }
-            }
             NavigationLink {
                 WatchLegalDocumentView(title: "Privacy Policy", paragraphs: WatchLegalText.privacy)
             } label: {
@@ -180,8 +171,6 @@ struct WatchAppSettingsView: View {
         .labelStyle(CenteredMenuLabelStyle())
         .navigationTitle(L10n.text("Help"))
         .toolbarTitleDisplayMode(.inline)
-        // Cached per build by the launch check, so the answer comes without StoreKit.
-        .task { showsDeveloperNoteRow = await DeveloperNote.isTestFlight() }
     }
 
     private var galleryButton: some View {

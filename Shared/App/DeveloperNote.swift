@@ -78,8 +78,13 @@ enum DeveloperNote {
         return L10n.format(in: code, "I've been making Paint Anytime for %@.", duration.text(in: code))
     }
 
+    /// Why the time matters: the work behind the app, before the request to support it.
+    static func effort(in code: String = AppLanguage.currentCode) -> String {
+        L10n.text("Every brush, tool and lesson in it took many hours of work.", in: code)
+    }
+
     static func supportRequest(in code: String = AppLanguage.currentCode) -> String {
-        L10n.text("This is a TestFlight beta. If you enjoy Paint Anytime, please support it by buying it on the App Store.", in: code)
+        L10n.text("This is a free TestFlight beta. If you enjoy Paint Anytime, please buy it on the App Store: that lets me keep working on it.", in: code)
     }
 
     static func feedbackRequest(in code: String = AppLanguage.currentCode) -> String {
