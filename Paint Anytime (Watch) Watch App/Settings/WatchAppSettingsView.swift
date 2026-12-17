@@ -5,6 +5,10 @@ struct WatchAppSettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.restartWelcome) private var restartWelcome
     @State private var confirmsStartOver = false
+    #if DEBUG
+    /// Debug builds: the developer note's days of use, refreshed by the +1 day row.
+    @State private var developerNoteProgress = DeveloperNote.debugProgress()
+    #endif
     private let supportEmail = "paintanytime.app@gmail.com"
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
@@ -202,6 +206,18 @@ struct WatchAppSettingsView: View {
         if restartWelcome != nil {
             Button { confirmsStartOver = true } label: {
                 Label(L10n.text("Start over"), systemImage: "arrow.counterclockwise")
+            }
+        }
+        // Debug builds only; not localized. Tests the developer note's repeats: the next
+        // launch shows the pages once the count reaches the required days.
+        Button {
+            DeveloperNote.debugAddDayOfUse()
+            developerNoteProgress = DeveloperNote.debugProgress()
+        } label: {
+            Label {
+                Text(verbatim: "Note: +1 day (\(developerNoteProgress.days)/\(developerNoteProgress.required))")
+            } icon: {
+                Image(systemName: "calendar.badge.plus")
             }
         }
         #endif

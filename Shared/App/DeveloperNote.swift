@@ -121,6 +121,22 @@ enum DeveloperNote {
         }
     }
 
+    #if DEBUG
+    /// Debug builds: days of use counted toward the next showing, and how many it needs.
+    static func debugProgress(defaults: UserDefaults = .standard) -> (days: Int, required: Int) {
+        ((defaults.stringArray(forKey: usageDaysKey) ?? []).count,
+         requiredDaysOfUse(shownCount: shownCount(defaults: defaults)))
+    }
+
+    /// Debug builds: counts one more day of use without waiting a day. The next launch
+    /// shows the pages once enough days have been added.
+    static func debugAddDayOfUse(defaults: UserDefaults = .standard) {
+        var days = defaults.stringArray(forKey: usageDaysKey) ?? []
+        days.append("debug-\(UUID().uuidString)")
+        defaults.set(days, forKey: usageDaysKey)
+    }
+    #endif
+
     private static func dayString(_ date: Date) -> String {
         let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return "\(parts.year ?? 0)-\(parts.month ?? 0)-\(parts.day ?? 0)"

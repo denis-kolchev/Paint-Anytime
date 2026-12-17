@@ -177,7 +177,8 @@ struct WatchWelcomeView: View {
             irisHoldsRevealedContent = false
             irisReadiness.reset()
             irisFraction = 1
-            // Debug Start over: the developer's pages open the flow again, as from TestFlight.
+            // Debug Start over: the developer's pages' schedule starts again, as on a new install
+            // (shown count, days of use, last shown day), so a lesson in the tour shows them.
             DeveloperNote.reset()
             showsDeveloperNote = false
             developerNotePage = 0
