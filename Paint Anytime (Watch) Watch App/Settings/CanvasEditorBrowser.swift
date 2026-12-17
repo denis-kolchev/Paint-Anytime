@@ -10,7 +10,11 @@ struct CanvasEditorBrowser: View {
     @AppStorage(CanvasControlLayout.enabledKey) private var customLayoutEnabled = false
     @AppStorage(CanvasControlLayout.cameraStorageKey) private var storedCameraLayout = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
     @State private var current = CanvasLayoutKind.canvas
+    /// The Free camera card was shown; it stops being new once the editor closes,
+    /// so its "New" does not vanish under the person's eyes.
+    @State private var reachedCamera = false
     /// The screen whose editor is open.
     @State private var editing: CanvasLayoutKind?
     @GestureState private var translation: CGFloat = 0
@@ -20,6 +24,12 @@ struct CanvasEditorBrowser: View {
     var body: some View {
         NavigationStack {
             carousel
+        }
+        .onChange(of: current) { _, kind in
+            if kind == .camera { reachedCamera = true }
+        }
+        .onDisappear {
+            if reachedCamera { NewFeature.freeCameraLayout.markSeen() }
         }
         // Full screen like before: a sheet's clock band would take the taps of the
         // editor's Reset and checkmark.
@@ -87,12 +97,18 @@ struct CanvasEditorBrowser: View {
     private func page(_ kind: CanvasLayoutKind, cardWidth: CGFloat, titleHeight: CGFloat,
                       verticalGap: CGFloat, stride: CGFloat) -> some View {
         VStack(spacing: verticalGap) {
-            Text(L10n.text(kind.title))
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(width: stride - 6, height: titleHeight)
-                .opacity(titleOpacity(for: kind, stride: stride))
+            HStack(spacing: 4) {
+                Text(L10n.text(kind.title))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(isNew(kind) ? Color.newFeatureGold : Color.primary)
+                if isNew(kind) {
+                    NewFeatureBadge()
+                }
+            }
+            .frame(width: stride - 6, height: titleHeight)
+            .opacity(titleOpacity(for: kind, stride: stride))
             Button {
                 if kind == current {
                     editing = kind
@@ -115,6 +131,11 @@ struct CanvasEditorBrowser: View {
             }
         }
         .accessibilityHidden(kind != current)
+    }
+
+    /// The Free camera card is new in this release until it is reached.
+    private func isNew(_ kind: CanvasLayoutKind) -> Bool {
+        kind == .camera && NewFeature.freeCameraLayout.isNew(in: seenNewFeatures)
     }
 
     /// Only the middle title and the one the swipe brings in are visible.

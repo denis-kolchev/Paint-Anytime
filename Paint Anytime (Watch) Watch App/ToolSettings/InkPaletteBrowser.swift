@@ -20,6 +20,7 @@ struct InkPaletteBrowser: View {
     @State private var paletteBeforeEditing: SavedInkPalette?
     @State private var showsColorEditor = false
     @State private var showsInformation = false
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
     @State private var sampledColor: SIMD4<Float>?
     @State private var addedColors: [(paletteID: String, colorID: String)] = []
     @State private var pendingDeletionID: String?
@@ -178,7 +179,11 @@ struct InkPaletteBrowser: View {
                     // even without it so watchOS does not insert its own close button.
                     ToolbarItem(placement: .cancellationAction) {
                         if showsInformationButton {
-                            Button { showsInformation = true } label: { Image(systemName: "info") }
+                            Button { showsInformation = true } label: {
+                                Image(systemName: "info")
+                                    // Renaming inside is new.
+                                    .newFeatureMark(NewFeature.paletteRename.isNew(in: seenNewFeatures), inset: -4)
+                            }
                                 .accessibilityLabel(L10n.text("Information"))
                         } else {
                             Color.clear

@@ -14,6 +14,7 @@ struct CanvasMenuView: View {
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var showsEditor = false
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
 
     var body: some View {
         List {
@@ -51,6 +52,8 @@ struct CanvasMenuView: View {
                 } icon: {
                     CanvasLayoutIcon()
                 }
+                // The Free camera card inside is new.
+                .newFeatureRow(NewFeature.freeCameraLayout.isNew(in: seenNewFeatures))
             }
             if let onCanvasAction {
                 MenuCanvasActionButton(action: .clear, controller: controller, perform: onCanvasAction)

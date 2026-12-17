@@ -78,11 +78,13 @@ final class OnboardingController: ObservableObject {
     }
 
     /// Shows the first-launch questions again. Drawings, the open document and
-    /// settings are untouched; only the welcome flag is cleared.
+    /// settings are untouched; the welcome flag is cleared and the release's
+    /// features are marked new again, as on a new install.
     func restartWelcome() {
         guard tutorialFolder == nil, !preparesTutorial else { return }
         hasCompletedWelcome = false
         defaults.set(false, forKey: Self.completionKey)
+        NewFeature.resetAll(defaults: defaults)
     }
 
     func completeChapter(_ chapter: TutorialChapter) {

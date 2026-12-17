@@ -12,7 +12,14 @@ struct GalleryEditActions: View {
     let photoTitle: String?
     var onEdit: () -> Void
     var onRename: (String) -> Void
+    /// Off in the tutorial, which keeps its own hints.
+    var showsNewFeatures = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
+
+    private var renameIsNew: Bool {
+        showsNewFeatures && NewFeature.photoRename.isNew(in: seenNewFeatures)
+    }
 
     private static let rowCount: CGFloat = 3
     /// The collapsed circle's symbol; the toolbar's Select circle morphs into it.
@@ -62,17 +69,24 @@ struct GalleryEditActions: View {
                 // Opens the system text input, which cannot be prefilled: the current name is its prompt.
                 TextFieldLink(prompt: Text(verbatim: photoTitle ?? L10n.text("Rename"))) {
                     icon("character.cursor.ibeam", height: diameter)
+                        .newFeatureMark(renameIsNew)
                 } onSubmit: { name in
+                    NewFeature.photoRename.markSeen()
                     collapse()
                     onRename(name)
                 }
+                .marksNewFeatureSeen(.photoRename)
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.text("Rename"))
                 .accessibilityValue(photoTitle ?? "")
             }
         } collapsed: {
-            Button(action: toggle) { icon(Self.collapsedSymbol, height: diameter) }
-                .accessibilityHidden(true)
+            Button(action: toggle) {
+                icon(Self.collapsedSymbol, height: diameter)
+                    // Rename inside is new.
+                    .newFeatureMark(renameIsNew)
+            }
+            .accessibilityHidden(true)
         }
         .frame(width: diameter)
         .buttonStyle(.plain)

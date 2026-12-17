@@ -5,6 +5,7 @@ struct WatchAppSettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.restartWelcome) private var restartWelcome
     @State private var confirmsStartOver = false
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
     #if DEBUG
     /// Debug builds: the developer note's days of use, refreshed by the +1 day row.
     @State private var developerNoteProgress = DeveloperNote.debugProgress()
@@ -191,6 +192,7 @@ struct WatchAppSettingsView: View {
                                onInsertText: onInsertText, guides: guides)
         } label: {
             toolsLabel
+                .newFeatureRow(!tutorial.isActive && onInsertText != nil && NewFeature.text.isNew(in: seenNewFeatures))
         }
     }
 
@@ -300,6 +302,7 @@ struct WatchAppSettingsView: View {
             CanvasMenuView(controller: controller, viewportSize: viewportSize, onCanvasAction: onCanvasAction)
         } label: {
             canvasLabel
+                .newFeatureRow(!tutorial.isActive && NewFeature.freeCameraLayout.isNew(in: seenNewFeatures))
         }
     }
 

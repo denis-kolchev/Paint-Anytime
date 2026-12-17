@@ -49,6 +49,7 @@ struct LayerListMorphPanel: View {
     var onRename: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
 
     private let rowCount: CGFloat = 4
     private var diameter: CGFloat { GalleryMorphState.buttonDiameter }
@@ -79,7 +80,9 @@ struct LayerListMorphPanel: View {
                 // The native toolbar slot lies over this row and carries its VoiceOver label.
                 row("xmark", label: "Close", action: collapse)
                     .accessibilityHidden(true)
-                row("checkmark.circle", label: "Select") {
+                row("checkmark.circle", label: "Select",
+                    isNew: NewFeature.layerSelection.isNew(in: seenNewFeatures)) {
+                    NewFeature.layerSelection.markSeen()
                     collapse()
                     onSelect()
                 }
@@ -91,15 +94,20 @@ struct LayerListMorphPanel: View {
                 // current name is the prompt; cancelling keeps it.
                 TextFieldLink(prompt: Text(verbatim: selectedLayerName)) {
                     icon("character.cursor.ibeam")
+                        .newFeatureMark(NewFeature.layerRename.isNew(in: seenNewFeatures))
                 } onSubmit: { name in
+                    NewFeature.layerRename.markSeen()
                     collapse()
                     onRename(name)
                 }
+                .marksNewFeatureSeen(.layerRename)
                 .accessibilityLabel(L10n.text("Rename") + ": " + selectedLayerName)
             }
         } collapsed: {
             icon(isSelecting ? "xmark" : "ellipsis")
                 .contentTransition(.symbolEffect(.replace))
+                // Select and Rename inside are new.
+                .newFeatureMark(!isSelecting && NewFeature.anyNew([.layerSelection, .layerRename], in: seenNewFeatures))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -108,9 +116,11 @@ struct LayerListMorphPanel: View {
         .modifier(CanvasMorphGlass(isInteractive: false))
     }
 
-    private func row(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { icon(symbol) }
+    private func row(_ symbol: String, label: String, isNew: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) { icon(symbol).newFeatureMark(isNew) }
             .accessibilityLabel(L10n.text(label))
+            .accessibilityValue(isNew ? L10n.text("New") : "")
     }
 
     private func icon(_ symbol: String) -> some View {

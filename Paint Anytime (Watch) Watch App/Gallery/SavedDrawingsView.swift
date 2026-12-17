@@ -275,7 +275,7 @@ struct SavedDrawingsView: View {
                                             }, onDelete: {
                                                 crownFocused = false
                                                 pendingDeletion = selectedDrawing
-                                            })
+                                            }, showsNewFeatures: !tutorial.isActive)
                     }
                         .opacity(isCleanViewing || !showsFullscreenActions ? 0 : 1)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
@@ -294,7 +294,7 @@ struct SavedDrawingsView: View {
                                        onRename: { name in
                                            controller.rename(selectedDrawing, to: name, in: galleryFolder)
                                            crownFocused = tutorial.allowsGalleryZoom
-                                       })
+                                       }, showsNewFeatures: !tutorial.isActive)
                         // No fade-in: `GalleryTrailingCircle` below showed the same glass and
                         // symbol up to this update, in this same overlay.
                         .opacity(isCleanViewing ? 0 : 1)

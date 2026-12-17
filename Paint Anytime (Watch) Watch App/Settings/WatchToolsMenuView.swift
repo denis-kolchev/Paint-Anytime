@@ -5,6 +5,7 @@ import SwiftUI
 /// Perspective guides alone.
 struct WatchToolsMenuView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
     /// Runs a canvas action; the caller closes the menu first. Without it the page
@@ -27,8 +28,10 @@ struct WatchToolsMenuView: View {
             if let onInsertText {
                 NavigationLink {
                     WatchTextEditorView(controller: controller, onInsert: onInsertText)
+                        .onAppear { NewFeature.text.markSeen() }
                 } label: {
                     Label(L10n.text("Text"), systemImage: "textformat")
+                        .newFeatureRow(!tutorial.isActive && NewFeature.text.isNew(in: seenNewFeatures))
                 }
             }
             if let onCanvasAction {

@@ -128,6 +128,12 @@ struct GalleryMorphActions: View {
     var onTimelapse: () -> Void
     var onFavorite: (Bool) -> Void
     var onDelete: () -> Void
+    /// Off in the tutorial, which keeps its own hints.
+    var showsNewFeatures = true
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
+    private var timelapseIsNew: Bool {
+        showsNewFeatures && NewFeature.galleryTimelapse.isNew(in: seenNewFeatures)
+    }
     private var showsGalleryActions: Bool {
         get { state.isExpanded }
         nonmutating set { state.isExpanded = newValue }
@@ -168,11 +174,13 @@ struct GalleryMorphActions: View {
                 let hasStrokes = CanvasExportStore.hasDocument(at: drawing.url)
                 Button {
                     guard hasStrokes else { UnavailableActionFeedback.play(); return }
+                    NewFeature.galleryTimelapse.markSeen()
                     // The panel stays open: it shows under the loading dim while the project
                     // loads, and is still there when the timelapse page closes.
                     onTimelapse()
                 } label: {
                     galleryActionIcon("film", itemWidth: nil)
+                        .newFeatureMark(timelapseIsNew, inset: 4)
                         .opacity(hasStrokes ? 1 : 0.35)
                 }
                 .accessibilityLabel(L10n.text("Timelapse"))
@@ -210,6 +218,8 @@ struct GalleryMorphActions: View {
         } collapsed: {
             Button(action: toggleGalleryActions) {
                 galleryActionIcon("ellipsis", itemWidth: GalleryMorphState.buttonDiameter)
+                    // Timelapse inside is new.
+                    .newFeatureMark(timelapseIsNew)
             }
             .accessibilityHidden(true)
         }
