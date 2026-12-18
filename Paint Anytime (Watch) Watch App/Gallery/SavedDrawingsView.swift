@@ -86,6 +86,14 @@ struct SavedDrawingsView: View {
     private var allowsTileInput: Bool { tutorial.allowsGalleryZoom || (isSelecting && tutorial.allowsGallerySelection) }
     @State private var showsFullscreen = false
     @State private var isCleanViewing = false
+    /// The clock hides only with the clean view of a shown photo, never under a sheet,
+    /// confirmation, load or alert: their clocks share this state, and a stale request
+    /// kept the gallery's clock hidden once its controls were back.
+    private var hidesClock: Bool {
+        isCleanViewing && showsFullscreen && !isLoading && timelapse == nil
+            && pendingDeletion == nil && pendingEdit == nil && !confirmsSelectionDeletion
+            && controller.errorMessage == nil
+    }
     @State private var showsFullscreenActions = false
     @State private var morphState = GalleryMorphState()
     /// The 1:1 photo's top morph: Edit and Rename.
@@ -469,7 +477,7 @@ struct SavedDrawingsView: View {
         }
         .disabled(isLoading)
         .ignoresSafeArea(.container, edges: tutorial.isActive ? [] : .all)
-        .requestsHiddenClock(isCleanViewing)
+        .requestsHiddenClock(hidesClock)
         // A gallery prewarmed under the menu shares the canvas's navigation bar, and toolbar
         // items ignore its zero opacity: its Select circle showed over the canvas and pushed
         // the canvas's trailing slot aside, so the drawn brush flew to the corner until the
