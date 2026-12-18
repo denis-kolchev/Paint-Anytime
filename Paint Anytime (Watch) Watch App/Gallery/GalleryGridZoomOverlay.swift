@@ -110,7 +110,11 @@ struct GalleryGridZoomOverlay: View {
                     if let url = slot.images[from] {
                         drawArtwork(url, in: rect, now: now, context: slotContext)
                     }
-                    if !slot.preservesSource(from: from, to: to), slot.images[to] != slot.images[from] {
+                    // Toward 1:1 the photos around the focal one only darken. Blending them
+                    // into their 1:1 photos (the focal photo's left and right neighbors) showed
+                    // half a switch to another photo that the fade then cut off.
+                    let keepsSource = to == 1 && slot.images[1] != zoom.target
+                    if !keepsSource, !slot.preservesSource(from: from, to: to), slot.images[to] != slot.images[from] {
                         var destination = slotContext
                         destination.opacity *= blend
                         destination.drawLayer { layer in
