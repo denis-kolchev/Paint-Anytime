@@ -18,6 +18,11 @@ struct WatchTimelapseView: View {
     /// Non-nil while a finger scrubs the progress bar: whether the playback ran when it
     /// touched down, so lifting the finger resumes it.
     @State private var barScrubResumesPlayback: Bool?
+    /// Set when the screen dimmed or the app left the front while the playback ran: waking
+    /// resumes it from the frame it stopped on, so nothing plays unseen.
+    @State private var resumesOnWake = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,9 +63,12 @@ struct WatchTimelapseView: View {
                     // VoiceOver keeps play/pause on the picture: hidden controls are out of its reach.
                     .accessibilityAction { player.togglePlayback() }
                 controls(in: geometry.size)
-                    .opacity(isCleanViewing ? 0 : 1)
+                    .opacity(isCleanViewing || !isAwake ? 0 : 1)
                     .allowsHitTesting(!isCleanViewing)
                     .accessibilityHidden(isCleanViewing)
+                if !isAwake && player.frameCount > 0 {
+                    dimmedPauseBadge
+                }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isCleanViewing)
         }
@@ -88,7 +96,48 @@ struct WatchTimelapseView: View {
             player.start()
             crownFocused = true
         }
-        .onDisappear { player.stop() }
+        .onDisappear {
+            resumesOnWake = false
+            player.stop()
+        }
+        .onChange(of: isAwake) { _, awake in
+            awake ? resumeAfterWake() : pauseForSleep()
+        }
+    }
+
+    // MARK: - Dimmed screen
+
+    /// Neither dimmed (Always On) nor out of the front. The watch cannot keep its screen
+    /// lit, so the playback pauses while nobody sees it, instead of running on at the
+    /// dimmed screen's rate.
+    private var isAwake: Bool { scenePhase == .active && !isLuminanceReduced }
+
+    private func pauseForSleep() {
+        // A finger on the bar when the screen dimmed: its drag never ends, so its resume
+        // moves to the wake.
+        let wasScrubbing = barScrubResumesPlayback == true
+        barScrubResumesPlayback = nil
+        guard player.isPlaying || wasScrubbing else { return }
+        resumesOnWake = true
+        player.pause()
+    }
+
+    private func resumeAfterWake() {
+        guard resumesOnWake else { return }
+        resumesOnWake = false
+        player.play(from: player.position)
+    }
+
+    /// The paused state on the dimmed screen, in place of the controls: muted, small and
+    /// centred, over the frame the playback stopped on.
+    private var dimmedPauseBadge: some View {
+        Image(systemName: "pause.fill")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.7))
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(.black.opacity(0.45)))
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 
     @ViewBuilder private var picture: some View {
