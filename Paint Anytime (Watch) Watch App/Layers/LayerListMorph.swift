@@ -6,6 +6,8 @@ struct LayerListMorphButton: View {
     let state: GalleryMorphState
     let isSelecting: Bool
     var onCancelSelection: () -> Void
+    /// False while a layer's settings cover the list.
+    var tracksFrame = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var label: String {
@@ -29,10 +31,89 @@ struct LayerListMorphButton: View {
         }
         .watchToolbarButtonStyle(diameter: GalleryMorphState.toolbarDiameter, hidesNativeChrome: true)
         .accessibilityLabel(L10n.text(label))
-        .onGeometryChange(for: CGRect.self) { geometry in
-            geometry.frame(in: .global)
-        } action: { frame in
-            if !frame.isEmpty, state.toolbarFrame != frame { state.toolbarFrame = frame }
+        .toolbarSlotFrame(Binding(get: { state.toolbarFrame }, set: { state.toolbarFrame = $0 }),
+                          isTracking: tracksFrame)
+    }
+}
+
+extension View {
+    /// Reports where a toolbar slot rests, for a control drawn over the navigation host.
+    /// On a push or pop the stack slides the slot with its page, laying it out anew on every
+    /// frame (first at the bar's top-leading corner); following that was laggy and ended off
+    /// the mark. So only a frame the slot keeps for 150 ms counts, and none while `isTracking`
+    /// is false (a pushed page parks the list's bar off screen). The control slides in itself.
+    func toolbarSlotFrame(_ frame: Binding<CGRect?>, isTracking: Bool = true) -> some View {
+        modifier(ToolbarSlotFrameReader(frame: frame, isTracking: isTracking))
+    }
+}
+
+private struct ToolbarSlotFrameReader: ViewModifier {
+    @Binding var frame: CGRect?
+    let isTracking: Bool
+    @State private var measuredFrame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .global)
+            } action: { newFrame in
+                guard !newFrame.isEmpty else { return }
+                measuredFrame = newFrame
+            }
+            .task(id: TrackedFrame(frame: measuredFrame, isTracking: isTracking)) {
+                guard isTracking, let measuredFrame, measuredFrame != frame else { return }
+                // The first frame places the control at once.
+                if frame != nil {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                }
+                frame = measuredFrame
+            }
+    }
+
+    private struct TrackedFrame: Equatable {
+        let frame: CGRect?
+        let isTracking: Bool
+    }
+}
+
+/// The visible ✓ circle of the layer list, drawn over the navigation host at the native
+/// slot's resting frame; the slot under it keeps the tap and the VoiceOver label. Glass in a
+/// toolbar slot stretches toward the motion while the page slides in, and the symbol does
+/// not, so the ✓ looked off-centre; here circle and symbol move as one.
+struct LayerListDoneGlass: View {
+    let slotFrame: CGRect?
+    /// The host's global origin, measured outside the slide-in transition: an offset applied
+    /// by the transition moves this view's own global frame too and would cancel itself out.
+    var hostOrigin: CGPoint? = nil
+    /// As large as the ⋯ circle across the bar.
+    static let diameter: CGFloat = GalleryMorphState.buttonDiameter
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let slotFrame, !slotFrame.isEmpty {
+                let origin = hostOrigin ?? geometry.frame(in: .global).origin
+                circle
+                    .position(x: slotFrame.midX - origin.x, y: slotFrame.midY - origin.y)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var circle: some View {
+        let symbol = Image(systemName: "checkmark")
+            .foregroundStyle(.green)
+            // Hidden on the symbol itself: the slot under it is VoiceOver's Done button.
+            .accessibilityHidden(true)
+            .frame(width: Self.diameter, height: Self.diameter)
+        if #available(watchOS 26, *) {
+            symbol
+                .glassEffect(.regular, in: Circle())
+                .environment(\.colorScheme, .dark)
+        } else {
+            symbol.background(.ultraThinMaterial, in: Circle())
         }
     }
 }
@@ -47,9 +128,23 @@ struct LayerListMorphPanel: View {
     var onSelect: () -> Void
     var onAdd: () -> Void
     var onRename: (String) -> Void
+    /// Which layers this instance draws. The list's page draws the backdrop, which slides with
+    /// the page and stays under the bar; the panel is drawn by the navigation host, outside the
+    /// pages, so it stays put while a layer's settings slide away (see `WatchLayersView`).
+    var parts: Parts = .all
+    /// As in `LayerListDoneGlass`: the host's origin, measured outside the slide-in transition.
+    var hostOrigin: CGPoint? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
+
+    struct Parts: OptionSet {
+        let rawValue: Int
+        /// The legacy bar shade and the tap catcher that closes the open panel.
+        static let backdrop = Parts(rawValue: 1)
+        static let panel = Parts(rawValue: 2)
+        static let all: Parts = [.backdrop, .panel]
+    }
 
     private let rowCount: CGFloat = 4
     private var diameter: CGFloat { GalleryMorphState.buttonDiameter }
@@ -59,16 +154,20 @@ struct LayerListMorphPanel: View {
             let anchor = slotCenter(in: geometry)
             let height = state.isExpanded ? diameter * rowCount : diameter
             ZStack {
-                legacyBarShade(height: anchor.y + diameter / 2 + 4)
-                if state.isExpanded {
-                    // A tap beside the open panel closes it instead of selecting a card.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: collapse)
-                        .accessibilityHidden(true)
+                if parts.contains(.backdrop) {
+                    legacyBarShade(height: anchor.y + diameter / 2 + 4)
+                    if state.isExpanded {
+                        // A tap beside the open panel closes it instead of selecting a card.
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: collapse)
+                            .accessibilityHidden(true)
+                    }
                 }
-                panel
-                    .position(x: anchor.x, y: anchor.y - diameter / 2 + height / 2)
+                if parts.contains(.panel) {
+                    panel
+                        .position(x: anchor.x, y: anchor.y - diameter / 2 + height / 2)
+                }
             }
         }
         .ignoresSafeArea()
@@ -141,7 +240,7 @@ struct LayerListMorphPanel: View {
         guard let frame = state.toolbarFrame else {
             return CGPoint(x: fallback.leadingX, y: fallback.top + diameter / 2)
         }
-        let origin = geometry.frame(in: .global).origin
+        let origin = hostOrigin ?? geometry.frame(in: .global).origin
         return CGPoint(x: frame.midX - origin.x, y: frame.midY - origin.y)
     }
 

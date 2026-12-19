@@ -26,6 +26,8 @@ struct WatchLayersView: View {
     /// The bottom panel acts on the selected layers, so it exists only in selection mode.
     private var bottomPanelInset: CGFloat { isSelecting ? GalleryMorphState.buttonDiameter + 12 : 0 }
     @State private var morphState = GalleryMorphState()
+    /// The native ✓ slot's frame, where `LayerListDoneGlass` draws the visible circle.
+    @State private var doneSlotFrame: CGRect?
     @State private var editingLayer: UUID?
     @State private var pendingLayerDeletion: UUID?
     @State private var showsPaperEditor = false
@@ -65,6 +67,7 @@ struct WatchLayersView: View {
     @State private var grabHintScale: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private var previewAspectRatio: CGFloat {
         canvasSize.width > 0 && canvasSize.height > 0
@@ -74,6 +77,29 @@ struct WatchLayersView: View {
     var body: some View {
         if embedsNavigation {
             NavigationStack { layerList }
+                // Outside the pages: drawn in a page, ⋯ slid with the page on top of its slot's
+                // own slide, and jumped. Here ⋯ and ✓ rest at their slots and slide in from the
+                // leading side as the list returns, like the native items, in one animation.
+                .overlay {
+                    GeometryReader { host in
+                        let origin = host.frame(in: .global).origin
+                        ZStack {
+                            if showsActions && showsListPage {
+                                if drawsDoneOverHost {
+                                    LayerListDoneGlass(slotFrame: doneSlotFrame, hostOrigin: origin)
+                                        .transition(barItemTransition)
+                                }
+                                morphPanel(parts: .panel, hostOrigin: origin)
+                                    // Collapsed, the native slot under it takes the tap.
+                                    .allowsHitTesting(morphState.isExpanded)
+                                    .transition(barItemTransition)
+                            }
+                        }
+                        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.35),
+                                   value: showsListPage)
+                    }
+                    .ignoresSafeArea()
+                }
         } else {
             layerList
         }
@@ -241,11 +267,7 @@ struct WatchLayersView: View {
         }
         .overlay {
             if showsActions {
-                LayerListMorphPanel(state: morphState, isSelecting: isSelecting,
-                                    selectedLayerName: controller.selectedLayer.displayName,
-                                    onSelect: { setSelecting(true) },
-                                    onAdd: { controller.addLayer() },
-                                    onRename: renameSelectedLayer)
+                morphPanel(parts: embedsNavigation ? .backdrop : .all)
             }
         }
         .modifier(LayerListBarBackground(hostsMorph: showsActions))
@@ -263,15 +285,18 @@ struct WatchLayersView: View {
                 // Taking the cancellation slot also keeps watchOS from inserting its own ✕.
                 ToolbarItem(placement: .cancellationAction) {
                     LayerListMorphButton(state: morphState, isSelecting: isSelecting,
-                                         onCancelSelection: { setSelecting(false) })
+                                         onCancelSelection: { setSelecting(false) },
+                                         tracksFrame: showsListPage)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // Layer edits apply as they are made, so ✓ only leaves the list.
                     Button { dismiss() } label: {
                         Image(systemName: "checkmark").foregroundStyle(.green)
+                            .opacity(drawsDoneOverHost ? 0 : 1)
                     }
-                    .watchToolbarButtonStyle()
+                    .watchToolbarButtonStyle(hidesNativeChrome: drawsDoneOverHost)
                     .accessibilityLabel(L10n.text("Done"))
+                    .toolbarSlotFrame($doneSlotFrame, isTracking: showsListPage)
                 }
             }
         }
@@ -307,6 +332,33 @@ struct WatchLayersView: View {
         .navigationDestination(isPresented: $showsPaperEditor) {
             LayerSettingsView(controller: controller, layerID: nil, canvasSize: canvasSize)
         }
+    }
+
+    /// From watchOS 26 the bar's glass stretches while its page slides, so the visible ✓ is
+    /// drawn over the host (`LayerListDoneGlass`); earlier systems keep the toolbar's circle.
+    private var drawsDoneOverHost: Bool {
+        guard embedsNavigation else { return false }
+        if #available(watchOS 26, *) { return true }
+        return false
+    }
+
+    /// The native bar items travel about 25 pt toward the trailing side as the list returns
+    /// and back as a page covers it; ⋯ and ✓ over the host do the same while fading.
+    private var barItemTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .offset(x: layoutDirection == .rightToLeft ? 25 : -25).combined(with: .opacity)
+    }
+
+    /// The list is the stack's visible page: no layer's or the paper's settings are pushed.
+    private var showsListPage: Bool { editingLayer == nil && !showsPaperEditor }
+
+    private func morphPanel(parts: LayerListMorphPanel.Parts, hostOrigin: CGPoint? = nil) -> some View {
+        LayerListMorphPanel(state: morphState, isSelecting: isSelecting,
+                            selectedLayerName: controller.selectedLayer.displayName,
+                            onSelect: { setSelecting(true) },
+                            onAdd: { controller.addLayer() },
+                            onRename: renameSelectedLayer,
+                            parts: parts, hostOrigin: hostOrigin)
     }
 
     /// The new layer while the lesson asks to hold it and nothing touches the list.
