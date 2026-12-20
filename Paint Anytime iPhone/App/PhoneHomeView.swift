@@ -173,15 +173,16 @@ struct PhoneHomeView: View {
                     PhotoshopImportProgressView(status: photoshopImport)
                         .padding(.bottom, container.safeAreaInsets.bottom + 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if photoInbox.isReceiving, !photoInbox.images.isEmpty {
-                    PhoneWatchReceivingIndicator()
+                } else if photoInbox.isReceiving || !photoInbox.sending.isEmpty {
+                    PhoneWatchReceivingIndicator(sending: photoInbox.sending)
                         .padding(.bottom, container.safeAreaInsets.bottom + 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoshopImport != nil)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoInbox.isReceiving)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3),
+                       value: photoInbox.isReceiving || !photoInbox.sending.isEmpty)
             .refreshable { photoInbox.synchronize() }
             .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg]) { result in
                 switch result {
@@ -291,17 +292,13 @@ struct PhoneHomeView: View {
                 ScrollViewReader { scrollProxy in
                 ZStack {
                 ScrollView {
-                    if photoInbox.images.isEmpty, !photoInbox.hasLoaded || photoInbox.isReceiving {
-                        // Not listed yet, or the first drawings are still arriving.
-                        VStack(spacing: 16) {
-                            ProgressView()
-                            if photoInbox.isReceiving {
-                                Text("Receiving drawings from Apple Watch…")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 120)
+                    if photoInbox.images.isEmpty,
+                       !photoInbox.hasLoaded || photoInbox.isReceiving || !photoInbox.sending.isEmpty {
+                        // Not listed yet, or the first drawings are on their way; the
+                        // indicator at the bottom says what is coming.
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 120)
                     } else if photoInbox.images.isEmpty {
                         PhoneGalleryEmptyState { photoInbox.synchronize() }
                     } else {

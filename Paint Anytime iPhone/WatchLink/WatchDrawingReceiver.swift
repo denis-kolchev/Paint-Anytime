@@ -1,5 +1,6 @@
 import Foundation
 import os
+import UIKit
 import WatchConnectivity
 
 @MainActor
@@ -13,6 +14,9 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
                                                        qos: .userInitiated)
     /// Staged drawings not yet in the gallery; the gallery shows that it is receiving.
     nonisolated private let stagedCount = OSAllocatedUnfairLock(initialState: 0)
+    private var sending = WatchSendingState()
+    private var onSendingChange: (@MainActor (WatchSendingState) -> Void)?
+    private var progressPolling: Task<Void, Never>?
 
     init(store: any IncomingDrawingStoring) {
         self.store = store
@@ -38,6 +42,79 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
         onChange(stagedCount.withLock { $0 } > 0)
     }
 
+    func observeSending(_ onChange: @escaping @MainActor (WatchSendingState) -> Void) {
+        onSendingChange = onChange
+        onChange(sending)
+    }
+
+    /// The watch's list of drawings it is sending. A watch app without it sends no key.
+    private func receiveSending(_ context: [String: Any]) {
+        guard let names = context[DrawingSendProtocol.sendingKey] as? [String] else { return }
+        let stamp = context[DrawingSendProtocol.stampKey] as? Double ?? 0
+        let isFresh = Date().timeIntervalSince1970 - stamp < DrawingSendProtocol.staleAfter
+        var state = sending
+        state.names = isFresh ? names.filter(Self.isGalleryImageName) : []
+        state.previews = (context[DrawingSendProtocol.previewsKey] as? [String: Data] ?? [:])
+            .filter { state.names.contains($0.key) }
+        state.progress = state.progress.filter { state.names.contains($0.key) }
+        updateSending(state)
+    }
+
+    /// The watch's reply to a progress request: its current list and how far each has got.
+    private func receiveProgress(names: [String]?, progress: [String: Double]?) {
+        var state = sending
+        if let names {
+            state.names = names.filter(Self.isGalleryImageName)
+            state.previews = state.previews.filter { state.names.contains($0.key) }
+        }
+        if let progress { state.progress = progress.filter { state.names.contains($0.key) } }
+        else { state.progress = state.progress.filter { state.names.contains($0.key) } }
+        updateSending(state)
+    }
+
+    /// The drawing's image is in the gallery: the watch sends it last, so nothing of it is left.
+    private func arrived(_ imageName: String) {
+        guard sending.names.contains(imageName) else { return }
+        var state = sending
+        state.names.removeAll { $0 == imageName }
+        state.previews[imageName] = nil
+        state.progress[imageName] = nil
+        updateSending(state)
+    }
+
+    private func updateSending(_ state: WatchSendingState) {
+        guard state != sending else { return }
+        sending = state
+        onSendingChange?(state)
+        pollProgressIfNeeded()
+    }
+
+    /// Asks the watch twice a second while drawings are coming and the app is in front. The
+    /// watch app must be reachable; otherwise the gallery shows them as waiting.
+    private func pollProgressIfNeeded() {
+        guard !sending.isEmpty, progressPolling == nil else { return }
+        progressPolling = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, !self.sending.isEmpty else { break }
+                let session = WCSession.default
+                if session.activationState == .activated, session.isReachable,
+                   UIApplication.shared.applicationState == .active {
+                    session.sendMessage([DrawingSendProtocol.progressRequestKey: true], replyHandler: { [weak self] reply in
+                        let names = reply[DrawingSendProtocol.sendingKey] as? [String]
+                        let progress = reply[DrawingSendProtocol.progressKey] as? [String: Double]
+                        Task { @MainActor in self?.receiveProgress(names: names, progress: progress) }
+                    }, errorHandler: nil)
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            self?.progressPolling = nil
+        }
+    }
+
+    nonisolated private static func isGalleryImageName(_ name: String) -> Bool {
+        URL(fileURLWithPath: name).lastPathComponent == name && name.lowercased().hasSuffix(".png")
+    }
+
     nonisolated private func process(_ staged: URL, in gallery: IncomingDrawingStore) {
         let first = stagedCount.withLock { count -> Bool in
             count += 1
@@ -47,8 +124,10 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
         processing.async { [self] in
             let result = Result { try autoreleasepool { try gallery.receiveStaged(staged) } }
             stagedCount.withLock { $0 -= 1 }
+            let name = staged.lastPathComponent
             Task { @MainActor in
                 onReceive?(result)
+                if case .success = result, Self.isGalleryImageName(name) { arrived(name) }
                 reportReceiving()
             }
         }
@@ -81,6 +160,7 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
                 receiveLanguage(session.receivedApplicationContext)
                 receiveDeletions(session.receivedApplicationContext)
                 receiveFavorites(session.receivedApplicationContext)
+                receiveSending(session.receivedApplicationContext)
                 requestSync()
                 // Once per launch, in case the watch app was reinstalled meanwhile.
                 PhoneSketchAssist.shared.publishAvailability(force: true)
@@ -118,6 +198,7 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
             receiveLanguage(applicationContext)
             receiveDeletions(applicationContext)
             receiveFavorites(applicationContext)
+            receiveSending(applicationContext)
         }
     }
 
