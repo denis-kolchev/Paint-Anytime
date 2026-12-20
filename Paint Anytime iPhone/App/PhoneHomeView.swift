@@ -15,6 +15,8 @@ struct PhoneHomeView: View {
     @State private var previewCache = PhoneGalleryPreviewCache()
     @State private var zoom = PhoneGalleryZoomController()
     @State private var imageLayout = GalleryImageLayout()
+    /// Modification dates of the listed drawings, to tell an added drawing from a rewritten one.
+    @State private var imageDates: [URL: Date] = [:]
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
     @State private var galleryHeaderBottom: CGFloat = 0
@@ -91,13 +93,21 @@ struct PhoneHomeView: View {
                 if let selectedDrawing, !images.contains(selectedDrawing) {
                     self.selectedDrawing = nil
                 }
-                imageLayout = GalleryImageLayout(images: images)
+                // A sync can rewrite a file under the same URL: only then is everything
+                // decoded again. Drawings arriving from the watch keep the tiles already shown.
+                let dates = Self.modificationDates(of: images)
+                let rewritten = images.contains { url in
+                    imageDates[url].map { $0 != dates[url] } ?? false
+                }
+                imageDates = dates
+                imageLayout = GalleryImageLayout(images: images, reusing: rewritten ? nil : imageLayout)
                 // Low-res snapshots fill tiles until sharp previews decode.
-                // A sync can rewrite a file under the same URL, so recheck dates.
                 GalleryPreviewStore.shared.prepare(urls: images, displayScale: displayScale,
-                                                   delay: .zero, revalidate: true)
-                previewCache.invalidate()
-                previewCache = PhoneGalleryPreviewCache()
+                                                   delay: .zero, revalidate: rewritten)
+                if rewritten {
+                    previewCache.invalidate()
+                    previewCache = PhoneGalleryPreviewCache()
+                }
                 if zoom.pinchTarget != nil, images != zoom.zoomSnapshot { resetGalleryZoom() }
                 previewCache.preparationPaused = zoom.pinchTarget != nil
             }
@@ -163,9 +173,15 @@ struct PhoneHomeView: View {
                     PhotoshopImportProgressView(status: photoshopImport)
                         .padding(.bottom, container.safeAreaInsets.bottom + 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if photoInbox.isReceiving, !photoInbox.images.isEmpty {
+                    PhoneWatchReceivingIndicator()
+                        .padding(.bottom, container.safeAreaInsets.bottom + 12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .allowsHitTesting(false)
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoshopImport != nil)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoInbox.isReceiving)
             .refreshable { photoInbox.synchronize() }
             .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg]) { result in
                 switch result {
@@ -275,7 +291,18 @@ struct PhoneHomeView: View {
                 ScrollViewReader { scrollProxy in
                 ZStack {
                 ScrollView {
-                    if photoInbox.images.isEmpty {
+                    if photoInbox.images.isEmpty, !photoInbox.hasLoaded || photoInbox.isReceiving {
+                        // Not listed yet, or the first drawings are still arriving.
+                        VStack(spacing: 16) {
+                            ProgressView()
+                            if photoInbox.isReceiving {
+                                Text("Receiving drawings from Apple Watch…")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 120)
+                    } else if photoInbox.images.isEmpty {
                         PhoneGalleryEmptyState { photoInbox.synchronize() }
                     } else {
                         PhoneGalleryGrid(
@@ -530,6 +557,15 @@ struct PhoneHomeView: View {
                 .queryItems?.first(where: { $0.name == "artwork" })?.value,
               let drawing = photoInbox.images.first(where: { $0.lastPathComponent == name }) else { return }
         if showsBookLayout { selectedDrawing = drawing } else { navigationPath = [drawing] }
+    }
+
+    /// One stat per drawing, without opening the files.
+    private static func modificationDates(of images: [URL]) -> [URL: Date] {
+        var dates: [URL: Date] = [:]
+        for url in images {
+            dates[url] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        return dates
     }
 
     private func openSettings() {

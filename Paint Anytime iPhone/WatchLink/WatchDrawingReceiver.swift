@@ -1,10 +1,18 @@
 import Foundation
+import os
 import WatchConnectivity
 
 @MainActor
 final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDelegate {
     nonisolated private let store: any IncomingDrawingStoring
     private var onReceive: (@MainActor (Result<Void, Error>) -> Void)?
+    private var onReceivingChange: (@MainActor (Bool) -> Void)?
+    /// Received drawings are parsed and written here, one at a time and in arrival order,
+    /// so the WatchConnectivity queue only moves files and stays free for the next one.
+    nonisolated private let processing = DispatchQueue(label: "PaintAnytime.watchDrawingProcessing",
+                                                       qos: .userInitiated)
+    /// Staged drawings not yet in the gallery; the gallery shows that it is receiving.
+    nonisolated private let stagedCount = OSAllocatedUnfairLock(initialState: 0)
 
     init(store: any IncomingDrawingStoring) {
         self.store = store
@@ -13,10 +21,42 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
 
     func start(onReceive: @escaping @MainActor (Result<Void, Error>) -> Void) {
         self.onReceive = onReceive
+        // Drawings staged before the app quit go first, ahead of anything new.
+        if let gallery = store as? IncomingDrawingStore {
+            do {
+                for staged in try gallery.stagedFiles() { process(staged, in: gallery) }
+            } catch { onReceive(.failure(error)) }
+        }
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         session.delegate = self
         session.activate()
+    }
+
+    func observeReceiving(_ onChange: @escaping @MainActor (Bool) -> Void) {
+        onReceivingChange = onChange
+        onChange(stagedCount.withLock { $0 } > 0)
+    }
+
+    nonisolated private func process(_ staged: URL, in gallery: IncomingDrawingStore) {
+        let first = stagedCount.withLock { count -> Bool in
+            count += 1
+            return count == 1
+        }
+        if first { Task { @MainActor in reportReceiving() } }
+        processing.async { [self] in
+            let result = Result { try autoreleasepool { try gallery.receiveStaged(staged) } }
+            stagedCount.withLock { $0 -= 1 }
+            Task { @MainActor in
+                onReceive?(result)
+                reportReceiving()
+            }
+        }
+    }
+
+    /// Reads the live count, so reports that arrive out of order still end correct.
+    private func reportReceiving() {
+        onReceivingChange?(stagedCount.withLock { $0 } > 0)
     }
 
     func requestSync() {
@@ -142,11 +182,13 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
             }
             return
         }
-        let result = Result {
-            if let gallery = store as? IncomingDrawingStore, let name = file.metadata?["drawingName"] as? String {
-                try gallery.receive(file.fileURL, name: name)
-            } else { try store.receive(file.fileURL) }
+        if let gallery = store as? IncomingDrawingStore, let name = file.metadata?["drawingName"] as? String {
+            // Only a move here; parsing a large project takes seconds and runs on `processing`.
+            do { process(try gallery.stage(file.fileURL, name: name), in: gallery) }
+            catch { Task { @MainActor in onReceive?(.failure(error)) } }
+            return
         }
+        let result = Result { try store.receive(file.fileURL) }
         Task { @MainActor in onReceive?(result) }
     }
 }

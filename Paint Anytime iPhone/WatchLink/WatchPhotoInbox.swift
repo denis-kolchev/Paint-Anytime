@@ -5,21 +5,29 @@ import Foundation
 protocol WatchDrawingReceiving {
     func start(onReceive: @escaping @MainActor (Result<Void, Error>) -> Void)
     func requestSync()
+    /// Reports whether drawings from the watch are still being added to the gallery.
+    func observeReceiving(_ onChange: @escaping @MainActor (Bool) -> Void)
 }
 
 extension WatchDrawingReceiving {
     func requestSync() {}
+    func observeReceiving(_ onChange: @escaping @MainActor (Bool) -> Void) {}
 }
 
 @MainActor
 final class WatchPhotoInbox: ObservableObject {
     @Published private(set) var images: [URL] = []
+    /// False until the gallery is first listed, so an empty list then means "not read yet".
+    @Published private(set) var hasLoaded = false
+    /// Drawings from the watch are arriving and not all in the gallery yet.
+    @Published private(set) var isReceiving = false
     @Published private(set) var isSaving = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var savedToPhotos = false
     @Published private(set) var photoPermissionRequiresSettings = false
 
     private var hasStarted = false
+    private var receivingEnd: Task<Void, Never>?
 
     private let store: any IncomingDrawingStoring
     private let writer: any PhotoLibraryWriting
@@ -45,11 +53,30 @@ final class WatchPhotoInbox: ObservableObject {
         guard !hasStarted else { return }
         hasStarted = true
         refresh()
+        receiver.observeReceiving { [weak self] receiving in self?.receivingChanged(receiving) }
         receiver.start { [weak self] result in
             switch result {
             case .success: self?.refresh()
             case .failure(let error): self?.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    /// The watch sends drawings one after another, so the indicator waits a moment before
+    /// hiding: the next file usually arrives within it.
+    private func receivingChanged(_ receiving: Bool) {
+        receivingEnd?.cancel()
+        receivingEnd = nil
+        if receiving {
+            if !isReceiving { isReceiving = true }
+            return
+        }
+        guard isReceiving else { return }
+        receivingEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let self else { return }
+            self.isReceiving = false
+            self.receivingEnd = nil
         }
     }
 
@@ -93,6 +120,7 @@ final class WatchPhotoInbox: ObservableObject {
             images = (received + samples).sorted(by: DebugGallerySamples.orderedBefore)
         }
         catch { errorMessage = error.localizedDescription }
+        if !hasLoaded { hasLoaded = true }
         photoPermissionRequiresSettings = writer.permissionRequiresSettings
         onRefresh()
     }
