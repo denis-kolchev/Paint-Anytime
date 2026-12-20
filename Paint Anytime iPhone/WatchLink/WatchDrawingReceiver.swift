@@ -167,11 +167,10 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
             }
         }
     }
-    /// Adopts the language chosen on the watch; the app root observes this default.
+    /// Adopts the language chosen on the watch and passes it on to the iPad through iCloud.
     private func receiveLanguage(_ context: [String: Any]) {
-        guard let code = context[AppLanguage.contextKey] as? String, AppLanguage.isSupported(code),
-              UserDefaults.standard.string(forKey: AppLanguage.storageKey) != code else { return }
-        UserDefaults.standard.set(code, forKey: AppLanguage.storageKey)
+        guard let code = context[AppLanguage.contextKey] as? String else { return }
+        LanguageCloudSync.shared.receiveFromWatch(code)
     }
 
     private func receiveDeletions(_ context: [String: Any]) {

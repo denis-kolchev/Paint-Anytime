@@ -8,10 +8,8 @@ struct PhoneHomeView: View {
     @ObservedObject var photoInbox: WatchPhotoInbox
 
     @AppStorage("phoneGalleryColumnCount") private var storedColumnCount = 5
-    #if DEBUG
-    /// The app root follows this default; the watch overwrites it when it shares its language.
-    @AppStorage(AppLanguage.storageKey) private var debugLanguageCode = AppLanguage.defaultCode
-    #endif
+    /// The app root follows this default; the watch and the iPad share changes to it.
+    @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
     @State private var previewCache = PhoneGalleryPreviewCache()
     @State private var zoom = PhoneGalleryZoomController()
     @State private var imageLayout = GalleryImageLayout()
@@ -450,6 +448,9 @@ struct PhoneHomeView: View {
             isPreparingPhoto: preparingPhoto,
             isImportingProject: photoshopImport != nil)
         if isTestFlight { menu.developerNote = { showsDeveloperNote = true } }
+        menu.language = Binding(
+            get: { AppLanguage.resolvedSavedCode(languageCode, preferences: Locale.preferredLanguages) },
+            set: { LanguageCloudSync.shared.choose($0) })
         #if DEBUG
         // Sorted 1, 3, 5: zooming in moves to fewer columns.
         let options = columnOptions.sorted()
@@ -460,9 +461,6 @@ struct PhoneHomeView: View {
         }
         // Shows the review request now, without the days-of-use condition.
         menu.requestReview = { requestReview() }
-        menu.language = Binding(
-            get: { AppLanguage.resolvedSavedCode(debugLanguageCode, preferences: Locale.preferredLanguages) },
-            set: { debugLanguageCode = $0 })
         #endif
         return menu
     }

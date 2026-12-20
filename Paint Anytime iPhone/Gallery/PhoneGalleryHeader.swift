@@ -167,7 +167,7 @@ struct PhoneGalleryMoreMenu: View {
     var developerNote: (() -> Void)?
     /// Debug builds only: shows the App Store review request at once. Nil hides it.
     var requestReview: (() -> Void)?
-    /// Debug builds only: the in-app language, normally taken from the watch. Nil hides it.
+    /// The in-app language, also taken from the watch and shared with the iPad. Nil hides it.
     var language: Binding<String>?
 
     /// Room the header keeps free beside the title for the bar button.
@@ -212,6 +212,7 @@ struct PhoneGalleryMoreMenu: View {
                 }
             }
             if let language {
+                Divider()
                 Menu {
                     Picker(selection: language) {
                         ForEach(AppLanguage.displayOrder) { option in
