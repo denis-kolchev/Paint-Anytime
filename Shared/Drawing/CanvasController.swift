@@ -230,6 +230,16 @@ final class CanvasController: ObservableObject {
         editLayers { edit(&$0.layers[index]) }
     }
 
+    /// Applies `edit` to every layer in `ids` as one undo step.
+    func updateLayers(_ ids: Set<UUID>, _ edit: (inout CanvasLayer) -> Void) {
+        guard document.layers.contains(where: { ids.contains($0.id) }) else { return }
+        editLayers { document in
+            for index in document.layers.indices where ids.contains(document.layers[index].id) {
+                edit(&document.layers[index])
+            }
+        }
+    }
+
     /// A complete selection drag is one undoable edit, independent of preview frames.
     func replaceLayerStrokes(_ strokes: [Stroke], in layerID: UUID, animatesClear: Bool = false) {
         guard let index = document.layers.firstIndex(where: { $0.id == layerID }),

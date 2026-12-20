@@ -253,6 +253,11 @@ struct WatchLayersView: View {
                     LayerSelectionActions(
                         selectedCount: selectedLayerIDs.count,
                         layerCount: controller.document.layers.count,
+                        hidesLayers: selectedLayersHaveVisible,
+                        canClip: !selectedClippableIDs.isEmpty,
+                        releasesClipping: selectedLayersAllClipped,
+                        onToggleVisibility: toggleSelectedVisibility,
+                        onToggleClipping: toggleSelectedClipping,
                         onDuplicate: {
                             controller.duplicateLayers(selectedLayerIDs)
                             setSelecting(false)
@@ -394,7 +399,9 @@ struct WatchLayersView: View {
             if let onEditLayer { onEditLayer(layer.id) } else { editingLayer = layer.id }
         }, tutorial: controller.selectedLayer.id == layer.id ? tutorial : .inactive,
            isMember: isSelecting ? selectedLayerIDs.contains(layer.id) : nil) {
+            // Hidden layers are dimmed, so hiding from selection mode shows at once.
             LayerThumbnail(layer: layer, canvasSize: canvasSize)
+                .opacity(layer.isVisible ? 1 : 0.35)
         }
         .accessibilityAddTraits(isHighlighted(layer.id) ? [.isSelected] : [])
         .accessibilityAction(named: Text(L10n.text("Move up"))) { move(layer.id, up: true) }
@@ -454,6 +461,7 @@ struct WatchLayersView: View {
         guard canClip(id) else { return }
         let clips = !isClipped(id)
         controller.updateLayer(id) { $0.clipsToLayerBelow = clips }
+        NewFeature.clippingMask.markSeen()
     }
 
     /// The arrow fades in as an unclipped card uncovers the indent, and out as a clipped one leaves it.
@@ -706,6 +714,40 @@ struct WatchLayersView: View {
 
     private func toggleSelection(_ id: UUID) {
         if selectedLayerIDs.contains(id) { selectedLayerIDs.remove(id) } else { selectedLayerIDs.insert(id) }
+    }
+
+    private var selectedLayersHaveVisible: Bool {
+        controller.document.layers.contains { selectedLayerIDs.contains($0.id) && $0.isVisible }
+    }
+
+    /// Selected layers with a layer below: the bottom layer has nothing to clip to.
+    private var selectedClippableIDs: Set<UUID> {
+        Set(controller.document.layers.dropFirst().map(\.id).filter(selectedLayerIDs.contains))
+    }
+
+    private var selectedLayersAllClipped: Bool {
+        let ids = selectedClippableIDs
+        return !ids.isEmpty && controller.document.layers.indices.allSatisfy {
+            !ids.contains(controller.document.layers[$0].id) || controller.document.isClipped(at: $0)
+        }
+    }
+
+    /// Hides the selected layers if any of them is visible, otherwise shows them all.
+    /// Selection mode stays, so the result can be seen and switched back.
+    private func toggleSelectedVisibility() {
+        let visible = !selectedLayersHaveVisible
+        controller.updateLayers(selectedLayerIDs) { $0.isVisible = visible }
+    }
+
+    /// Clips every clippable selected layer to the layer below, or releases them all when
+    /// they are all clipped already. Selection mode stays, as for visibility.
+    private func toggleSelectedClipping() {
+        let ids = selectedClippableIDs
+        guard !ids.isEmpty else { return }
+        let clips = !selectedLayersAllClipped
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            controller.updateLayers(ids) { $0.clipsToLayerBelow = clips }
+        }
     }
 
     /// Joins the selected layers' strokes into one layer (`LayerMerge`), as moving them would.

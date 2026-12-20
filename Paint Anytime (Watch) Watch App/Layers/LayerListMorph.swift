@@ -198,7 +198,8 @@ struct LayerListMorphPanel: View {
                 row("xmark", label: "Close", action: collapse)
                     .accessibilityHidden(true)
                 row("checkmark.circle", label: "Select",
-                    isNew: NewFeature.layerSelection.isNew(in: seenNewFeatures)) {
+                    // Selection's panel holds new buttons of its own.
+                    isNew: NewFeature.anyNew(NewFeature.layerSelectionPanel, in: seenNewFeatures)) {
                     NewFeature.layerSelection.markSeen()
                     collapse()
                     onSelect()
@@ -223,8 +224,9 @@ struct LayerListMorphPanel: View {
         } collapsed: {
             icon(isSelecting ? "xmark" : "ellipsis")
                 .contentTransition(.symbolEffect(.replace))
-                // Select and Rename inside are new.
-                .newFeatureMark(!isSelecting && NewFeature.anyNew([.layerSelection, .layerRename], in: seenNewFeatures))
+                // Select (with the new buttons of its panel) and Rename inside are new.
+                .newFeatureMark(!isSelecting && NewFeature.anyNew(NewFeature.layerSelectionPanel + [.layerRename],
+                                                                   in: seenNewFeatures))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

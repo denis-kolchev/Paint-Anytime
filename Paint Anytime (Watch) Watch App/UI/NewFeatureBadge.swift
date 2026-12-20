@@ -9,10 +9,19 @@ enum NewFeature: String, CaseIterable {
     case text
     /// More → Canvas → Canvas editor → the Free camera card.
     case freeCameraLayout
-    /// Layers → ⋯ → Select: duplicate, merge and delete several layers.
+    /// Layers → ⋯ → Select: picking several layers. Its panel's buttons are features of
+    /// their own, so they stay gold after selection mode is first opened; Delete is not new.
     case layerSelection
+    /// Layers → ⋯ → Select → the eye: hide or show the selected layers.
+    case layerGroupVisibility
+    /// Layers → ⋯ → Select → Duplicate.
+    case layerDuplicate
+    /// Layers → ⋯ → Select → Merge.
+    case layerMerge
     /// Layers → ⋯ → Rename.
     case layerRename
+    /// Layers → swipe a card sideways, or ⋯ → Select → the mask button: clipping mask.
+    case clippingMask
     /// Gallery → photo → bottom ⋯ → Timelapse.
     case galleryTimelapse
     /// Gallery → photo → top ✎ → Rename.
@@ -34,6 +43,11 @@ enum NewFeature: String, CaseIterable {
     func isNew(in seen: String) -> Bool {
         Self.isReleaseCurrent && !seen.split(separator: ",").contains { $0 == rawValue }
     }
+
+    /// Layers → ⋯ → Select and the new buttons of its panel.
+    static let layerSelectionPanel: [NewFeature] = [
+        .layerSelection, .layerGroupVisibility, .clippingMask, .layerDuplicate, .layerMerge,
+    ]
 
     static func anyNew(_ features: [NewFeature], in seen: String) -> Bool {
         features.contains { $0.isNew(in: seen) }
