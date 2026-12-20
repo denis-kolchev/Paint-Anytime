@@ -40,8 +40,9 @@ extension View {
     /// Reports where a toolbar slot rests, for a control drawn over the navigation host.
     /// On a push or pop the stack slides the slot with its page, laying it out anew on every
     /// frame (first at the bar's top-leading corner); following that was laggy and ended off
-    /// the mark. So only a frame the slot keeps for 150 ms counts, and none while `isTracking`
-    /// is false (a pushed page parks the list's bar off screen). The control slides in itself.
+    /// the mark. So only a frame the slot keeps for 150 ms counts, none while `isTracking` is
+    /// false (a pushed page parks the list's bar off screen), and none until the slide back
+    /// is over. The control slides in itself.
     func toolbarSlotFrame(_ frame: Binding<CGRect?>, isTracking: Bool = true) -> some View {
         modifier(ToolbarSlotFrameReader(frame: frame, isTracking: isTracking))
     }
@@ -51,6 +52,12 @@ private struct ToolbarSlotFrameReader: ViewModifier {
     @Binding var frame: CGRect?
     let isTracking: Bool
     @State private var measuredFrame: CGRect?
+    /// When the list last became the top page. A watch reports the sliding slot only now and
+    /// then, so one report can rest 150 ms short of the end; taken as settled, ⋯ and ✓ stopped
+    /// beside their place and jumped once the last report came. Nothing counts until the
+    /// stack's slide is surely over.
+    @State private var trackingSince = Date.distantPast
+    private static let transitionDuration: TimeInterval = 0.7
 
     func body(content: Content) -> some View {
         content
@@ -58,7 +65,11 @@ private struct ToolbarSlotFrameReader: ViewModifier {
                 geometry.frame(in: .global)
             } action: { newFrame in
                 guard !newFrame.isEmpty else { return }
+                NSLog("DBGSLOT measured %@ tracking %d", "\(newFrame)", isTracking ? 1 : 0) // DBGSLOT
                 measuredFrame = newFrame
+            }
+            .onChange(of: isTracking) { _, isTracking in
+                if isTracking { trackingSince = .now }
             }
             .task(id: TrackedFrame(frame: measuredFrame, isTracking: isTracking)) {
                 guard isTracking, let measuredFrame, measuredFrame != frame else { return }
@@ -66,7 +77,14 @@ private struct ToolbarSlotFrameReader: ViewModifier {
                 if frame != nil {
                     try? await Task.sleep(for: .milliseconds(150))
                     guard !Task.isCancelled else { return }
+                    let remaining = trackingSince.addingTimeInterval(Self.transitionDuration)
+                        .timeIntervalSinceNow
+                    if remaining > 0 {
+                        try? await Task.sleep(for: .seconds(remaining))
+                        guard !Task.isCancelled else { return }
+                    }
                 }
+                NSLog("DBGSLOT accept %@ (was %@)", "\(measuredFrame)", "\(String(describing: frame))") // DBGSLOT
                 frame = measuredFrame
             }
     }
