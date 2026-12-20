@@ -15,6 +15,7 @@ xcrun swiftc -parse-as-library \
   "Paint Anytime (Watch) Watch App/Tutorial/TutorialResume.swift" \
   "Paint Anytime (Watch) Watch App/Tutorial/OnboardingController.swift" \
   "Paint Anytime (Watch) Watch App/UI/NewFeatureBadge.swift" \
+  "Paint Anytime (Watch) Watch App/Tutorial/WhatsNew.swift" \
   "Paint Anytime (Watch) Watch App/Tutorial/TutorialCrownPlacement.swift" \
   Tests/TutorialChecks.swift -o "$check_dir/check"
 "$check_dir/check"

@@ -16,7 +16,7 @@ final class OnboardingController: ObservableObject {
     let resumeStore: TutorialResumeStore
     /// The chapter whose saved place the requested run loads while it prepares.
     private var requestedResume: TutorialChapter?
-    private static let completionKey = "onboarding.completed.v1"
+    static let completionKey = "onboarding.completed.v1"
 
     init(defaults: UserDefaults = .standard, workspace: TutorialWorkspace? = nil) {
         self.defaults = defaults
@@ -75,6 +75,9 @@ final class OnboardingController: ObservableObject {
     func completeWelcome() {
         hasCompletedWelcome = true
         defaults.set(true, forKey: Self.completionKey)
+        // Someone who has just set the app up sees every feature for the first time:
+        // "What's New" is only for those who update from an earlier release.
+        WhatsNew.markShown(defaults: defaults)
     }
 
     /// Shows the first-launch questions again. Drawings, the open document and

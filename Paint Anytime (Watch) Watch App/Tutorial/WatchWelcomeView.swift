@@ -36,6 +36,9 @@ struct WatchWelcomeView: View {
     /// Here, not in the pages, because their forward arrow sits in this host's toolbar.
     @State private var developerNotePage = 0
     @State private var developerNoteArrowIsShown = false
+    /// "What's New" covers the editor at the first launch after an update. Decided before
+    /// the first frame; the developer's pages wait for a later launch.
+    @State private var showsWhatsNew = WhatsNew.isDue()
 
     /// The list opens first, the detected language on top. A different choice is not
     /// applied yet: the question asks in that language, and only ✓ switches the app.
@@ -95,6 +98,14 @@ struct WatchWelcomeView: View {
                         withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.6)) { showsWelcomeContent = true }
                     }
                     .onDisappear { showsWelcomeContent = false }
+                } else if showsWhatsNew {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        WatchWhatsNewView(onContinue: finishWhatsNew)
+                    }
+                    .toolbar { clockSlots() }
+                    .requestsHiddenClock(hidesClockForIris)
+                    .transition(.opacity)
                 } else if showsDeveloperNote {
                     ZStack {
                         Color.black.ignoresSafeArea()
@@ -182,6 +193,7 @@ struct WatchWelcomeView: View {
             DeveloperNote.reset()
             showsDeveloperNote = false
             developerNotePage = 0
+            showsWhatsNew = false
             tutorialCompletedLesson = false
             welcomeIsReady = false
             withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
@@ -203,6 +215,8 @@ struct WatchWelcomeView: View {
             developerNoteFollowsTutorial = await DeveloperNote.isDueAfterTutorial()
             return
         }
+        // One screen per launch: "What's New" first, the developer's pages another time.
+        guard !showsWhatsNew else { return }
         let start = ContinuousClock.now
         guard await DeveloperNote.isDue(), ContinuousClock.now - start < .seconds(1),
               onboarding.tutorialFolder == nil, !onboarding.preparesTutorial else { return }
@@ -221,6 +235,13 @@ struct WatchWelcomeView: View {
     /// The editor shows once the welcome flow, the tutorial and the developer's pages are done.
     private var showsEditor: Bool {
         onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !showsDeveloperNote
+            && !showsWhatsNew
+    }
+
+    /// Continue at the end of "What's New": the iris opens onto the editor.
+    private func finishWhatsNew() {
+        WhatsNew.markShown()
+        runThroughIris { showsWhatsNew = false }
     }
 
     /// Continue on the last developer page: the iris opens onto the editor.

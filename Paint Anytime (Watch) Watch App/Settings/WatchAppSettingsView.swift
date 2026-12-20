@@ -222,6 +222,13 @@ struct WatchAppSettingsView: View {
                 Image(systemName: "calendar.badge.plus")
             }
         }
+        // Debug builds only; not localized. The next launch shows "What's New" again,
+        // as after an update from 1.2.x.
+        Button {
+            WhatsNew.debugReset()
+        } label: {
+            Label { Text(verbatim: "What’s New: next launch") } icon: { Image(systemName: "sparkles") }
+        }
         #endif
         if RenderDebug.isEnabled {
             // Debug builds only; not localized.
