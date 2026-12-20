@@ -173,16 +173,19 @@ struct PhoneHomeView: View {
                     PhotoshopImportProgressView(status: photoshopImport)
                         .padding(.bottom, container.safeAreaInsets.bottom + 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if photoInbox.isReceiving || !photoInbox.sending.isEmpty {
-                    PhoneWatchReceivingIndicator(sending: photoInbox.sending)
-                        .padding(.bottom, container.safeAreaInsets.bottom + 12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .allowsHitTesting(false)
+                } else if watchIsSending || cloudActivity.isActive {
+                    VStack(spacing: 8) {
+                        if watchIsSending { watchIndicator }
+                        if cloudActivity.isActive { cloudIndicator }
+                    }
+                    .padding(.bottom, container.safeAreaInsets.bottom + 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoshopImport != nil)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.3),
-                       value: photoInbox.isReceiving || !photoInbox.sending.isEmpty)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: watchIsSending)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: cloudActivity.isActive)
             .refreshable { photoInbox.synchronize() }
             .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg]) { result in
                 switch result {
@@ -293,7 +296,7 @@ struct PhoneHomeView: View {
                 ZStack {
                 ScrollView {
                     if photoInbox.images.isEmpty,
-                       !photoInbox.hasLoaded || photoInbox.isReceiving || !photoInbox.sending.isEmpty {
+                       !photoInbox.hasLoaded || watchIsSending || cloudActivity.isActive {
                         // Not listed yet, or the first drawings are on their way; the
                         // indicator at the bottom says what is coming.
                         ProgressView()
@@ -554,6 +557,25 @@ struct PhoneHomeView: View {
                 .queryItems?.first(where: { $0.name == "artwork" })?.value,
               let drawing = photoInbox.images.first(where: { $0.lastPathComponent == name }) else { return }
         if showsBookLayout { selectedDrawing = drawing } else { navigationPath = [drawing] }
+    }
+
+    private var cloudActivity: CloudGalleryActivity { .shared }
+
+    private var watchIsSending: Bool { photoInbox.isReceiving || !photoInbox.sending.isEmpty }
+
+    private var watchIndicator: some View {
+        let sending = photoInbox.sending
+        return PhoneIncomingDrawingsIndicator(
+            title: sending.isEmpty ? "Receiving drawings from Apple Watch…" : "Sending from Apple Watch",
+            detail: sending.isEmpty ? nil : "Waiting for Apple Watch…",
+            state: sending, placeholderSymbol: "applewatch")
+    }
+
+    /// Mostly seen on iPad, which gets every drawing through iCloud.
+    private var cloudIndicator: some View {
+        PhoneIncomingDrawingsIndicator(
+            title: cloudActivity.incoming.isEmpty ? "Checking iCloud…" : "Receiving from iCloud",
+            state: cloudActivity.incoming, placeholderSymbol: "icloud")
     }
 
     /// One stat per drawing, without opening the files.

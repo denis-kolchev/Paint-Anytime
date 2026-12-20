@@ -20,7 +20,6 @@
 		AF1030100000000000000001 /* Shared/App/PaintDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1030100000000000000002 /* Shared/App/PaintDeepLink.swift */; };
 		AF1030200000000000000001 /* Shared/Connectivity/SketchAssistProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1030200000000000000002 /* Shared/Connectivity/SketchAssistProtocol.swift */; };
 		AF1030300000000000000001 /* Shared/Connectivity/PhotoImportProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1030300000000000000002 /* Shared/Connectivity/PhotoImportProtocol.swift */; };
-		AF10C0010000000000000001 /* Shared/Connectivity/DrawingSendProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */; };
 		AF1040000000000000000001 /* Shared/Gallery/GalleryPreviewStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1040000000000000000002 /* Shared/Gallery/GalleryPreviewStore.swift */; };
 		AF1040000000000000000003 /* Shared/Gallery/GalleryImageMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1040000000000000000004 /* Shared/Gallery/GalleryImageMetadata.swift */; };
 		AF1040000000000000000005 /* Shared/Gallery/GalleryLowResCrossfade.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1040000000000000000006 /* Shared/Gallery/GalleryLowResCrossfade.swift */; };
@@ -47,6 +46,7 @@
 		AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */; };
 		AF1070030000000000000001 /* Shared/Timelapse/TimelapsePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070030000000000000002 /* Shared/Timelapse/TimelapsePlayer.swift */; };
 		AF1080010000000000000001 /* Shared/App/DeveloperNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */; };
+		AF10C0010000000000000001 /* Shared/Connectivity/DrawingSendProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */; };
 		B20000010000000000000001 /* Preset Photos in Resources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000002 /* Preset Photos */; };
 		C30000000000000000000001 /* PaintAnytimeComplications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C30000000000000000000002 /* PaintAnytimeComplications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D40000000000000000000001 /* Shared/Gallery/GalleryWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000002 /* Shared/Gallery/GalleryWidgetStore.swift */; };
@@ -126,7 +126,6 @@
 		AF1030100000000000000002 /* Shared/App/PaintDeepLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/PaintDeepLink.swift; sourceTree = SOURCE_ROOT; };
 		AF1030200000000000000002 /* Shared/Connectivity/SketchAssistProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Connectivity/SketchAssistProtocol.swift; sourceTree = SOURCE_ROOT; };
 		AF1030300000000000000002 /* Shared/Connectivity/PhotoImportProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Connectivity/PhotoImportProtocol.swift; sourceTree = SOURCE_ROOT; };
-		AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Connectivity/DrawingSendProtocol.swift; sourceTree = SOURCE_ROOT; };
 		AF1040000000000000000002 /* Shared/Gallery/GalleryPreviewStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryPreviewStore.swift; sourceTree = SOURCE_ROOT; };
 		AF1040000000000000000004 /* Shared/Gallery/GalleryImageMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryImageMetadata.swift; sourceTree = SOURCE_ROOT; };
 		AF1040000000000000000006 /* Shared/Gallery/GalleryLowResCrossfade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryLowResCrossfade.swift; sourceTree = SOURCE_ROOT; };
@@ -153,6 +152,7 @@
 		AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseRenderer.swift; sourceTree = SOURCE_ROOT; };
 		AF1070030000000000000002 /* Shared/Timelapse/TimelapsePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapsePlayer.swift; sourceTree = SOURCE_ROOT; };
 		AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/DeveloperNote.swift; sourceTree = SOURCE_ROOT; };
+		AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Connectivity/DrawingSendProtocol.swift; sourceTree = SOURCE_ROOT; };
 		B20000020000000000000002 /* Preset Photos */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Preset Photos"; sourceTree = "<group>"; };
 		C30000000000000000000002 /* PaintAnytimeComplications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PaintAnytimeComplications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D40000000000000000000002 /* Shared/Gallery/GalleryWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryWidgetStore.swift; sourceTree = SOURCE_ROOT; };

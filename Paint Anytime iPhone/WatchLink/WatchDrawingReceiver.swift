@@ -14,8 +14,8 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
                                                        qos: .userInitiated)
     /// Staged drawings not yet in the gallery; the gallery shows that it is receiving.
     nonisolated private let stagedCount = OSAllocatedUnfairLock(initialState: 0)
-    private var sending = WatchSendingState()
-    private var onSendingChange: (@MainActor (WatchSendingState) -> Void)?
+    private var sending = IncomingDrawingsState()
+    private var onSendingChange: (@MainActor (IncomingDrawingsState) -> Void)?
     private var progressPolling: Task<Void, Never>?
 
     init(store: any IncomingDrawingStoring) {
@@ -42,7 +42,7 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
         onChange(stagedCount.withLock { $0 } > 0)
     }
 
-    func observeSending(_ onChange: @escaping @MainActor (WatchSendingState) -> Void) {
+    func observeSending(_ onChange: @escaping @MainActor (IncomingDrawingsState) -> Void) {
         onSendingChange = onChange
         onChange(sending)
     }
@@ -82,7 +82,7 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
         updateSending(state)
     }
 
-    private func updateSending(_ state: WatchSendingState) {
+    private func updateSending(_ state: IncomingDrawingsState) {
         guard state != sending else { return }
         sending = state
         onSendingChange?(state)

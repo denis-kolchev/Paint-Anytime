@@ -152,8 +152,12 @@ final class CloudGallerySync: CKSyncEngineDelegate {
             reconcile()
         case .sentRecordZoneChanges(let sent):
             await handleSent(sent, engine: syncEngine)
-        case .sentDatabaseChanges, .willFetchChanges, .willFetchRecordZoneChanges,
-             .didFetchRecordZoneChanges, .didFetchChanges, .willSendChanges, .didSendChanges:
+        case .willFetchChanges:
+            CloudGalleryActivity.shared.fetchStarted()
+        case .didFetchChanges:
+            CloudGalleryActivity.shared.fetchEnded()
+        case .sentDatabaseChanges, .willFetchRecordZoneChanges,
+             .didFetchRecordZoneChanges, .willSendChanges, .didSendChanges:
             break
         @unknown default:
             break
@@ -242,24 +246,40 @@ final class CloudGallerySync: CKSyncEngineDelegate {
                 NSLog("iCloud deletions were not applied: %@", error.localizedDescription)
             }
         }
+        if changed { onGalleryChange?() }
         if !downloads.isEmpty, let folder {
             let store = self.store
-            // Project files can be large; decode and write them off the main actor.
-            let written = await Task.detached(priority: .utility) {
-                downloads.compactMap { download -> (String, Int64)? in
+            let activity = CloudGalleryActivity.shared
+            let names = downloads.map(\.name)
+            activity.beginAdding(names)
+            defer { activity.finishAdding(names) }
+            // The asset files are already here: show what is coming before writing it.
+            for download in downloads.prefix(DrawingSendProtocol.maximumPreviews) {
+                guard let image = download.image else { continue }
+                let preview = await Task.detached(priority: .utility) {
+                    DrawingSendProtocol.previewData(of: image)
+                }.value
+                if let preview { activity.setPreview(preview, for: download.name) }
+            }
+            // One at a time, each shown as soon as it is written: project files can be large,
+            // so they are decoded and written off the main actor.
+            for download in downloads {
+                let written = await Task.detached(priority: .utility) { () -> Bool in
                     do {
                         try Self.write(download, to: store, folder: folder)
-                        return (download.name, Self.stamp(download.modified))
+                        return true
                     } catch {
                         NSLog("iCloud drawing %@ was not saved: %@", download.name, error.localizedDescription)
-                        return nil
+                        return false
                     }
+                }.value
+                activity.added(download.name)
+                if written {
+                    local.uploaded[download.name] = Self.stamp(download.modified)
+                    onGalleryChange?()
                 }
-            }.value
-            for (name, stamp) in written { local.uploaded[name] = stamp }
-            changed = changed || !written.isEmpty
+            }
         }
-        if changed { onGalleryChange?() }
     }
 
     private func handleSent(_ sent: CKSyncEngine.Event.SentRecordZoneChanges, engine: CKSyncEngine) async {

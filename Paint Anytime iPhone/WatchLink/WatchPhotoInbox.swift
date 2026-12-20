@@ -1,8 +1,8 @@
 import Combine
 import Foundation
 
-/// What the watch reports it is still sending, so the gallery can show drawings as coming.
-nonisolated struct WatchSendingState: Equatable, Sendable {
+/// Drawings on their way to the gallery, from the watch or iCloud, so it can show them as coming.
+nonisolated struct IncomingDrawingsState: Equatable, Sendable {
     /// Gallery image names, in the order the watch sends them.
     var names: [String] = []
     /// Tiny PNG previews of the first few, by name.
@@ -26,13 +26,13 @@ protocol WatchDrawingReceiving {
     /// Reports whether drawings from the watch are still being added to the gallery.
     func observeReceiving(_ onChange: @escaping @MainActor (Bool) -> Void)
     /// Reports what the watch is still sending.
-    func observeSending(_ onChange: @escaping @MainActor (WatchSendingState) -> Void)
+    func observeSending(_ onChange: @escaping @MainActor (IncomingDrawingsState) -> Void)
 }
 
 extension WatchDrawingReceiving {
     func requestSync() {}
     func observeReceiving(_ onChange: @escaping @MainActor (Bool) -> Void) {}
-    func observeSending(_ onChange: @escaping @MainActor (WatchSendingState) -> Void) {}
+    func observeSending(_ onChange: @escaping @MainActor (IncomingDrawingsState) -> Void) {}
 }
 
 @MainActor
@@ -43,7 +43,7 @@ final class WatchPhotoInbox: ObservableObject {
     /// Drawings from the watch are arriving and not all in the gallery yet.
     @Published private(set) var isReceiving = false
     /// Drawings the watch has queued and not finished sending.
-    @Published private(set) var sending = WatchSendingState()
+    @Published private(set) var sending = IncomingDrawingsState()
     @Published private(set) var isSaving = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var savedToPhotos = false
