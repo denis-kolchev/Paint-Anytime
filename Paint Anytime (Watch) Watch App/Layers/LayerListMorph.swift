@@ -65,7 +65,6 @@ private struct ToolbarSlotFrameReader: ViewModifier {
                 geometry.frame(in: .global)
             } action: { newFrame in
                 guard !newFrame.isEmpty else { return }
-                NSLog("DBGSLOT measured %@ tracking %d", "\(newFrame)", isTracking ? 1 : 0) // DBGSLOT
                 measuredFrame = newFrame
             }
             .onChange(of: isTracking) { _, isTracking in
@@ -84,7 +83,6 @@ private struct ToolbarSlotFrameReader: ViewModifier {
                         guard !Task.isCancelled else { return }
                     }
                 }
-                NSLog("DBGSLOT accept %@ (was %@)", "\(measuredFrame)", "\(String(describing: frame))") // DBGSLOT
                 frame = measuredFrame
             }
     }
