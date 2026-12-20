@@ -164,6 +164,14 @@ struct WatchAppSettingsView: View {
             } label: {
                 Label(L10n.text("Tutorial"), systemImage: "graduationcap")
             }
+            // Next to the tour: both are about what the app can do, the rest is support.
+            NavigationLink {
+                WatchWhatsNewView()
+                    // Seen here, it is not shown again at a later tap.
+                    .onAppear { WhatsNew.markShown() }
+            } label: {
+                Label(L10n.text("What’s New"), systemImage: "sparkles")
+            }
             Button(action: reportBug) {
                 Label(L10n.text("Report a bug"), systemImage: "envelope")
             }
@@ -228,6 +236,13 @@ struct WatchAppSettingsView: View {
             WhatsNew.debugReset()
         } label: {
             Label { Text(verbatim: "What’s New: next launch") } icon: { Image(systemName: "sparkles") }
+        }
+        // Debug builds only; not localized. The next tap on More, Layers or the brush editor
+        // shows "What's New", as after the welcome flow of a new install.
+        Button {
+            WhatsNew.debugResetToFirstTap()
+        } label: {
+            Label { Text(verbatim: "What’s New: next tap") } icon: { Image(systemName: "hand.tap") }
         }
         #endif
         if RenderDebug.isEnabled {

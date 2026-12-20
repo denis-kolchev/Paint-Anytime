@@ -3,8 +3,9 @@ import SwiftUI
 /// One scrolling page: a title, the release's features with a gold symbol each, a hint
 /// that new features stay gold in the menus until tried, and Continue at the end.
 /// The Digital Crown scrolls it; Continue is reached after the list, as on iPhone.
+/// Opened from Help it has no Continue: Back returns to the list.
 struct WatchWhatsNewView: View {
-    let onContinue: () -> Void
+    var onContinue: (() -> Void)? = nil
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
 
     /// Keeps the text inside the rounded corners.
@@ -30,14 +31,16 @@ struct WatchWhatsNewView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Button(action: onContinue) {
-                    Text(L10n.text("Continue"))
-                        .frame(maxWidth: .infinity)
+                if let onContinue {
+                    Button(action: onContinue) {
+                        Text(L10n.text("Continue"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .watchProminentActionButtonStyle()
+                    .tint(Color.newFeatureGold)
+                    .foregroundStyle(.black)
+                    .padding(.top, 4)
                 }
-                .watchProminentActionButtonStyle()
-                .tint(Color.newFeatureGold)
-                .foregroundStyle(.black)
-                .padding(.top, 4)
             }
             .padding(.horizontal, Self.horizontalInset)
             .padding(.bottom, 4)

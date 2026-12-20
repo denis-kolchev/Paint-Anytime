@@ -65,6 +65,10 @@ struct ContentView: View {
     @State private var layerMoveName: String?
     @State private var layerMoveID = UUID()
     @State private var showsAppSettings = false
+    /// A fresh install's "What's New", shown at the first tap on More, Layers or the brush
+    /// editor after the welcome flow, and what that tap was opening.
+    @State private var showsWhatsNew = false
+    @State private var afterWhatsNew: WhatsNewDestination?
     /// An action chosen in the More menu, run once the menu has closed.
     @State private var pendingMenuAction: CanvasQuickAction?
     /// Text confirmed in the menu's text editor, and the width of its preview; placed on the
@@ -166,6 +170,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showsLayers) {
             WatchLayersView(controller: controller, canvasSize: controller.document.size(fallback: canvasSize))
+        }
+        .fullScreenCover(isPresented: $showsWhatsNew, onDismiss: openAfterWhatsNew) {
+            WatchWhatsNewView(onContinue: { showsWhatsNew = false })
         }
         .onChange(of: showsAppSettings) { _, shows in
             // The prewarmed gallery is dropped in the sheet's onDismiss: tearing it down
@@ -526,8 +533,8 @@ struct ContentView: View {
                                   (shownCustomLayout == nil || showsCameraControls || lasso.isActive),
                               usesMorphToolbar: usesMorphToolbar, isMovingCanvas: showsCameraControls,
                               isEyedropperActive: isEyedropperActive,
-                              showsToolSettings: $showsToolSettings, showsAppSettings: $showsAppSettings,
-                              showsLayers: $showsLayers,
+                              showsToolSettings: gatedShowsToolSettings, showsAppSettings: gatedShowsAppSettings,
+                              showsLayers: gatedShowsLayers,
                               onStartLasso: { startLasso() }, onFinishLasso: finishLasso,
                               onMoveSelectionLayer: moveSelectionLayer,
                               onClearLayerMoveName: { withAnimation(.easeOut(duration: 0.2)) { layerMoveName = nil } })
@@ -661,6 +668,57 @@ struct ContentView: View {
             && controlRegions.hasCustomLayoutAnchors
     }
 
+    // MARK: - What's New at the first tap
+
+    /// The toolbar's and the morphs' way into the menu, Layers and the brush editor:
+    /// opening is held for "What's New" when it is due, closing passes straight through.
+    private var gatedShowsAppSettings: Binding<Bool> {
+        Binding(get: { showsAppSettings }, set: { shows in
+            if shows, !showsAppSettings, showsWhatsNewInstead(of: .menu) { return }
+            showsAppSettings = shows
+        })
+    }
+
+    private var gatedShowsLayers: Binding<Bool> {
+        Binding(get: { showsLayers }, set: { shows in
+            if shows, !showsLayers, showsWhatsNewInstead(of: .layers) { return }
+            showsLayers = shows
+        })
+    }
+
+    private var gatedShowsToolSettings: Binding<Bool> {
+        Binding(get: { showsToolSettings }, set: { shows in
+            if shows, !showsToolSettings, showsWhatsNewInstead(of: .toolSettings) { return }
+            showsToolSettings = shows
+        })
+    }
+
+    /// After the welcome flow of a fresh install the canvas the iris opens onto stays the
+    /// person's own; "What's New" waits for their first tap on More, Layers or the brush
+    /// editor and opens what they tapped once it closes. Not during a tutorial.
+    private func showsWhatsNewInstead(of destination: WhatsNewDestination) -> Bool {
+        guard isActive, !showsWhatsNew, menuOnboarding.tutorialFolder == nil,
+              WhatsNew.isDueOnFirstTap() else { return false }
+        controller.cancelStroke()
+        afterWhatsNew = destination
+        showsWhatsNew = true
+        return true
+    }
+
+    /// Continue, or any other way the screen closed: it counts as seen. The tapped screen
+    /// opens only now, since another presentation cannot start while this one dismisses.
+    private func openAfterWhatsNew() {
+        WhatsNew.markShown()
+        guard let destination = afterWhatsNew else { return }
+        afterWhatsNew = nil
+        switch destination {
+        case .menu: showsAppSettings = true
+        case .layers: showsLayers = true
+        case .toolSettings: showsToolSettings = true
+        case .quickAction(let action): performQuickAction(action)
+        }
+    }
+
     /// Kept out of `body` so the view stays within type-checking limits.
     private var canvasToolbar: CanvasToolbar {
         CanvasToolbar(
@@ -682,7 +740,7 @@ struct ContentView: View {
             hidesMenuControls: showsAppSettings,
             hidesCustomAnchors: showsAppSettings || quickSettings != nil,
             reduceMotion: reduceMotion,
-            showsToolSettings: $showsToolSettings, showsAppSettings: $showsAppSettings,
+            showsToolSettings: gatedShowsToolSettings, showsAppSettings: gatedShowsAppSettings,
             isEyedropperActive: $isEyedropperActive, hasEyedropperSession: $hasEyedropperSession,
             cameraSampledColor: $cameraSampledColor,
             toolSettingsCorner: toolSettingsCorner,
@@ -826,6 +884,8 @@ struct ContentView: View {
         // Native toolbar slots stay enabled; a tap with nothing to undo, redo or clear
         // gets a haptic and leaves the morph open.
         guard action.isAvailable(in: controller) else { return UnavailableActionFeedback.play() }
+        // Before the collapse: the morph is left as it was, for the action to run after "What's New".
+        if WhatsNewDestination.opens(action), showsWhatsNewInstead(of: .quickAction(action)) { return }
         // Every option except Undo, Redo, Tool settings and More collapses the morph with the
         // same spring as opening; those two screens push in, and a collapse fights that transition.
         // Save shows its overlay now and exports only after the collapse settles:

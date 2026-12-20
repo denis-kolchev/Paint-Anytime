@@ -75,9 +75,9 @@ final class OnboardingController: ObservableObject {
     func completeWelcome() {
         hasCompletedWelcome = true
         defaults.set(true, forKey: Self.completionKey)
-        // Someone who has just set the app up sees every feature for the first time:
-        // "What's New" is only for those who update from an earlier release.
-        WhatsNew.markShown(defaults: defaults)
+        // Not over the canvas the iris opens onto: "What's New" waits for the first tap
+        // on More, Layers or the brush editor.
+        WhatsNew.deferToFirstTap(defaults: defaults)
     }
 
     /// Shows the first-launch questions again. Drawings, the open document and
@@ -88,6 +88,7 @@ final class OnboardingController: ObservableObject {
         hasCompletedWelcome = false
         defaults.set(false, forKey: Self.completionKey)
         NewFeature.resetAll(defaults: defaults)
+        WhatsNew.resetForNewInstall(defaults: defaults)
     }
 
     func completeChapter(_ chapter: TutorialChapter) {
