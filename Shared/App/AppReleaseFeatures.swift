@@ -17,6 +17,8 @@ struct AppReleaseFeatures {
     var showsSketchAssist: Bool { includesVersion12Tools }
     /// The paper's frame over every layer (More → Canvas → Frame).
     var showsCanvasFrame: Bool { includesVersion14Tools }
+    /// Alternate color-grid layout in the watch brush editor, deferred to 1.4.
+    var showsBrushEditorColorGrid: Bool { includesVersion14Tools }
     let showsPhotoTransferControls: Bool
 
     init(version: String) {

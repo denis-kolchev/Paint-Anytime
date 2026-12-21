@@ -78,13 +78,16 @@ struct WatchToolSettingsView: View {
     /// The Color page shows every color in a grid under a shrunken preview. Remembered,
     /// so whoever prefers the grid gets it on the next opening too.
     @AppStorage("watch.settings.colorGridExpanded") private var colorGridExpanded = false
-    private var showsColorGrid: Bool { colorGridExpanded && selection == .color && !tutorial.isActive }
+    private var allowsColorGrid: Bool {
+        AppReleaseFeatures.current.showsBrushEditorColorGrid && !tutorial.isActive
+    }
+    private var showsColorGrid: Bool { allowsColorGrid && colorGridExpanded && selection == .color }
     private var gridAnimation: Animation? {
         reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86)
     }
 
     private func setColorGridExpanded(_ expanded: Bool) {
-        guard !tutorial.isActive, colorGridExpanded != expanded else { return }
+        guard allowsColorGrid, colorGridExpanded != expanded else { return }
         WKInterfaceDevice.current().play(.click)
         withAnimation(gridAnimation) { colorGridExpanded = expanded }
         crownFocused = true
@@ -433,7 +436,7 @@ struct WatchToolSettingsView: View {
                                                 showsNavigationHints: !tutorial.isActive,
                                                 includesAddButton: includesAddColor,
                                                 tutorial: tutorial,
-                                                reservedBottomHeight: tutorial.isActive ? 0 : colorGridToggleSize + 2) { index in
+                                                reservedBottomHeight: allowsColorGrid ? colorGridToggleSize + 2 : 0) { index in
                                     guard tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue) else { return }
                                     tutorial.activity()
                                     selectColor(index)
@@ -501,7 +504,7 @@ struct WatchToolSettingsView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if selection == .color && !tutorial.isActive {
+                if selection == .color && allowsColorGrid {
                     colorGridToggle
                         .transition(.opacity)
                 }
@@ -607,7 +610,7 @@ struct WatchToolSettingsView: View {
                     guard !showsInformation, !showsPaletteCover else { return }
                     guard abs(value.translation.width) > abs(value.translation.height) else {
                         // Swiping up on the Color page trades the viewport for every color.
-                        if value.translation.height < -30, selection == .color, !colorGridExpanded {
+                        if allowsColorGrid, value.translation.height < -30, selection == .color, !colorGridExpanded {
                             setColorGridExpanded(true)
                         }
                         return
