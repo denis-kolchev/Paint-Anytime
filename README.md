@@ -203,133 +203,164 @@
 
 ## Description
 
-Paint Anytime is for anyone who wants to draw anywhere, anytime. A vector canvas with no loss of quality, 8 brushes, layers, lasso, perspective guides and shape recognition — and Apple Intelligence turns your sketch into a detailed artwork.
+Paint Anytime is for anyone who wants to draw anywhere, anytime, right on Apple Watch. A vector canvas with no loss of quality, 8 brushes, layers, text, lasso, perspective guides and shape recognition. Replay every drawing as a timelapse, and let Apple Intelligence turn your sketch into a detailed artwork.
 
 It suits both first-time artists and those who draw every day: the interactive tutorial covers the basics in a couple of minutes, and the advanced tools will be waiting whenever you're ready.
 
 ## Features
 
-### BRUSHES AND TOOLS
-* 8 brushes familiar from the Apple ecosystem — each with its own behavior
-* Adjust color, sensitivity and opacity
-* Tilt angle for the reed pen
-* Blur brush: strength, width and radius
-* An eraser that works pixel by pixel or removes whole objects
-* 14 color blending modes for strokes
-* Shared width, density and color across all tools — if you like
+### Brushes and tools
 
-### COLOR AND PALETTES
-* Color wheel, eyedropper, HSB and RGB
-* Your own palettes: add, delete and reorder colors and the palettes themselves
-* Unique palette names inspired by their colors
-* Hide built-in and custom palettes you don't use
+- 8 brushes familiar from the Apple ecosystem, each with its own behavior
+- Adjust color, sensitivity and opacity, and the tilt of the reed pen
+- Blur brush with adjustable strength and size
+- An eraser that works pixel by pixel or removes whole objects
+- 14 color blending modes
+- Text in 12 fonts, on one line or several
 
-### LAYERS AND LASSO
-* Create, delete and reorder layers
-* Opacity, visibility and layer lock — color without going outside the lines
-* Lasso selection by shape or by stroke
-* Move, rotate, mirror and duplicate a selection
-* Move a selection to another layer or delete it
+### Color and palettes
 
-### SMART HELPERS
-* Apple Intelligence: from sketch to detailed artwork
-* Recognition of 15 shapes: line, arc, circle, ellipse, square, rectangle, triangle, polygon, star, heart, cloud, callout and three kinds of arrows
-* Perspective guides with 0, 1 or 2 vanishing points, even beyond the canvas
-* Adjust the angle, tilt, number of rays and distance between vanishing points
-* Straight lines along a ray or a ruler
-* Up to 256 undo steps
+- Color wheel, eyedropper, HSB and RGB
+- Your own palettes: add, reorder and rename colors and palettes
+- Unique palette names inspired by their colors
 
-### REFERENCE
-* Keep a reference image next to the canvas or overlay it and switch back
-* Pick colors right from the reference with the eyedropper
-* Zoom up to 800%, kept when you return to the canvas
-* Show and hide the reference with a single tap
+### Layers and lasso
 
-### CANVAS
-* Zoom up to 51,200%
-* Size up to 2048 × 2048 pixels
-* Resize by percentage or by width and height, keeping proportions
-* Extend horizontally and vertically, rotate and crop
-* Vector drawings scale without losing quality (except blurred areas)
-* Three display modes: Smooth (vector), Pixels (as in the final file) and Auto
-* Your own layout: arrange and group buttons, pick a group icon from 20 options, or reset everything
+- Create, reorder, rename and lock layers, change opacity and visibility
+- Select several layers to hide, duplicate or merge them at once
+- Clipping mask: draw only inside the layer below
+- Lasso by shape or by stroke: move, rotate, mirror, duplicate or send to another layer
 
-### GALLERY AND FILES
-* Grid from 5×5 to 1×1
-* Favorites, editing and deleting
-* Share via Messages and Mail right from your watch
-* Select several artworks at once to favorite, share or delete them
-* Sync with your iPhone gallery
-* Import from Photos and Files
-* PSD, JPG, PNG and the native .paintanytime format
+### Timelapse
 
-### AUTOSAVE
-* Your work is saved in the background
-* Interval from 1 to 10 minutes
-* Show or hide the autosave timer
+- Replay how a drawing was made right in the watch gallery
+- Playback speed from 0.1x to 4x
+- Save it on iPhone as a video or GIF and share it
 
-### WIDGETS
-* Quick access: open the app, the gallery or jump straight to a new canvas
-* Your artwork on the Home Screen: random drawings from the gallery or favorites, 1 to 3 per widget
+### Smart helpers
 
-### TUTORIAL
-* Interactive lessons with hints
-* Basic course: how to change color and brush and save a drawing to the gallery
-* Advanced course: color blending, lasso, layers, shape recognition, canvas editing, creating colors and palettes
-* Progress is saved — pick up right where you left off
+- Apple Intelligence: from sketch to detailed artwork
+- Recognition of 15 shapes, from lines and circles to stars, hearts and arrows
+- Perspective guides with 0, 1 or 2 vanishing points, even beyond the canvas
+- Straight lines along a ray or a ruler
+- Up to 256 undo steps
 
-### MORE
-* iPhone Duo support
+### Reference
 
+- Keep a reference image next to the canvas or overlay it
+- Pick colors right from the reference with the eyedropper
+- Zoom as deep as on the canvas, sharp down to individual pixels
 
-## What's New in 1.2.0
+### Canvas
 
-### NEW FEATURES
+- Zoom up to 51,200%
+- Size up to 2048 × 2048 pixels: resize, extend, rotate and crop
+- Vector drawings scale without losing quality
+- Three display modes: Smooth, Pixels and Auto
+- Your own layout: arrange and group buttons on the canvas and in free camera mode
 
-* Zoom up to 51,200% instead of 800%. The limit is dynamic and depends on the canvas size: you can zoom in until a single pixel of your artwork fills a noticeable part of the screen — beyond that there's nothing more to see. Even a small canvas goes up to at least 3,200%. The current zoom level is shown right on the screen.
-* Resize the canvas up to 2048 × 2048 pixels, by percentage or by width and height while keeping proportions. Rotate, crop and extend the canvas, all in one menu.
-* New Pencil and Crayon brushes with a lively texture.
-* Blur brush for soft edges and smooth gradients, with adjustable strength, width and radius.
-* Perspective guides with 0, 1 or 2 vanishing points — even beyond the canvas. Adjust the angle, tilt, number of rays and distance between points, and draw straight lines along a ray or a ruler.
-* Image Playground turns your sketch into a detailed artwork (requires a compatible iPhone with iOS 18.4 or later and Apple Intelligence availability).
-* Reference: keep an image next to the canvas or over it, pick colors from it with the Eyedropper and zoom it up to 800%.
-* Up to 256 undo steps instead of 30. Simple actions use little memory, so you can undo further back. Heavy ones — erasing, blurring, working with photos — use more, so the history gets shorter, but never below 30 steps. This keeps the app within the watch's memory limit so watchOS doesn't close it.
-* The Lasso can now mirror a selection and has a handle for moving it.
-* Canvas editor: arrange and group the buttons on the canvas your way, pick a group icon, or reset everything with one tap.
-* Choose the canvas color from the current palette.
-* Color wheel and Eyedropper in the color settings.
-* The "+" at the end of the color list now creates a new color and adds it to the palette instead of opening the palette editor.
-* Three display modes: Smooth (vector), Pixels (as in the final file) and Auto.
-* Background Autosave with an interval from 1 to 10 minutes.
-* iPhone app: browse the gallery, upload, download, delete and share your artworks. Send a photo from the Photos app to your watch and paint over it.
-* PSD and JPEG support.
-* Gallery: grid from 5×5 to 1×1, zoom an artwork up to 800%, and select several artworks at once to favorite, share or delete them.
-* The Tutorial is split into basic and advanced courses with new lessons. Progress is saved, so you can pick up right where you left off.
+### Gallery and files
 
-### BUG FIXES
+- Grid from 5×5 to 1×1 with fast, smooth zoom
+- Favorites, renaming and selecting several artworks at once
+- Share via Messages and Mail right from your watch
+- Sync with iPhone and iPad
+- Import from Photos and Files
+- PSD, JPG, PNG and the native .paintanytime format
+- Autosave in the background every 1 to 10 minutes
 
-* The system clock no longer covers the canvas — you can now draw under it, and there's more room for your artwork.
-* Shape recognition is faster and handles shaky lines: you no longer need to draw an almost perfect heart or star for it to be recognized.
-* The Pen responds more evenly to pressure changes and no longer leaves blots.
-* Artwork no longer gets blurry at high zoom in Smooth mode.
-* Cancel in the canvas Eyedropper now really cancels the color pick instead of opening the color wheel.
-* The bottom row in tool settings no longer jumps when you switch tools.
-* Fixed mistakes in the Tutorial.
+### Widgets
 
-### OTHER
+- Open the app, the gallery or a new canvas in one tap
+- Random drawings from your gallery or favorites on the Home Screen
 
-* New rendering engine: images render faster and sharper, especially when zoomed in, and don't get blurry while you draw.
-* Faster Undo and Redo, Fill, Lasso, Eraser, plus Pencil and Crayon in multi-layer artworks.
-* The app uses memory more carefully, so watchOS closes it less often.
-* New grid-change animation in the gallery: the artwork under your fingers stays in the center of the screen and no longer drifts down when you have many artworks.
-* Updated start menu with more paths: choose your language, a basic or advanced course, or take the tutorial later.
-* Menu items are regrouped: the most frequent and useful ones are at the top, the rest below.
-* Some menus now have icons, for example palette visibility and color blending.
-* Vibration tells you when there's nothing left to undo or redo.
-* More animations in the Tutorial.
-* Progress indicator while saving.
-* iPhone Duo support.
-* Bulgarian language.
+### Tutorial
+
+- Interactive lessons with hints: a basic course and an advanced one
+- Progress is saved, so you can pick up where you left off
+
+### More
+
+- iPhone Duo support
+
+## What's New in 1.3
+
+### New features
+
+#### Timelapse
+
+- Replay how a drawing was made right in the watch gallery.
+- On iPhone, save a timelapse as a video or GIF, then share it or keep it in Photos.
+- Choose a playback speed from 0.1x to 4x.
+- Scrub through the replay by touching the progress bar.
+- Playback pauses when the watch sleeps and resumes when it wakes.
+
+#### Text
+
+- Add words to your drawing, on several lines if you like.
+
+#### Layers
+
+- Select several layers to hide, duplicate or merge them at once.
+- Clipping mask: swipe a layer sideways to draw only inside the layer below.
+
+#### Deeper Zoom
+
+- Zoom into references and gallery images as deep as on the canvas, far beyond the old 800% limit.
+- Images stay sharp at full resolution, down to individual pixels.
+
+#### New Menu
+
+- The More menu is reorganized into Gallery, Tools, Canvas, Settings and Help.
+- All preferences, including Language and Autosave, now live in Settings.
+- Tutorial, What's New, Report a bug and Privacy Policy are now in Help.
+- Text and Perspective guides are in the new Tools section.
+- Save and Clear Canvas are now in the canvas editor.
+
+#### Rename
+
+- Give your own names to layers, photos and palettes.
+
+#### Canvas
+
+- Eyedropper shows bigger pixels when zoomed in and has a handle to move it.
+- Arrange the free camera controls your way in the canvas editor.
+
+#### iPhone and iPad
+
+- iPad now receives drawings from iPhone through iCloud.
+- iPhone and iPad show when a drawing is being sent or received.
+
+### Bug fixes
+
+#### Gallery
+
+- The iPhone gallery no longer freezes while new drawings arrive from the watch.
+- Double-tap to zoom in the gallery responds much faster.
+- Smoother transition when zooming from the grid into an image and back.
+- No more phantom images when zooming in.
+- Smoother scrolling from a single image to the side.
+- The system time hides at the right moments.
+
+#### Other Fixes
+
+- iPad now uses the same language as your iPhone.
+- Fixed missing translations in some languages.
+
+### Other
+
+#### Performance
+
+- The watch gallery scrolls and zooms much faster.
+- Textured brushes, crayons and pencils respond more quickly.
+- Autosave frees memory so the app stays open longer.
+- References render faster while you zoom and pan.
+- Palettes load gradually and use less memory.
+
+#### Design
+
+- A What's New screen introduces this update and can be reopened from Help.
+- New features are marked in gold until you try them.
 
 ## Requirements
 
