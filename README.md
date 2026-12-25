@@ -1,6 +1,6 @@
 <p align="center">
   <img
-    src="images/Paint-Anytime-watchOS-Default-1088@1x.png"
+    src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/Paint-Anytime-watchOS-Default-1088@1x.png"
     width="220"
     alt="Paint Anytime app icon"
   >
@@ -58,28 +58,28 @@
   <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-CD583986-CA33-4B7C-A8FC-039D9A7C0355.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-CD583986-CA33-4B7C-A8FC-039D9A7C0355.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 1"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-18D6E948-7A58-4EBB-991F-9704C5FE5E30.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-18D6E948-7A58-4EBB-991F-9704C5FE5E30.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 2"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-4E3E4793-5295-448D-84D5-496EA4E122A2.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-4E3E4793-5295-448D-84D5-496EA4E122A2.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 3"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-6FBC533E-7009-475F-8647-BEFFEFAD1808.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-6FBC533E-7009-475F-8647-BEFFEFAD1808.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 4"
       >
@@ -88,28 +88,28 @@
   <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-8C254FDB-0C45-47C7-A118-73F23427EA86.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-8C254FDB-0C45-47C7-A118-73F23427EA86.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 5"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-3ACFD553-215C-4EC5-9906-35309578631F.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-3ACFD553-215C-4EC5-9906-35309578631F.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 6"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-4D2D5F4B-0080-4027-90C2-0D0496BF7369.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-4D2D5F4B-0080-4027-90C2-0D0496BF7369.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 7"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/watch/incoming-EE80BF22-304A-4C77-A428-2D7BC9E92237.PNG"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.2/watch/incoming-EE80BF22-304A-4C77-A428-2D7BC9E92237.PNG"
         width="180"
         alt="Paint Anytime on Apple Watch, screenshot 8"
       >
@@ -122,69 +122,82 @@
   <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/1%20iPhone%20english.png"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/1%20iPhone%20english%201.3.png"
         width="240"
-        alt="Paint Anytime iPhone app, screenshot 1"
+        alt="Paint Anytime gallery across iPhone, iPad and Apple Watch"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/2%20iPhone%20english.png"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/2%20iPhone%20english%201.3.png"
         width="240"
-        alt="Paint Anytime iPhone app, screenshot 2"
+        alt="Artwork used in Apple Watch faces"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/3%20iPhone%20english.png"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/3%20iPhone%20english%201.3.png"
         width="240"
-        alt="Paint Anytime iPhone app, screenshot 3"
-      >
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img
-        src="images/app%20previews/release%201.2/iPhone/4%20iPhone%20english.png"
-        width="240"
-        alt="Paint Anytime iPhone app, screenshot 4"
-      >
-    </td>
-    <td align="center">
-      <img
-        src="images/app%20previews/release%201.2/iPhone/5%20iPhone%20english.png"
-        width="240"
-        alt="Paint Anytime iPhone app, screenshot 5"
-      >
-    </td>
-    <td align="center">
-      <img
-        src="images/app%20previews/release%201.2/iPhone/6%20iPhone%20english.png"
-        width="240"
-        alt="Paint Anytime iPhone app, screenshot 6"
+        alt="Photo editing on Apple Watch"
       >
     </td>
   </tr>
   <tr>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/7%20iPhone%20english.png"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/9%20iPhone%20english%201.3.png"
         width="240"
-        alt="Paint Anytime iPhone app, screenshot 7"
+        alt="Artwork exported as a short video"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/8%20iPhone%20english.png"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/10%20iPhone%20english%201.3.png"
         width="240"
-        alt="Paint Anytime iPhone app, screenshot 8"
+        alt="Interactive drawing tutorials on Apple Watch"
+      >
+    </td>
+  </tr>
+</table>
+
+### iPad
+<table>
+  <tr>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/8%20iPad%20english%201.3.png"
+        width="240"
+        alt="Layered PSD export shown on iPad, desktop and Apple Watch"
       >
     </td>
     <td align="center">
       <img
-        src="images/app%20previews/release%201.2/iPhone/9%20iPhone%20english.png"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/4%20iPad%20english%201.3.png"
         width="240"
-        alt="Paint Anytime iPhone app, screenshot 9"
+        alt="Brushes from pencil to watercolor"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/5%20iPad%20english%201.3.png"
+        width="240"
+        alt="Artwork on Apple Watch at up to 51,200% zoom"
+      >
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/6%20iPad%20english%201.3.png"
+        width="240"
+        alt="Shape recognition and perspective guides on Apple Watch"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/7%20iPad%20english%201.3.png"
+        width="240"
+        alt="Custom canvas tool layouts on Apple Watch"
       >
     </td>
   </tr>
