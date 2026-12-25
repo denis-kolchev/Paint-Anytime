@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import WatchKit
 
@@ -35,6 +36,16 @@ struct ReferenceFullscreenView: View {
     @State private var showsCanvas = false
     /// Rendered once, on the first switch to the canvas: the drawing cannot change here.
     @State private var canvasImage: CGImage?
+    /// The drawing's size in canvas points, from that render.
+    @State private var canvasPaper: CGSize?
+    /// The first switch to the canvas is rendering it; a second tap waits for it.
+    @State private var isRenderingCanvas = false
+    /// The part of the canvas on screen, rendered again at the zoom once the Crown and
+    /// the finger rest, over `canvasImage` that has only the screen's pixels.
+    @State private var canvasDetail: ReferenceCanvasDetail?
+    /// The full-resolution reference tiles on screen, past the preview's own pixels.
+    /// Held, not observed: a decoded tile updates only `ReferenceTransformReader`.
+    @State private var tileCache = ReferenceTileCache()
     @State private var choosesReplacement = false
     /// The gallery's 1:1 photo morph: the same native bottom slot, Back anchor and panel.
     @State private var morphState = GalleryMorphState()
@@ -43,20 +54,23 @@ struct ReferenceFullscreenView: View {
     @State private var isSampling = false
     /// A tap on the picture hides Back, the actions and the system clock, as in the gallery.
     @State private var isCleanViewing = false
-    /// The canvas's Crown zoom, in only: the same detents, maximum and 100% snap. The
+    /// The canvas's Crown zoom, in only: the same stops, depth rule and 100% snap. The
     /// reference and the canvas shown in its place each keep their own zoom and position,
     /// restored from the store when the cover opens again.
-    @State private var referenceViewport = ReferenceImageStore.shared.viewerState.reference
-    @State private var canvasViewport = ReferenceImageStore.shared.viewerState.canvas
+    /// Held, not observed: a pan or a Crown step updates only the views that draw with
+    /// them, not this whole cover with its toolbar, panel and covers.
+    @State private var transform = ReferenceTransform(ReferenceImageStore.shared.viewerState)
     @State private var panOrigin: CGSize?
     /// Where the eyedropper's finger is on screen, to resample it when the zoom changes.
     @State private var sampleLocation: CGPoint?
+    /// The eyedropper gesture under way: under the finger or by the handle.
+    @State private var sampleGesture: EyedropperHandle.Gesture?
     @FocusState private var crownFocused: Bool
     /// The viewport of the picture on screen.
     private var viewport: ReferenceViewport {
-        get { showsCanvas ? canvasViewport : referenceViewport }
+        get { showsCanvas ? transform.canvas : transform.reference }
         nonmutating set {
-            if showsCanvas { canvasViewport = newValue } else { referenceViewport = newValue }
+            if showsCanvas { transform.canvas = newValue } else { transform.reference = newValue }
         }
     }
     private var crownZoom: Double { viewport.crownZoom }
@@ -71,17 +85,23 @@ struct ReferenceFullscreenView: View {
             GeometryReader { geometry in
                 ZStack {
                     Color.black
-                    picture
+                    // Only this reads the zoom, the position and the decoded tiles.
+                    ReferenceTransformReader(transform: transform, tileCache: tileCache) {
+                        picture(size: geometry.size)
+                    }
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: toggleCleanViewing)
                         .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                            updateSample(at: value.location, size: geometry.size)
-                        }, including: isSampling ? .all : .subviews)
+                            dragSample(value, size: geometry.size)
+                        }.onEnded { _ in sampleGesture = nil }, including: isSampling ? .all : .subviews)
                         // The picture moves under the finger at any zoom, as the canvas in its move mode.
                         .gesture(panGesture, including: !isSampling ? .all : .subviews)
                     if isSampling, let sample {
-                        ReferenceLoupe(sample: sample, point: screenPoint(sample.point, size: geometry.size))
+                        let loupe = screenPoint(sample.point, size: geometry.size)
+                        ReferenceLoupe(sample: sample, point: loupe, zoom: zoom)
+                        EyedropperHandleBadge(loupe: loupe, screen: geometry.size,
+                                              pinned: sampleGesture?.handleSide)
                     }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -91,13 +111,27 @@ struct ReferenceFullscreenView: View {
                 }
                 .focusable(!choosesReplacement && paletteColor == nil)
                 .focused($crownFocused)
+                // The canvas's Crown: one detent per stop, `crownStep` apart. Zoom in only:
+                // the picture already fits the screen at 100%.
                 .digitalCrownRotation(detent: Binding(
-                    get: { crownZoom },
-                    set: { value in setCrownZoom(value, size: geometry.size) }
-                // Zoom in only: the picture already fits the screen at 100%.
-                ), from: 1, through: 8, by: 0.05, sensitivity: .low,
+                    get: { Double(CanvasZoomStops.index(nearest: crownZoom)) * CanvasZoomStops.crownStep },
+                    set: { position in setCrownPosition(position, size: geometry.size) }
+                ), from: Double(Self.fittedStopIndex) * CanvasZoomStops.crownStep,
+                   through: Double(maximumStopIndex(size: geometry.size)) * CanvasZoomStops.crownStep,
+                   by: CanvasZoomStops.crownStep, sensitivity: .low,
                    isContinuous: false, isHapticFeedbackEnabled: false)
-                .accessibilityValue(L10n.format("Zoom %d percent", Int(zoom * 100)))
+                .modifier(ReferenceTransformTasks(transform: transform, size: geometry.size,
+                                                  showsCanvas: showsCanvas, tiles: store.tiles,
+                                                  isPanning: panOrigin != nil, hasCanvas: canvasImage != nil,
+                                                  updateTiles: { updateTiles(size: geometry.size) },
+                                                  updateCanvasDetail: { await updateCanvasDetail(size: geometry.size) }))
+                .onReceive(tileCache.$images) { _ in
+                    // Published before the change: sample on the next turn, with it.
+                    Task { @MainActor in resampleForNewPixels(size: geometry.size) }
+                }
+                .onChange(of: canvasDetail.map { ObjectIdentifier($0.image) }) {
+                    resampleForNewPixels(size: geometry.size)
+                }
                 .overlay(alignment: .bottomLeading) {
                     ReferenceMorphActions(state: morphState,
                                           canvasOrigin: geometry.frame(in: .global).origin,
@@ -138,8 +172,10 @@ struct ReferenceFullscreenView: View {
             NavigationStack {
                 ReferencePickerView {
                     canvasImage = nil
+                    canvasDetail = nil
+                    tileCache.removeAll()
                     showsCanvas = false
-                    referenceViewport = ReferenceViewport()
+                    transform.reference = ReferenceViewport()
                 }
             }
         }
@@ -157,9 +193,9 @@ struct ReferenceFullscreenView: View {
             if removed { dismiss() }
         }
         .onAppear(perform: restoreCanvasViewport)
-        // Kept for the next opening; the store resets the reference's on a new image.
-        .onChange(of: referenceViewport) { _, viewport in store.viewerState.reference = viewport }
-        .onChange(of: canvasViewport) { _, viewport in store.viewerState.canvas = viewport }
+        // Kept for the next opening, once, on the way out: `viewerState` is published, so a
+        // write on every frame of a pan updated this cover and the canvas thumbnail twice.
+        .onDisappear(perform: saveViewports)
         // A full-screen cover is outside the app root's clock host, so it brings its own,
         // like the canvas editor.
         .requestsHiddenClock(isCleanViewing)
@@ -190,28 +226,82 @@ struct ReferenceFullscreenView: View {
         isCleanViewing.toggle()
     }
 
-    @ViewBuilder private var picture: some View {
+    private func picture(size: CGSize) -> some View {
         ZStack {
             if let image = store.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(referenceViewport.zoom)
-                    .offset(referenceViewport.offset)
+                referencePicture(image, size: size)
+                    .scaleEffect(transform.reference.zoom)
+                    .offset(transform.reference.offset)
                     .opacity(showsCanvas && canvasImage != nil ? 0 : 1)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(L10n.text("Reference image"))
             }
             if let canvasImage {
-                Image(decorative: canvasImage, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(canvasViewport.zoom)
-                    .offset(canvasViewport.offset)
+                canvasPicture(canvasImage, size: size)
+                    .scaleEffect(transform.canvas.zoom)
+                    .offset(transform.canvas.offset)
                     .opacity(showsCanvas ? 1 : 0)
                     .accessibilityHidden(!showsCanvas)
             }
         }
         .animation(.easeInOut(duration: reduceMotion ? 0.1 : 0.25), value: showsCanvas)
+    }
+
+    /// The preview scaled to fit, and over it the full-resolution tiles on screen. Both
+    /// turn into sharp squares, as the canvas's pixel grid, once a pixel is large enough.
+    private func referencePicture(_ image: CGImage, size: CGSize) -> some View {
+        let pixels = CGSize(width: image.width, height: image.height)
+        let rect = GalleryArtworkLayout.frame(imageSize: pixels, viewport: size, fitsViewport: true)
+        let zoom = transform.reference.zoom
+        let tiles = store.tiles
+        let tileFit = tiles.map { rect.width / $0.pixelSize.width } ?? 0
+        let tileImages = tiles.map { tileCache.images(of: $0) } ?? []
+        return ZStack(alignment: .topLeading) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .pixelGrid(PictureZoom.showsPixels(pointsPerPixel: rect.width / max(1, pixels.width),
+                                                   zoom: zoom, displayScale: displayScale))
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            if let tiles {
+                let sharp = PictureZoom.showsPixels(pointsPerPixel: tileFit, zoom: zoom, displayScale: displayScale)
+                ForEach(tileImages) { tile in
+                    let pixelRect = tiles.rect(tile.index)
+                    Image(decorative: tile.image, scale: 1)
+                        .resizable()
+                        .pixelGrid(sharp)
+                        .frame(width: pixelRect.width * tileFit, height: pixelRect.height * tileFit)
+                        .position(x: rect.minX + pixelRect.midX * tileFit, y: rect.minY + pixelRect.midY * tileFit)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    /// The canvas at the screen's resolution, and over it the part on screen rendered
+    /// again at the zoom, up to the saved pixel grid that then shows as squares.
+    private func canvasPicture(_ image: CGImage, size: CGSize) -> some View {
+        let pixels = CGSize(width: image.width, height: image.height)
+        let rect = GalleryArtworkLayout.frame(imageSize: pixels, viewport: size, fitsViewport: true)
+        let fit = canvasPaper.map { rect.width / max(1, $0.width) } ?? 0
+        return ZStack(alignment: .topLeading) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            if let detail = canvasDetail, fit > 0 {
+                let width = CGFloat(detail.image.width) / detail.scale * fit
+                let height = CGFloat(detail.image.height) / detail.scale * fit
+                Image(decorative: detail.image, scale: 1)
+                    .resizable()
+                    .pixelGrid(PictureZoom.showsPixels(pointsPerPixel: fit / detail.scale,
+                                                       zoom: transform.canvas.zoom, displayScale: displayScale))
+                    .frame(width: width, height: height)
+                    .position(x: rect.minX + detail.origin.x * fit + width / 2,
+                              y: rect.minY + detail.origin.y * fit + height / 2)
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 
     /// Back, or the eyedropper's ✕ while it samples: the same slot, as on the canvas.
@@ -275,8 +365,34 @@ struct ReferenceFullscreenView: View {
         .accessibilityLabel(L10n.text("Done"))
     }
 
+    /// The 100% stop: the fitted picture, the Crown's lower end.
+    private static let fittedStopIndex = CanvasZoomStops.all.firstIndex(of: 1) ?? 0
+
+    /// The canvas's depth rule for the picture on screen: one pixel of the reference's
+    /// largest copy, or one point of the drawing, reaches what the canvas lets it reach.
+    private func maximumStopIndex(size: CGSize) -> Int {
+        let limit: Double
+        if showsCanvas, let canvasPaper {
+            let fit = GalleryArtworkLayout.frame(imageSize: canvasPaper, viewport: size, fitsViewport: true).width
+                / max(1, canvasPaper.width)
+            limit = PictureZoom.maximum(pointsPerCanvasPoint: fit)
+        } else if let image = store.image {
+            let pixels = store.tiles?.pixelSize ?? CGSize(width: image.width, height: image.height)
+            limit = PictureZoom.maximum(pointsPerPixel: PictureZoom.fit(pixels: pixels, viewport: size))
+        } else {
+            limit = 8
+        }
+        return max(Self.fittedStopIndex, CanvasZoomStops.lastIndex(atMost: limit))
+    }
+
     /// The canvas's Crown zoom about the screen center: the 100% snap clicks, and the
     /// picture keeps its offset there.
+    private func setCrownPosition(_ position: Double, size: CGSize) {
+        let index = min(maximumStopIndex(size: size),
+                        max(Self.fittedStopIndex, Int((position / CanvasZoomStops.crownStep).rounded())))
+        setCrownZoom(CanvasZoomStops.all[index], size: size)
+    }
+
     private func setCrownZoom(_ value: Double, size: CGSize) {
         guard panOrigin == nil, value != crownZoom else { return }
         var next = viewport
@@ -290,6 +406,75 @@ struct ReferenceFullscreenView: View {
         next.offset = CGSize(width: next.offset.width * ratio, height: next.offset.height * ratio)
         viewport = next
         if isSampling, let sampleLocation { updateSample(at: sampleLocation, size: size) }
+    }
+
+    /// Decodes the reference tiles on screen once the zoom passes the preview's pixels,
+    /// and drops every tile when it does not (the canvas on screen included).
+    private func updateTiles(size: CGSize) {
+        guard !showsCanvas, let image = store.image, let tiles = store.tiles else {
+            tileCache.show([], of: nil)
+            return
+        }
+        let zoom = transform.reference.zoom
+        let screenPixels = zoom * Double(max(1, displayScale))
+        let previewFit = PictureZoom.fit(pixels: CGSize(width: image.width, height: image.height), viewport: size)
+        let tileFit = PictureZoom.fit(pixels: tiles.pixelSize, viewport: size)
+        // Tiles from where the preview runs out of pixels, but not while a screen pixel
+        // would still cover more than two of theirs: that bounds the decoded tiles to
+        // about twice the screen in each direction, at most 5 × 5.
+        guard Double(previewFit) * screenPixels > 1, Double(tileFit) * screenPixels > 0.5,
+              let unit = transform.reference.visiblePart(imageSize: tiles.pixelSize, screen: size) else {
+            tileCache.show([], of: nil)
+            return
+        }
+        let pixels = CGRect(x: unit.minX * tiles.pixelSize.width, y: unit.minY * tiles.pixelSize.height,
+                            width: unit.width * tiles.pixelSize.width, height: unit.height * tiles.pixelSize.height)
+        tileCache.show(tiles.indices(covering: pixels), of: tiles)
+    }
+
+    /// Renders the canvas on screen at the zoom once the Crown and the finger rest. Up to
+    /// the saved pixel grid (2× on these screens): deeper, its pixels show as squares, as
+    /// on the canvas. The region is about the screen's pixels, plus a margin for small moves.
+    private func updateCanvasDetail(size: CGSize) async {
+        guard showsCanvas, panOrigin == nil, let canvasImage, let paper = canvasPaper,
+              paper.width > 0, paper.height > 0 else { return }
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled else { return }
+        let zoom = transform.canvas.zoom
+        let fitted = GalleryArtworkLayout.frame(imageSize: paper, viewport: size, fitsViewport: true)
+        // The screen-resolution canvas is still sharp: nothing to add.
+        guard fitted.width * CGFloat(zoom) * displayScale > CGFloat(canvasImage.width) * 1.05 else {
+            canvasDetail = nil
+            return
+        }
+        guard let unit = transform.canvas.visiblePart(imageSize: paper, screen: size) else { return }
+        let fit = fitted.width / paper.width
+        let scale = min(fit * CGFloat(zoom) * displayScale, CanvasPixelView.gridScale(displayScale: displayScale))
+        let margin = 0.25
+        let visible = CGRect(x: unit.minX * paper.width, y: unit.minY * paper.height,
+                             width: unit.width * paper.width, height: unit.height * paper.height)
+            .insetBy(dx: -unit.width * paper.width * margin, dy: -unit.height * paper.height * margin)
+            .intersection(CGRect(origin: .zero, size: paper))
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return }
+        // Whole pixels of `scale`, slightly under the count so `ceil(size × scale)` cannot
+        // add a row (as `RegionTiling.tile`).
+        let minX = floor(visible.minX * scale), minY = floor(visible.minY * scale)
+        let maxX = ceil(visible.maxX * scale), maxY = ceil(visible.maxY * scale)
+        let origin = CGPoint(x: minX / scale, y: minY / scale)
+        let regionSize = CGSize(width: (maxX - minX - 0.001) / scale, height: (maxY - minY - 0.001) / scale)
+        if let current = canvasDetail, current.scale == scale,
+           current.region.contains(visible.insetBy(dx: unit.width * paper.width * margin / 2,
+                                                   dy: unit.height * paper.height * margin / 2)) {
+            return
+        }
+        let document = controller.document
+        let work = Task.detached(priority: .userInitiated) {
+            WatchBitmapRenderer.render(document: document, size: regionSize, scale: scale, origin: origin,
+                                       isRegion: true, paper: paper, drawsFrame: true)
+        }
+        let image = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled, let image else { return }
+        canvasDetail = ReferenceCanvasDetail(image: image, origin: origin, scale: scale)
     }
 
     private var panGesture: some Gesture {
@@ -333,12 +518,75 @@ struct ReferenceFullscreenView: View {
         isSampling = false
         sample = nil
         sampleLocation = nil
+        sampleGesture = nil
+    }
+
+    /// The canvas eyedropper's gesture: the handle moves the loupe by the finger's travel,
+    /// a touch elsewhere samples under the finger.
+    private func dragSample(_ value: DragGesture.Value, size: CGSize) {
+        guard isSampling else { return }
+        let gesture = sampleGesture ?? EyedropperHandle.Gesture.begin(
+            at: value.startLocation, loupe: sample.map { screenPoint($0.point, size: size) }, screen: size)
+        if sampleGesture == nil {
+            sampleGesture = gesture
+            if gesture.handleSide != nil { WKInterfaceDevice.current().play(.click) }
+        }
+        updateSample(at: gesture.location(finger: value.location, translation: value.translation, screen: size),
+                     size: size)
     }
 
     private func updateSample(at location: CGPoint, size: CGSize) {
-        guard isSampling, let image = shownImage else { return }
+        guard isSampling else { return }
+        let layers = sampleLayers(size: size)
+        guard !layers.isEmpty else { return }
         sampleLocation = location
-        sample = ReferenceColorSample(image: image, location: fittedPoint(location, size: size), frame: size) ?? sample
+        sample = ReferenceColorSample(layers: layers, location: fittedPoint(location, size: size)) ?? sample
+    }
+
+    /// What the eyedropper samples, layered as `referencePicture` and `canvasPicture` draw
+    /// it: the screen-sized picture, then the decoded full-resolution tiles or the canvas
+    /// rendered at the zoom.
+    private func sampleLayers(size: CGSize) -> [ReferenceSampleLayer] {
+        guard let image = shownImage else { return [] }
+        let rect = GalleryArtworkLayout.frame(imageSize: CGSize(width: image.width, height: image.height),
+                                              viewport: size, fitsViewport: true)
+        var layers = [ReferenceSampleLayer(image: image, rect: rect)]
+        if showsCanvas, canvasImage != nil {
+            if let detail = canvasDetail, let paper = canvasPaper, paper.width > 0 {
+                let fit = rect.width / paper.width
+                layers.append(ReferenceSampleLayer(image: detail.image, rect: CGRect(
+                    x: rect.minX + detail.origin.x * fit, y: rect.minY + detail.origin.y * fit,
+                    width: CGFloat(detail.image.width) / detail.scale * fit,
+                    height: CGFloat(detail.image.height) / detail.scale * fit)))
+            }
+        } else if let tiles = store.tiles {
+            let tileFit = rect.width / tiles.pixelSize.width
+            for tile in tileCache.images(of: tiles) {
+                let pixels = tiles.rect(tile.index)
+                layers.append(ReferenceSampleLayer(image: tile.image, rect: CGRect(
+                    x: rect.minX + pixels.minX * tileFit, y: rect.minY + pixels.minY * tileFit,
+                    width: pixels.width * tileFit, height: pixels.height * tileFit)))
+            }
+        }
+        return layers
+    }
+
+    /// Samples again once finer pixels arrive under the finger: a decoded tile, or the
+    /// canvas rendered at the zoom.
+    private func resampleForNewPixels(size: CGSize) {
+        if isSampling, let sampleLocation { updateSample(at: sampleLocation, size: size) }
+    }
+
+    /// Hands the zooms and positions to the store for the next opening and the canvas
+    /// thumbnail. A removed reference keeps the store's reset.
+    private func saveViewports() {
+        var state = store.viewerState
+        if store.image != nil { state.reference = transform.reference }
+        state.canvas = transform.canvas
+        // One publish, and none when nothing moved.
+        if state.reference != store.viewerState.reference || state.canvas != store.viewerState.canvas {
+            store.viewerState = state
+        }
     }
 
     /// Another drawing size makes the saved canvas zoom meaningless: start it over.
@@ -346,23 +594,120 @@ struct ReferenceFullscreenView: View {
         let size = controller.document.size(fallback: viewportSize)
         guard store.viewerState.canvasSize != size else { return }
         store.viewerState.canvasSize = size
-        canvasViewport = ReferenceViewport()
+        transform.canvas = ReferenceViewport()
     }
 
     private func toggleCanvas() {
-        if !showsCanvas && canvasImage == nil {
-            let document = controller.document
-            let size = document.size(fallback: viewportSize)
-            // Screen resolution is enough to look at: a large canvas is not rendered at full size.
-            let screenSide = max(viewportSize.width, viewportSize.height) * displayScale
-            let scale = min(displayScale, screenSide / max(1, max(size.width, size.height)))
-            guard size.width > 0, size.height > 0, scale > 0,
-                  let rendered = WatchBitmapRenderer.render(document: document, size: size, scale: scale)
-            else { return UnavailableActionFeedback.play() }
-            canvasImage = rendered
+        guard !isRenderingCanvas else { return }
+        guard !showsCanvas && canvasImage == nil else {
+            showsCanvas.toggle()
+            return
         }
-        showsCanvas.toggle()
+        let document = controller.document
+        let size = document.size(fallback: viewportSize)
+        // Screen resolution is enough to look at: a large canvas is not rendered at full size.
+        let screenSide = max(viewportSize.width, viewportSize.height) * displayScale
+        let scale = min(displayScale, screenSide / max(1, max(size.width, size.height)))
+        guard size.width > 0, size.height > 0, scale > 0 else { return UnavailableActionFeedback.play() }
+        // Off the main actor: a large drawing held the reference, the Crown and the panel
+        // still for the whole render. The canvas appears when it is ready.
+        isRenderingCanvas = true
+        Task {
+            let rendered = await Task.detached(priority: .userInitiated) {
+                WatchBitmapRenderer.render(document: document, size: size, scale: scale, drawsFrame: true)
+            }.value
+            isRenderingCanvas = false
+            // A replacement picked meanwhile asked for the reference.
+            guard !choosesReplacement else { return }
+            guard let rendered else { return UnavailableActionFeedback.play() }
+            canvasImage = rendered
+            canvasPaper = size
+            showsCanvas = true
+        }
     }
+}
+
+/// The part of the canvas the full-screen view rendered at its zoom.
+private struct ReferenceCanvasDetail {
+    let image: CGImage
+    /// Its top-left corner in canvas points.
+    let origin: CGPoint
+    /// Pixels per canvas point.
+    let scale: CGFloat
+
+    /// The canvas points it covers.
+    var region: CGRect {
+        CGRect(x: origin.x, y: origin.y, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    }
+}
+
+/// The full-screen view's zoom and position for the reference and for the canvas shown
+/// in its place. A class held in the view's `@State`, so the view does not observe it:
+/// only `ReferenceTransformReader` and `ReferenceTransformTasks` do.
+final class ReferenceTransform: ObservableObject {
+    @Published var reference: ReferenceViewport
+    @Published var canvas: ReferenceViewport
+
+    init(_ state: ReferenceViewerState) {
+        reference = state.reference
+        canvas = state.canvas
+    }
+}
+
+/// Draws `content` again on every change of the zoom, the position or the decoded tiles,
+/// without updating the view that built it.
+private struct ReferenceTransformReader<Content: View>: View {
+    @ObservedObject var transform: ReferenceTransform
+    @ObservedObject var tileCache: ReferenceTileCache
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
+/// What follows the zoom and position: the reference tiles on screen, the canvas render
+/// at the zoom and the spoken zoom. A modifier, so a change re-runs only this body, not
+/// the content it wraps.
+private struct ReferenceTransformTasks: ViewModifier {
+    @ObservedObject var transform: ReferenceTransform
+    let size: CGSize
+    let showsCanvas: Bool
+    let tiles: ReferenceTiles?
+    let isPanning: Bool
+    let hasCanvas: Bool
+    let updateTiles: @MainActor () -> Void
+    let updateCanvasDetail: @MainActor @Sendable () async -> Void
+
+    func body(content: Content) -> some View {
+        let zoom = (showsCanvas ? transform.canvas : transform.reference).zoom
+        content
+            // Synchronous and cheap: the cache ignores the same set of tiles.
+            .onChange(of: TileRequest(viewport: transform.reference, size: size,
+                                      showsCanvas: showsCanvas, tiles: tiles), initial: true) {
+                updateTiles()
+            }
+            .task(id: CanvasDetailRequest(viewport: transform.canvas, size: size, showsCanvas: showsCanvas,
+                                          isPanning: isPanning, hasCanvas: hasCanvas)) {
+                await updateCanvasDetail()
+            }
+            .accessibilityValue(L10n.format("Zoom %d percent", Int(zoom * 100)))
+    }
+}
+
+/// What the reference tiles on screen depend on.
+private struct TileRequest: Equatable {
+    let viewport: ReferenceViewport
+    let size: CGSize
+    let showsCanvas: Bool
+    let tiles: ReferenceTiles?
+}
+
+/// What the canvas's zoomed render depends on.
+private struct CanvasDetailRequest: Equatable {
+    let viewport: ReferenceViewport
+    let size: CGSize
+    let showsCanvas: Bool
+    let isPanning: Bool
+    let hasCanvas: Bool
 }
 
 /// The reference's actions as the gallery's 1:1 photo panel (`GalleryMorphActions`):
@@ -465,75 +810,91 @@ private struct ReferenceMorphActions: View {
     }
 }
 
-/// One eyedropper reading of a picture shown scaled to fit: the pixel under the finger,
-/// its color, and the canvas eyedropper's 11 × 11 lens crop centered on it. Locations are
-/// in the unzoomed frame; the view maps the Crown zoom in and out.
+/// A raster the full-screen view shows, placed in the unzoomed frame.
+struct ReferenceSampleLayer {
+    let image: CGImage
+    /// Where it is drawn, in points of the unzoomed frame.
+    let rect: CGRect
+}
+
+/// One eyedropper reading of the picture on screen: the pixel under the finger, its
+/// color, and the canvas eyedropper's 11 × 11 lens crop centered on it. Locations are in
+/// the unzoomed frame; the view maps the Crown zoom in and out.
+///
+/// The picture is layered as on screen: the whole picture first, then finer rasters over
+/// parts of it (the full-resolution reference tiles, the canvas rendered at the zoom).
+/// The finest layer under the finger sets the pixel grid, so the sampled pixel, its color
+/// and the loupe's frame match what the screen shows, not the screen-sized preview.
 struct ReferenceColorSample {
     let color: SIMD4<Float>
     let lens: CGImage
     /// Center of the sampled pixel in the unzoomed frame.
     let point: CGPoint
+    /// Points one sampled pixel covers in the unzoomed frame.
+    let pixelSide: CGFloat
 
-    init?(image: CGImage, location: CGPoint, frame: CGSize) {
-        let width = CGFloat(image.width), height = CGFloat(image.height)
-        guard width > 0, height > 0, frame.width > 0, frame.height > 0 else { return nil }
-        // Points per pixel and the picture's rectangle inside the frame (scaledToFit).
-        let fit = min(frame.width / width, frame.height / height)
-        let origin = CGPoint(x: (frame.width - width * fit) / 2, y: (frame.height - height * fit) / 2)
+    /// `layers` runs from the whole picture, which bounds sampling, to the finest.
+    init?(layers: [ReferenceSampleLayer], location: CGPoint) {
+        guard let base = layers.first, base.rect.width > 0, base.rect.height > 0 else { return nil }
+        let bounds = base.rect
         // Dragging beyond the picture keeps sampling its nearest edge pixel.
-        let x = min(image.width - 1, max(0, Int(floor((location.x - origin.x) / fit))))
-        let y = min(image.height - 1, max(0, Int(floor((location.y - origin.y) / fit))))
-        point = CGPoint(x: origin.x + (CGFloat(x) + 0.5) * fit, y: origin.y + (CGFloat(y) + 0.5) * fit)
+        let inside = CGPoint(x: min(bounds.maxX.nextDown, max(bounds.minX, location.x)),
+                             y: min(bounds.maxY.nextDown, max(bounds.minY, location.y)))
+        guard let grid = layers.last(where: { $0.rect.contains(inside) && $0.image.width > 0 && $0.image.height > 0 })
+        else { return nil }
+        let fitX = grid.rect.width / CGFloat(grid.image.width)
+        let fitY = grid.rect.height / CGFloat(grid.image.height)
+        let x = min(grid.image.width - 1, max(0, Int(floor((inside.x - grid.rect.minX) / fitX))))
+        let y = min(grid.image.height - 1, max(0, Int(floor((inside.y - grid.rect.minY) / fitY))))
+        point = CGPoint(x: grid.rect.minX + (CGFloat(x) + 0.5) * fitX, y: grid.rect.minY + (CGFloat(y) + 0.5) * fitY)
+        pixelSide = fitX
 
+        // The lens in `grid`'s pixels, top-down, the sampled pixel at (5, 5).
+        func lensRect(_ rect: CGRect) -> CGRect {
+            let left = (rect.minX - grid.rect.minX) / fitX - CGFloat(x) + 5
+            let top = (rect.minY - grid.rect.minY) / fitY - CGFloat(y) + 5
+            let width = rect.width / fitX, height = rect.height / fitY
+            return CGRect(x: left, y: 11 - top - height, width: width, height: height)
+        }
+        let lensBounds = CGRect(x: 0, y: 0, width: 11, height: 11)
+        var rgba = [UInt8](repeating: 0, count: 11 * 11 * 4)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return nil }
-        var rgba = [UInt8](repeating: 0, count: 4)
-        let sampled = rgba.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
-                bitsPerComponent: 8, bytesPerRow: 4, space: space,
+              let lens = rgba.withUnsafeMutableBytes({ bytes -> CGImage? in
+            guard let context = CGContext(data: bytes.baseAddress, width: 11, height: 11,
+                bitsPerComponent: 8, bytesPerRow: 44, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-            else { return false }
+            else { return nil }
+            context.setFillColor(CGColor(gray: 0.16, alpha: 1))
+            context.fill(lensBounds)
             // Transparent pixels read as black over the cover's black backdrop.
             context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        guard sampled else { return nil }
-        color = SIMD4(Float(rgba[0]) / 255, Float(rgba[1]) / 255, Float(rgba[2]) / 255, 1)
-
-        guard let context = CGContext(data: nil, width: 11, height: 11, bitsPerComponent: 8,
-            bytesPerRow: 44, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.setFillColor(CGColor(gray: 0.16, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 11, height: 11))
-        context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: CGFloat(5 - x), y: CGFloat(5 - (image.height - 1 - y)),
-                                       width: width, height: height))
-        guard let lens = context.makeImage() else { return nil }
+            context.fill(lensRect(bounds))
+            context.interpolationQuality = .none
+            for layer in layers {
+                let rect = lensRect(layer.rect)
+                if rect.intersects(lensBounds) { context.draw(layer.image, in: rect) }
+            }
+            return context.makeImage()
+        }) else { return nil }
         self.lens = lens
+        // The lens center is the sampled pixel, drawn the same way as the screen.
+        let center = (5 * 11 + 5) * 4
+        color = SIMD4(Float(rgba[center]) / 255, Float(rgba[center + 1]) / 255, Float(rgba[center + 2]) / 255, 1)
     }
 }
 
-/// The canvas eyedropper's lens: 88 pt, white ring and the center pixel's frame.
+/// The canvas eyedropper's loupe (`EyedropperLoupe`) over the reference's sampled pixel.
 private struct ReferenceLoupe: View {
     let sample: ReferenceColorSample
     /// The sampled pixel's center on screen, under the zoom.
     let point: CGPoint
+    let zoom: Double
 
     var body: some View {
-        Image(decorative: sample.lens, scale: 1)
-            .resizable().interpolation(.none)
-            .frame(width: 88, height: 88)
-            .clipShape(Circle())
-            .overlay { Circle().strokeBorder(.white, lineWidth: 3) }
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.4), radius: 3, x: 0, y: 0)
-            .overlay {
-                Rectangle().stroke(.black, lineWidth: 3).frame(width: 8, height: 8)
-                    .overlay { Rectangle().stroke(.white, lineWidth: 1).frame(width: 8, height: 8) }
-            }
+        let color = sample.color
+        EyedropperLoupe(image: sample.lens, pixelSide: sample.pixelSide * CGFloat(zoom),
+                        color: CGColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y),
+                                       blue: CGFloat(color.z), alpha: 1))
             .position(point)
-            .allowsHitTesting(false)
     }
 }

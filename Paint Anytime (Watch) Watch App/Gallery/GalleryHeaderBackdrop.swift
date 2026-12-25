@@ -8,6 +8,17 @@ struct GalleryHeaderBackdrop: View {
     let showsFullscreen: Bool
 
     var body: some View {
+        // A settlement changes the position every display frame without notifying;
+        // the timeline samples it then. Crown steps notify through this read.
+        let _ = zoom.position
+        TimelineView(.animation(paused: !zoom.isSettling)) { timeline in
+            backdrop(opacity: zoom.active
+                ? Double(min(1, max(0, 2 - zoom.position(at: timeline.date))))
+                : (showsFullscreen ? 0 : 1))
+        }
+    }
+
+    private func backdrop(opacity: Double) -> some View {
         Rectangle()
             .fill(.ultraThinMaterial)
             // Explicit contrast replaces the native scroller's edge treatment,
@@ -23,22 +34,8 @@ struct GalleryHeaderBackdrop: View {
                     .init(color: .clear, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             }
-            .opacity(zoom.active
-                ? Double(min(1, max(0, 2 - zoom.position)))
-                : (showsFullscreen ? 0 : 1))
+            .opacity(opacity)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    @ViewBuilder
-    func galleryCustomHeaderEdge() -> some View {
-        if #available(watchOS 26.0, *) {
-            // GalleryHeaderBackdrop owns this edge for both presentations.
-            scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            self
-        }
     }
 }

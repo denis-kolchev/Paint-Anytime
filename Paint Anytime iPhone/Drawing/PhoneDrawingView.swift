@@ -17,6 +17,11 @@ struct PhoneDrawingView: View {
     @State private var transferMessage: String?
     /// Toggled by a tap while zoomed in; zooming back out shows the bars.
     @State private var barsHidden = false
+    /// The Timelapse is shown in place of the picture, played from the project.
+    @State private var playingTimelapse = false
+    @State private var exportingTimelapse = false
+    /// Encoded in the export window, saved to Photos once that window has closed.
+    @State private var timelapseToSave: TimelapseExportedFile?
     private var projectURL: URL { url.deletingPathExtension().appendingPathExtension(PaintProject.fileExtension) }
     private var hasProject: Bool { FileManager.default.fileExists(atPath: projectURL.path) }
     @State private var exportError: String?
@@ -47,24 +52,42 @@ struct PhoneDrawingView: View {
         }
     }
 
+    private var timelapseContent: some View {
+        PhoneTimelapseView(projectURL: projectURL, export: { exportingTimelapse = true },
+                           close: { playingTimelapse = false })
+    }
+
     private var drawingNavigation: some View {
-        drawingContent
+        Group {
+            if playingTimelapse {
+                timelapseContent
+            } else {
+                drawingContent
+            }
+        }
         .toolbarBackground(.hidden, for: .bottomBar)
         .toolbar(barsHidden ? .hidden : .visible, for: .bottomBar)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationTitle("Drawing")
+        .navigationTitle(playingTimelapse ? LocalizedStringKey("Timelapse") : LocalizedStringKey("Drawing"))
         .toolbar(barsHidden ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(barsHidden)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // The Timelapse brings its own controls.
+            if !playingTimelapse {
                 PhoneDrawingActions(
                     url: url,
                     projectURL: projectURL,
                     hasProject: hasProject,
                     hasPhotoOriginal: PhotoOriginalStore().hasOriginal(for: url),
                     isSaving: inbox.isSaving,
+                    playTimelapse: {
+                        barsHidden = false
+                        playingTimelapse = true
+                    },
                     share: { sharing = $0 },
                     saveToPhotos: { inbox.saveToPhotos(url) },
+                    exportTimelapse: { exportingTimelapse = true },
                     exportImage: { exporting = true },
                     exportJPEG: { exportingJPEG = true },
                     exportProject: { exportingProject = true },
@@ -73,6 +96,7 @@ struct PhoneDrawingView: View {
                     sendToWatch: sendToWatch,
                     delete: { confirmingDeletion = true }
                 )
+            }
 
             if let closeDrawing {
                 ToolbarItem(placement: .topBarLeading) {
@@ -86,6 +110,9 @@ struct PhoneDrawingView: View {
 
     private var drawingExports: some View {
         drawingNavigation
+        .sheet(isPresented: $exportingTimelapse, onDismiss: saveExportedTimelapse) {
+            PhoneTimelapseExportView(projectURL: projectURL) { timelapseToSave = $0 }
+        }
         .confirmationDialog("Delete from Apple Watch and iPhone?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 if inbox.delete(url) { close() }
@@ -151,6 +178,12 @@ struct PhoneDrawingView: View {
         }
         session.transferFile(projectURL, metadata: ["project": true])
         transferMessage = L10n.text("Project queued. It will appear in your watch gallery when the transfer finishes. Open it there to edit.")
+    }
+
+    private func saveExportedTimelapse() {
+        guard let file = timelapseToSave else { return }
+        timelapseToSave = nil
+        inbox.saveTimelapseToPhotos(file.url, isVideo: file.format.isVideo)
     }
 
     private func close() {

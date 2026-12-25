@@ -7,6 +7,7 @@ final class ToolSettings: ObservableObject {
             let availableStyle = AppReleaseFeatures.current.availableStyle(pencilStyle)
             if pencilStyle != availableStyle { pencilStyle = availableStyle }
             rememberDrawingInstrument()
+            rememberInstrumentBeforeFill(previous: oldValue.instrument)
             guard pencilStyle != oldValue else { return }
             savedStyles[pencilStyle.instrument.rawValue] = pencilStyle
             propagateSynchronizedStyle()
@@ -26,6 +27,22 @@ final class ToolSettings: ObservableObject {
     }
 
     func toggleEraser() { selectInstrument(eraserToggleTarget) }
+
+    /// The tool the fill toggle returns to: the one in hand when Fill was picked, the
+    /// eraser included. Kept apart from `lastDrawingInstrument`, which Fill itself updates.
+    private(set) var instrumentBeforeFill: DrawingInstrument = .monoline
+    private static let instrumentBeforeFillKey = "drawing.instrumentBeforeFill.v1"
+    var fillToggleTarget: DrawingInstrument {
+        pencilStyle.instrument == .fill ? instrumentBeforeFill : .fill
+    }
+
+    func toggleFill() { selectInstrument(fillToggleTarget) }
+
+    private func rememberInstrumentBeforeFill(previous: DrawingInstrument) {
+        guard pencilStyle.instrument == .fill, previous != .fill, previous != instrumentBeforeFill else { return }
+        instrumentBeforeFill = previous
+        if persistsPreferences { preferences.defaults.set(previous.rawValue, forKey: Self.instrumentBeforeFillKey) }
+    }
 
     /// The tool a picked color belongs to: the current one, or while the eraser or blur
     /// (which have no color of their own) is selected, the drawing tool used before it.
@@ -163,6 +180,11 @@ final class ToolSettings: ObservableObject {
                   let previous = DrawingInstrument(rawValue: raw), previous != .eraser,
                   AppReleaseFeatures.current.allows(previous) {
             lastDrawingInstrument = previous
+        }
+        if let raw = defaults.object(forKey: Self.instrumentBeforeFillKey) as? Int,
+           let previous = DrawingInstrument(rawValue: raw), previous != .fill,
+           AppReleaseFeatures.current.allows(previous) {
+            instrumentBeforeFill = previous
         }
         var restored = decoded[instrument.rawValue] ?? .initial(for: instrument)
         restored.blendingMode = restoredBlendingMode

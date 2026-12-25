@@ -240,7 +240,7 @@ struct TutorialPlayerView: View {
         // only starts below that bar when the safe area includes it. Restoring the inset with
         // padding inside the menu left the first row under the bar's blur.
         .ignoresSafeArea(.container, edges: [.menu, .layers, .layerSettings, .canvasSettings,
-                                             .canvasSize, .perspective,
+                                             .canvasSize, .perspective, .toolsMenu,
                                              .drawingSettings, .colorBlending, .canvasEditor, .autosave].contains(page)
                          || tutorial.isPaletteLesson ? .bottom : .all)
         .onPreferenceChange(TutorialHintHeightKey.self) { height in
@@ -583,6 +583,9 @@ struct TutorialPlayerView: View {
                              onOpenCanvasSettings: {
                                  withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSettings() }
                              },
+                             onOpenToolsMenu: {
+                                 withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openToolsMenu() }
+                             },
                              onOpenDrawingSettings: {
                                  withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openDrawingSettings() }
                              },
@@ -726,11 +729,9 @@ struct TutorialPlayerView: View {
         }
         // Canvas setting pages stay inside the lesson, so its card and hints remain.
         if page == .canvasSettings {
-            CanvasSettingsView(controller: controller, viewportSize: screen.size,
-                               tutorial: tutorial, guides: player.guides,
-                               onOpenCanvasSize: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSize() } },
-                               onOpenPerspective: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openPerspective() } },
-                               onOpenCanvasEditor: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasEditor() } })
+            TutorialCanvasSettingsView(tutorial: tutorial,
+                                       onOpenCanvasSize: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasSize() } },
+                                       onOpenCanvasEditor: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openCanvasEditor() } })
             .background(Color.black.ignoresSafeArea())
             .transition(.opacity)
             .zIndex(1)
@@ -758,6 +759,15 @@ struct TutorialPlayerView: View {
             .transition(.opacity)
             .zIndex(1)
         }
+        // Tools lists only Perspective guides here: the lesson's way to them.
+        if page == .toolsMenu {
+            WatchToolsMenuView(controller: controller, viewportSize: screen.size, guides: player.guides,
+                               tutorial: tutorial,
+                               onOpenPerspective: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openPerspective() } })
+            .background(Color.black.ignoresSafeArea())
+            .transition(.opacity)
+            .zIndex(1)
+        }
         if page == .perspective {
             // The whole screen, as on the canvas, so the preview keeps the canvas's shape.
             PerspectiveGuidesSettingsView(controller: controller, viewportSize: paperSize(screen),
@@ -767,9 +777,8 @@ struct TutorialPlayerView: View {
             .zIndex(1)
         }
         if page == .drawingSettings {
-            DrawingSettingsView(controller: controller, viewportSize: screen.size,
-                                tutorial: tutorial,
-                                onOpenColorBlending: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openColorBlending() } })
+            TutorialDrawingSettingsView(tutorial: tutorial,
+                                        onOpenColorBlending: { withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { player.openColorBlending() } })
             .background(Color.black.ignoresSafeArea())
             .transition(.opacity)
             .zIndex(1)
@@ -852,7 +861,7 @@ struct TutorialPlayerView: View {
         switch page {
         case .canvas, .tools: false
         case .menu: menuReturnsOverBackdrop
-        case .gallery, .layers, .layerSettings, .canvasSettings, .canvasSize, .perspective,
+        case .gallery, .layers, .layerSettings, .canvasSettings, .canvasSize, .perspective, .toolsMenu,
              .drawingSettings, .colorBlending, .canvasEditor, .autosave: true
         }
     }

@@ -90,6 +90,7 @@ actor WatchArtworkRenderer {
         struct LayerKey: Equatable {
             let id: UUID?
             let opacity: Float
+            var clipped = false
             let strokes: [StrokeKey]
         }
         let documentID: ObjectIdentifier
@@ -112,8 +113,9 @@ actor WatchArtworkRenderer {
     private func historyKey(document: CanvasDocument?, strokes: [Stroke], key: WatchBitmapRenderer.CacheKey) -> HistoryKey {
         let layers: [HistoryKey.LayerKey]
         if let document {
-            layers = document.layers.filter { $0.isVisible && $0.opacity > 0 }.map {
-                .init(id: $0.id, opacity: $0.opacity, strokes: $0.strokes.map(HistoryKey.StrokeKey.init))
+            layers = WatchBitmapRenderer.compositedLayers(document).map {
+                .init(id: $0.layer.id, opacity: $0.layer.opacity, clipped: $0.clipped,
+                      strokes: $0.layer.strokes.map(HistoryKey.StrokeKey.init))
             }
         } else {
             layers = [.init(id: nil, opacity: 1, strokes: strokes.map(HistoryKey.StrokeKey.init))]

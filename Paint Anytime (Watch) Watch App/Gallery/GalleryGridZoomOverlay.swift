@@ -1,4 +1,39 @@
 import SwiftUI
+import WatchKit
+
+/// The click of a zoom started by a tap or Back, played once the zoom overlay has drawn a
+/// frame. Played right after the zoom began, the synchronous haptic call sat in that update,
+/// and the tap zoom's first frame came 160–230 ms late (device log 2026-12-14; a Crown zoom,
+/// which has no click, drew after 33–48 ms).
+@MainActor
+final class GalleryZoomClick {
+    static let shared = GalleryZoomClick()
+    /// If no overlay frame is drawn by then (the zoom ended at once), click anyway. Longer
+    /// than the late first frames seen, so the fallback does not race the frame it waits for.
+    private static let fallback = 0.4
+    private var requestedAt: Double?
+
+    func request() {
+        let time = ProcessInfo.processInfo.systemUptime
+        requestedAt = time
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallback) { [weak self] in
+            guard let self, self.requestedAt == time else { return }
+            self.play()
+        }
+    }
+
+    /// The overlay drew a frame: the click follows on the next main-queue turn, after it.
+    func frameDrawn() {
+        guard requestedAt != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.play() }
+    }
+
+    private func play() {
+        guard requestedAt != nil else { return }
+        requestedAt = nil
+        WKInterfaceDevice.current().play(.click)
+    }
+}
 
 /// The phone's slot compositor, using CGImage on watch instead of UIKit images.
 struct GalleryGridZoomOverlay: View {
@@ -10,27 +45,38 @@ struct GalleryGridZoomOverlay: View {
     @State private var settledArrival: Date?
 
     var body: some View {
-        let bounded = min(2, max(0, zoom.position))
-        let scale = 1 + zoom.position - bounded
-        let from = bounded <= 1 ? 5 : 3
-        let to = bounded <= 1 ? 3 : 1
-        let progress = bounded <= 1 ? bounded : bounded - 1
-        let blend = Double(progress * progress * (3 - 2 * progress))
-        // Ticks only while a sharp image is fading in over its low-res preview.
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("ovl")
+        // Ticks while the zoom settles (the position is sampled per display frame) and
+        // while a sharp image is fading in over its low-res preview.
         let latestArrival = zoom.imageArrivals.values.max()
-        TimelineView(.animation(paused: latestArrival == nil || latestArrival == settledArrival)) { timeline in
+        let fading = latestArrival != nil && latestArrival != settledArrival
+        // Read here so Crown steps, a new settlement and pans redraw while the timeline
+        // is paused; during a settlement these change only at its start and end.
+        let _ = (zoom.position, zoom.offsetY)
+        TimelineView(.animation(paused: !zoom.isSettling && !fading)) { timeline in
             let now = timeline.date
+            let position = zoom.position(at: now)
+            let bounded = min(2, max(0, position))
+            let scale = 1 + position - bounded
+            let from = bounded <= 1 ? 5 : 3
+            let to = bounded <= 1 ? 3 : 1
+            let progress = bounded <= 1 ? bounded : bounded - 1
+            let blend = Double(progress * progress * (3 - 2 * progress))
+            let offsetY = zoom.presentationOffsetY(position: position)
             Canvas { context, size in
+                let drawStarted = MenuGalleryTransitionDiagnostics.shared.clock()
+                defer { MenuGalleryTransitionDiagnostics.shared.measure("draw", since: drawStarted) }
+                defer { GalleryZoomClick.shared.frameDrawn() }
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
                 let anchor = zoom.elasticAnchor
                 let visible = CGRect(x: anchor.x - anchor.x / scale,
-                    y: anchor.y - (anchor.y + zoom.presentationOffsetY + zoom.topInset) / scale,
+                    y: anchor.y - (anchor.y + offsetY + zoom.topInset) / scale,
                     width: size.width / scale, height: size.height / scale)
                 context.translateBy(x: 0, y: zoom.topInset)
-                context.translateBy(x: anchor.x, y: anchor.y + zoom.presentationOffsetY)
+                context.translateBy(x: anchor.x, y: anchor.y + offsetY)
                 context.scaleBy(x: scale, y: scale)
                 context.translateBy(x: -anchor.x, y: -anchor.y)
-                if zoom.position < 0 {
+                if position < 0 {
                     let stride = GalleryZoomRules.side(5, width: zoom.viewport.width) + GalleryZoomRules.spacing
                     let leading = zoom.leading[5] ?? 0
                     let anchorRow = (zoom.index + leading) / 5
@@ -48,23 +94,34 @@ struct GalleryGridZoomOverlay: View {
                     }
                 }
                 for slot in zoom.slots {
-                    if zoom.position < 0, !(0..<5).contains(slot.columns[5] ?? -1) { continue }
+                    if position < 0, !(0..<5).contains(slot.columns[5] ?? -1) { continue }
                     guard let start = slot.frames[from], let end = slot.frames[to] else { continue }
                     let rect = CGRect(x: start.minX + (end.minX - start.minX) * progress,
                                       y: start.minY + (end.minY - start.minY) * progress,
                                       width: start.width + (end.width - start.width) * progress,
                                       height: start.height + (end.height - start.height) * progress)
                     guard rect.intersects(visible) else { continue }
-                    context.fill(Path(rect), with: .color(.black))
+                    // Neighbors fade out toward 1:1, where the pager shows the photo alone.
+                    let opacity = zoom.slotOpacity(slot, position: position)
+                    guard opacity > 0 else { continue }
+                    var slotContext = context
+                    slotContext.opacity = opacity
+                    slotContext.fill(Path(rect), with: .color(.black))
                     if let url = slot.images[from] {
-                        drawArtwork(url, in: rect, now: now, context: context)
+                        drawArtwork(url, in: rect, now: now, context: slotContext)
                     }
-                    if !slot.preservesSource(from: from, to: to), slot.images[to] != slot.images[from] {
-                        var destination = context
-                        destination.opacity = blend
+                    // Toward 1:1 the photos around the focal one only darken. Blending them
+                    // into their 1:1 photos (the focal photo's left and right neighbors) showed
+                    // half a switch to another photo that the fade then cut off.
+                    let keepsSource = to == 1 && slot.images[1] != zoom.target
+                    if !keepsSource, !slot.preservesSource(from: from, to: to), slot.images[to] != slot.images[from] {
+                        var destination = slotContext
+                        destination.opacity *= blend
                         destination.drawLayer { layer in
                             layer.fill(Path(rect), with: .color(.black))
-                            if let url = slot.images[to] { drawArtwork(url, in: rect, now: now, context: layer) }
+                            if let url = slot.images[to] {
+                                drawArtwork(url, in: rect, now: now, context: layer)
+                            }
                         }
                     }
                 }
@@ -82,7 +139,7 @@ struct GalleryGridZoomOverlay: View {
         .gesture(DragGesture(minimumDistance: 1)
             .updating($dragging) { _, active, _ in active = true }
             .onChanged { zoom.pan(to: $0.translation.height) }
-            .onEnded { _ in if zoom.isPanning { zoom.endPan() } })
+            .onEnded { if zoom.isPanning { zoom.endPan(velocity: $0.velocity.height) } })
         .simultaneousGesture(SpatialTapGesture().onEnded { onTap($0.location) })
         .onChange(of: dragging) { _, active in
             if !active, zoom.isPanning { zoom.endPan() }

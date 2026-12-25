@@ -25,6 +25,17 @@ struct ContentView: View {
     }
     /// The built-in controls are the morph menus; any other arrangement is a custom layout.
     private var usesMorphToolbar: Bool { customLayout == nil }
+    @AppStorage(CanvasControlLayout.cameraStorageKey) private var cameraLayoutData = Data()
+    @State private var cameraLayoutCache = CanvasControlLayoutCache(kind: .camera)
+    /// The free camera's custom layout, or nil for its built-in eyedropper and ✓.
+    private var cameraLayout: CanvasControlLayout? { cameraLayoutCache.layout(for: cameraLayoutData) }
+    /// The custom layout on screen: the free camera's while the canvas moves.
+    private var shownCustomLayout: CanvasControlLayout? { isMovingCanvas ? cameraLayout : customLayout }
+    /// The free camera shows its built-in eyedropper and ✓.
+    private var showsCameraControls: Bool { isMovingCanvas && cameraLayout == nil }
+    /// An action of the free camera's layout that leaves the camera; it runs once the
+    /// camera has closed, so closing does not undo it (leaving deactivates the lasso).
+    @State private var pendingCameraAction: CanvasQuickAction?
     private var showsMorphToolbar: Bool {
         get { morphState.showsMorphToolbar }
         nonmutating set { morphState.showsMorphToolbar = newValue }
@@ -54,8 +65,15 @@ struct ContentView: View {
     @State private var layerMoveName: String?
     @State private var layerMoveID = UUID()
     @State private var showsAppSettings = false
+    /// A fresh install's "What's New", shown at the first tap on More, Layers or the brush
+    /// editor after the welcome flow, and what that tap was opening.
+    @State private var showsWhatsNew = false
+    @State private var afterWhatsNew: WhatsNewDestination?
     /// An action chosen in the More menu, run once the menu has closed.
     @State private var pendingMenuAction: CanvasQuickAction?
+    /// Text confirmed in the menu's text editor, and the width of its preview; placed on the
+    /// canvas once the menu has closed.
+    @State private var pendingText: CanvasText?
     /// The canvas Tutorial button presents the menu sheet on the chapter choice.
     @State private var opensTutorialChapters = false
     /// The menu's tutorial is on screen. Set behind the closed iris once the tutorial
@@ -132,7 +150,9 @@ struct ContentView: View {
             .environment(\.colorScheme, .dark)
         }
         .modifier(QuickSettingsPresentation(action: $quickSettings, controller: controller,
-                                            viewportSize: canvasSize))
+                                            viewportSize: canvasSize,
+                                            onInsertText: { pendingText = $0 },
+                                            onDismiss: insertPendingText))
         .modifier(ReferencePresentation(isPresented: $showsReferenceFullscreen, controller: controller,
                                         viewportSize: canvasSize))
         .modifier(SketchAssistRequirementsAlert(isPresented: $showsSketchAssistRequirements))
@@ -150,6 +170,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showsLayers) {
             WatchLayersView(controller: controller, canvasSize: controller.document.size(fallback: canvasSize))
+        }
+        .fullScreenCover(isPresented: $showsWhatsNew, onDismiss: openAfterWhatsNew) {
+            WatchWhatsNewView(onContinue: { showsWhatsNew = false })
         }
         .onChange(of: showsAppSettings) { _, shows in
             // The prewarmed gallery is dropped in the sheet's onDismiss: tearing it down
@@ -170,11 +193,19 @@ struct ContentView: View {
         .accessibilityHidden(showsAppSettings)
         .task(id: showsAppSettings) {
             guard showsAppSettings, !showsGallery, !prewarmsGallery else { return }
+            // Debug builds: the transition HUD records from the menu's opening, so long
+            // frames while the menu waits for a choice show up with their time.
+            let diagnostics = MenuGalleryTransitionDiagnostics.shared
+            diagnostics.begin(origin: "menu")
             // After the menu's own presentation. Building the grid briefly occupies the
             // main thread, so it is not done while the menu is still sliding in.
+            // Suspected cause of the menu ignoring taps just after it opens; see
+            // .agents/work/2026-12-12-more-menu-responsiveness/notes.md.
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled, showsAppSettings, !showsGallery, !prewarmsGallery,
-                  !showsMenuTutorial, menuOnboarding.tutorialFolder == nil else { return }
+                  !showsMenuTutorial, menuOnboarding.tutorialFolder == nil,
+                  RenderDebugSettings.shared.prewarmsGalleryUnderMenu else { return }
+            diagnostics.mark("prewarm", awaitsFrame: true)
             mountGalleryInvisibly(active: false)
             withoutAnimations { prewarmsGallery = true }
         }
@@ -192,6 +223,7 @@ struct ContentView: View {
             galleryTransition.hidesMenuContent = false
             // Closed without choosing Gallery: drop the prewarmed one once the menu is gone.
             if !showsAppSettings && !showsGallery { unmountPrewarmedGallery() }
+            insertPendingText()
             // Another sheet cannot present while the menu is still dismissing.
             guard let action = pendingMenuAction else { return }
             pendingMenuAction = nil
@@ -203,7 +235,19 @@ struct ContentView: View {
             }, onFinish: {
                 showsAppSettings = false
             }, opensTutorialChapters: opensTutorialChapters, transition: galleryTransition, onCanvasAction: { action in
+                if action == .clear {
+                    // The menu has confirmed it: clear behind the menu so its dismissal
+                    // reveals the empty canvas with the controls already folded.
+                    controller.cancelStroke()
+                    if controller.canClear { session.performCanvasAction(.clear) }
+                    foldMorphsWithoutAnimation()
+                    showsAppSettings = false
+                    return
+                }
                 pendingMenuAction = action
+                showsAppSettings = false
+            }, onInsertText: { text in
+                pendingText = text
                 showsAppSettings = false
             })
         }
@@ -268,6 +312,11 @@ struct ContentView: View {
             DestructiveConfirmationView(title: action.title, confirmTitle: L10n.text("Clear")) {
                 session.pendingCanvasAction = nil
             } onConfirm: {
+                // Fold the menu behind the confirmation, so its dismissal
+                // reveals the cleared canvas with the menu already closed.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { showsContentActions = false }
                 session.pendingCanvasAction = nil
                 session.performCanvasAction(action)
             }
@@ -307,6 +356,10 @@ struct ContentView: View {
                 lasso.deactivate()
                 isEyedropperActive = false
                 hasEyedropperSession = false
+                if let action = pendingCameraAction {
+                    pendingCameraAction = nil
+                    performQuickAction(action)
+                }
             }
         }
         .onChange(of: session.canvasSessionID) { _, _ in
@@ -477,23 +530,24 @@ struct ContentView: View {
                               session: session, lasso: lasso, size: geometry.size,
                               canvasOrigin: geometry.frame(in: .global).origin,
                               isVisible: isActive && !showsGallery && !showsToolSettings &&
-                                  (customLayout == nil || isMovingCanvas || lasso.isActive),
-                              usesMorphToolbar: usesMorphToolbar, isMovingCanvas: isMovingCanvas,
+                                  (shownCustomLayout == nil || showsCameraControls || lasso.isActive),
+                              usesMorphToolbar: usesMorphToolbar, isMovingCanvas: showsCameraControls,
                               isEyedropperActive: isEyedropperActive,
-                              showsToolSettings: $showsToolSettings, showsAppSettings: $showsAppSettings,
-                              showsLayers: $showsLayers,
+                              showsToolSettings: gatedShowsToolSettings, showsAppSettings: gatedShowsAppSettings,
+                              showsLayers: gatedShowsLayers,
                               onStartLasso: { startLasso() }, onFinishLasso: finishLasso,
                               onMoveSelectionLayer: moveSelectionLayer,
                               onClearLayerMoveName: { withAnimation(.easeOut(duration: 0.2)) { layerMoveName = nil } })
                 .modifier(CanvasMenuControlVisibility(isHidden: showsAppSettings))
                 .zIndex(3)
 
-            if let customLayout, isActive, !showsGallery, !showsToolSettings,
-               !isMovingCanvas, !lasso.isActive, controller.activeStroke == nil {
-                CustomCanvasControls(layout: customLayout, state: morphState,
+            if let shownCustomLayout, isActive, !showsGallery, !showsToolSettings,
+               !showsCameraControls, !lasso.isActive, controller.activeStroke == nil {
+                CustomCanvasControls(layout: shownCustomLayout, state: morphState,
                                      regions: controlRegions, controller: controller,
                                      size: geometry.size,
                                      canvasOrigin: geometry.frame(in: .global).origin,
+                                     selectedActions: isMovingCanvas && isEyedropperActive ? [.eyedropper] : [],
                                      onAction: performQuickAction)
                     .modifier(CanvasMenuControlVisibility(isHidden: showsAppSettings || quickSettings != nil))
                     .zIndex(3)
@@ -580,11 +634,16 @@ struct ContentView: View {
         // Debug builds: the transition timeline, above the canvas and the gallery,
         // with the gallery tap/Back panel stacked on top of it.
         .overlay(alignment: .bottom) {
-            VStack(spacing: 2) {
-                #if DEBUG
-                WatchGalleryTapHUD()
-                #endif
-                MenuGalleryTransitionHUD()
+            // Hidden while the timelapse is measured: its panel is in the timelapse page.
+            // The gallery keeps them: the timelapse plays in a sheet that covers them, and
+            // the zoom and menu → gallery timelines are measured there.
+            if !TimelapseDebug.isEnabled || showsGallery {
+                VStack(spacing: 2) {
+                    #if DEBUG
+                    WatchGalleryTapHUD()
+                    #endif
+                    MenuGalleryTransitionHUD()
+                }
             }
         }
         .onAppear {
@@ -604,18 +663,70 @@ struct ContentView: View {
     /// straight into hidden bars, so the drawn controls fell back to estimated corners.
     /// The anchors are invisible, so the bars show nothing for that one layout pass.
     private var hidesCanvasBars: Bool {
-        customLayout != nil && isActive && menuOnboarding.tutorialFolder == nil
-            && !showsGallery && !showsToolSettings && !isMovingCanvas && !lasso.isActive
+        shownCustomLayout != nil && isActive && menuOnboarding.tutorialFolder == nil
+            && !showsGallery && !showsToolSettings && !showsCameraControls && !lasso.isActive
             && controlRegions.hasCustomLayoutAnchors
+    }
+
+    // MARK: - What's New at the first tap
+
+    /// The toolbar's and the morphs' way into the menu, Layers and the brush editor:
+    /// opening is held for "What's New" when it is due, closing passes straight through.
+    private var gatedShowsAppSettings: Binding<Bool> {
+        Binding(get: { showsAppSettings }, set: { shows in
+            if shows, !showsAppSettings, showsWhatsNewInstead(of: .menu) { return }
+            showsAppSettings = shows
+        })
+    }
+
+    private var gatedShowsLayers: Binding<Bool> {
+        Binding(get: { showsLayers }, set: { shows in
+            if shows, !showsLayers, showsWhatsNewInstead(of: .layers) { return }
+            showsLayers = shows
+        })
+    }
+
+    private var gatedShowsToolSettings: Binding<Bool> {
+        Binding(get: { showsToolSettings }, set: { shows in
+            if shows, !showsToolSettings, showsWhatsNewInstead(of: .toolSettings) { return }
+            showsToolSettings = shows
+        })
+    }
+
+    /// After the welcome flow of a fresh install the canvas the iris opens onto stays the
+    /// person's own; "What's New" waits for their first tap on More, Layers or the brush
+    /// editor and opens what they tapped once it closes. Not during a tutorial.
+    private func showsWhatsNewInstead(of destination: WhatsNewDestination) -> Bool {
+        guard isActive, !showsWhatsNew, menuOnboarding.tutorialFolder == nil,
+              WhatsNew.isDueOnFirstTap() else { return false }
+        controller.cancelStroke()
+        afterWhatsNew = destination
+        showsWhatsNew = true
+        return true
+    }
+
+    /// Continue, or any other way the screen closed: it counts as seen. The tapped screen
+    /// opens only now, since another presentation cannot start while this one dismisses.
+    private func openAfterWhatsNew() {
+        WhatsNew.markShown()
+        guard let destination = afterWhatsNew else { return }
+        afterWhatsNew = nil
+        switch destination {
+        case .menu: showsAppSettings = true
+        case .layers: showsLayers = true
+        case .toolSettings: showsToolSettings = true
+        case .quickAction(let action): performQuickAction(action)
+        }
     }
 
     /// Kept out of `body` so the view stays within type-checking limits.
     private var canvasToolbar: CanvasToolbar {
         CanvasToolbar(
             controller: controller, lasso: lasso, lassoToolbarInput: lassoToolbarInput,
-            morphState: morphState, customLayout: customLayout,
+            // A custom free-camera layout replaces the camera's own toolbar controls.
+            morphState: morphState, customLayout: shownCustomLayout,
             isShown: isActive && menuOnboarding.tutorialFolder == nil && !showsGallery,
-            isMovingCanvas: isMovingCanvas,
+            isMovingCanvas: showsCameraControls,
             hasActiveStroke: controller.activeStroke != nil,
             instrument: controller.pencilStyle.instrument,
             lassoIsActive: lasso.isActive,
@@ -629,7 +740,7 @@ struct ContentView: View {
             hidesMenuControls: showsAppSettings,
             hidesCustomAnchors: showsAppSettings || quickSettings != nil,
             reduceMotion: reduceMotion,
-            showsToolSettings: $showsToolSettings, showsAppSettings: $showsAppSettings,
+            showsToolSettings: gatedShowsToolSettings, showsAppSettings: gatedShowsAppSettings,
             isEyedropperActive: $isEyedropperActive, hasEyedropperSession: $hasEyedropperSession,
             cameraSampledColor: $cameraSampledColor,
             toolSettingsCorner: toolSettingsCorner,
@@ -646,7 +757,7 @@ struct ContentView: View {
     /// (device log: the top-trailing control). Do what that collapsed control does.
     private func forwardCanvasTap(_ control: CanvasToolbarControl) {
         if control == .reference { return openReference() }
-        guard hidesCanvasBars, let customLayout else { return }
+        guard hidesCanvasBars, let customLayout = shownCustomLayout else { return }
         let index: Int
         if case .custom(let slot) = control { index = slot }
         else if let slot = CustomCanvasControls.anchors.firstIndex(of: control) { index = slot }
@@ -766,12 +877,15 @@ struct ContentView: View {
     }
 
     private func performQuickAction(_ action: CanvasQuickAction) {
+        if isMovingCanvas { return performCameraAction(action) }
         guard isActive, controller.activeStroke == nil, !showsAppSettings,
               quickSettings == nil, !showsGallery, !showsToolSettings,
               !isMovingCanvas, !lasso.isActive else { return }
         // Native toolbar slots stay enabled; a tap with nothing to undo, redo or clear
         // gets a haptic and leaves the morph open.
         guard action.isAvailable(in: controller) else { return UnavailableActionFeedback.play() }
+        // Before the collapse: the morph is left as it was, for the action to run after "What's New".
+        if WhatsNewDestination.opens(action), showsWhatsNewInstead(of: .quickAction(action)) { return }
         // Every option except Undo, Redo, Tool settings and More collapses the morph with the
         // same spring as opening; those two screens push in, and a collapse fights that transition.
         // Save shows its overlay now and exports only after the collapse settles:
@@ -826,9 +940,10 @@ struct ContentView: View {
             galleryLaunchID = UUID()
             showsGallery = true
         case .language, .canvasSize, .toolSynchronization, .visiblePalettes, .blending,
-             .perspectiveGuides, .canvasEditor, .autosave, .share, .reference, .display:
+             .perspectiveGuides, .canvasEditor, .autosave, .share, .reference, .display, .text:
             quickSettings = action
         case .eraserToggle: controller.toggleEraser()
+        case .fillToggle: controller.toggleFill()
         // Close only collapses the morph (above).
         case .closeMorph: break
         case .sketchAssist:
@@ -856,7 +971,8 @@ struct ContentView: View {
             cameraSampledColor = nil
             showsSampledPalette = true
         case .more: showsAppSettings = true
-        case .nothing: break
+        // The free camera's ✓ has nothing to finish on the canvas.
+        case .finishCamera, .nothing: break
         }
     }
 
@@ -868,6 +984,41 @@ struct ContentView: View {
         controller.cancelStroke()
         foldMorphsWithoutAnimation()
         showsReferenceFullscreen = true
+    }
+
+    /// An action of the free camera's custom layout. ✓ and the eyedropper work as the built-in
+    /// camera controls do; Undo, Redo and the eraser and fill toggles act without leaving the camera.
+    /// Any other action closes the camera, dropping an unconfirmed eyedropper pick, and then
+    /// runs as on the canvas.
+    private func performCameraAction(_ action: CanvasQuickAction) {
+        guard cameraLayout != nil, isActive, controller.activeStroke == nil, !showsAppSettings,
+              quickSettings == nil, !showsGallery, !showsToolSettings, !lasso.isActive else { return }
+        guard action.isAvailable(in: controller) else { return UnavailableActionFeedback.play() }
+        if !action.keepsMorphOpen {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
+                morphState.customExpandedSlot = nil
+            }
+        }
+        controller.cancelStroke()
+        switch action {
+        case .finishCamera, .camera: finishCameraTool()
+        case .eyedropper:
+            isEyedropperActive.toggle()
+            // Deselecting cancels the pick, so ✓ won't open the color editor.
+            hasEyedropperSession = isEyedropperActive
+            if !isEyedropperActive { cameraSampledColor = nil }
+        case .undo:
+            if controller.canUndo { controller.undo() }
+        case .redo:
+            if controller.canRedo { controller.redo() }
+        case .eraserToggle: controller.toggleEraser()
+        case .fillToggle: controller.toggleFill()
+        case .closeMorph, .nothing: break
+        default:
+            pendingCameraAction = action
+            cameraSampledColor = nil
+            isMovingCanvas = false
+        }
     }
 
     private func finishCameraTool() {
@@ -889,6 +1040,19 @@ struct ContentView: View {
         showsMorphToolbar = false
         showsSelectionActions = false
         lasso.activate(lockedTo: lockedMode)
+    }
+
+    /// Places the text in the middle of the visible canvas, selected for adjusting.
+    private func insertPendingText() {
+        guard let pending = pendingText else { return }
+        pendingText = nil
+        guard isActive, !showsGallery, let mapping = lassoToolbarInput.mapping else { return }
+        let paper = CGRect(origin: .zero, size: mapping.paperSize)
+        let visible = mapping.visibleRect.intersection(paper)
+        guard let object = pending.object(in: visible.isEmpty ? paper : visible,
+                                          zoomScale: mapping.zoomScale, displayScale: displayScale) else { return }
+        startLasso()
+        lasso.insert(object, controller: controller)
     }
 
     private func setShowsSelectionActions(_ shows: Bool) {
@@ -951,8 +1115,8 @@ struct ContentView: View {
             if control == .reference { return !lasso.isActive && !isMovingCanvas }
             if lasso.isWaitingForSketchAssistResult { return lasso.showsSketchAssistCancel && control == .more }
             if lasso.isActive { return (!showsSelectionActions && control == .tools) || control == .canvasToolsMorph || (showsSelectionActions && control == .morph) || (lasso.showsSketchAssistCancel && control == .more) }
-            if isMovingCanvas { return control == .tools || control == .more }
-            if let customLayout {
+            if showsCameraControls { return control == .tools || control == .more }
+            if let customLayout = shownCustomLayout {
                 if case .custom = control { return true }
                 // An empty slot keeps an invisible native anchor only so the clock stays put;
                 // protecting it left a dead zone in an empty corner of the canvas.

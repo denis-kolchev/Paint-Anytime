@@ -4,13 +4,15 @@ import ImageIO
 
 /// Original proportions and prefix heights, captured when the inbox changes.
 /// No file reads or image decoding are needed during a zoom gesture.
-struct GalleryImageLayout {
+/// Building one opens every image file: build it off the main actor (~5 ms a file on watch).
+nonisolated struct GalleryImageLayout: Sendable {
     private var ratios: [URL: CGFloat] = [:]
     private var prefixHeights: [CGFloat] = [0]
 
-    init(images: [URL] = []) {
+    /// `reusing` supplies proportions already read, so a list change reads only new files.
+    init(images: [URL] = [], reusing previous: GalleryImageLayout? = nil) {
         for url in images {
-            let ratio: CGFloat = autoreleasepool {
+            let ratio: CGFloat = previous?.ratios[url] ?? autoreleasepool {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL,
                     [kCGImageSourceShouldCache: false] as CFDictionary),
                       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

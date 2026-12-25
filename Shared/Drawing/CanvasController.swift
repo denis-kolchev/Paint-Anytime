@@ -38,6 +38,7 @@ final class CanvasController: ObservableObject {
     func selectInstrument(_ instrument: DrawingInstrument) { tools.selectInstrument(instrument) }
     func style(for instrument: DrawingInstrument) -> PencilStyle { tools.style(for: instrument) }
     func toggleEraser() { tools.toggleEraser() }
+    func toggleFill() { tools.toggleFill() }
     var drawingColor: SIMD4<Float> { tools.drawingColor }
     func setDrawingColor(_ color: SIMD4<Float>) { tools.setDrawingColor(color) }
     func setSynchronizeWidth(_ enabled: Bool) { tools.setSynchronizeWidth(enabled) }
@@ -103,6 +104,7 @@ final class CanvasController: ObservableObject {
             || document.layers.first.map { $0 != CanvasLayer(id: $0.id) } == true
             || document.backgroundColor != SIMD4<Float>(1, 1, 1, 1)
             || !document.backgroundIsVisible
+            || document.frame != nil
     }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -140,34 +142,102 @@ final class CanvasController: ObservableObject {
     }
 
     func addLayer() {
-        let usedNumbers = document.layers.compactMap { Int($0.name.replacingOccurrences(of: "Layer ", with: "")) }
+        // Names are typed by the user too: count only default ones, and never overflow.
+        let usedNumbers = document.layers.compactMap { $0.name.hasPrefix("Layer ") ? Int($0.name.dropFirst(6)) : nil }
+            .filter { $0 < Int.max }
         let layer = CanvasLayer(name: "Layer \((usedNumbers.max() ?? 0) + 1)")
         let index = selectedLayerIndex + 1
-        editLayers { $0.layers.insert(layer, at: index) }
+        let old = document
+        editLayers {
+            $0.layers.insert(layer, at: index)
+            // Inside a clipping group the new layer joins it instead of becoming its base.
+            $0.repairClipping(after: old, moved: layer.id)
+        }
         selectedLayerID = layer.id
     }
 
     func deleteLayer(_ id: UUID) {
         guard document.layers.count > 1, document.layers.contains(where: { $0.id == id }) else { return }
+        let old = document
         editLayers {
             $0.layers.removeAll { $0.id == id }
             if $0.layers.isEmpty { $0.layers = [CanvasLayer()] }
+            $0.repairClipping(after: old)
         }
         if selectedLayerID == id { selectedLayerID = document.layers.last?.id }
+    }
+
+    /// One undo step; at least one layer always remains.
+    func deleteLayers(_ ids: Set<UUID>) {
+        guard document.layers.contains(where: { ids.contains($0.id) }),
+              document.layers.contains(where: { !ids.contains($0.id) }) else { return }
+        let old = document
+        editLayers {
+            $0.layers.removeAll { ids.contains($0.id) }
+            $0.repairClipping(after: old)
+        }
+        if let selectedLayerID, ids.contains(selectedLayerID) { self.selectedLayerID = document.layers.last?.id }
+    }
+
+    /// Places a copy above each layer in one undo step and selects the topmost copy.
+    /// Copies get new stroke IDs: caches and the lasso key their work by stroke.
+    func duplicateLayers(_ ids: Set<UUID>) {
+        guard document.layers.contains(where: { ids.contains($0.id) }) else { return }
+        var topCopy: UUID?
+        editLayers { document in
+            var layers: [CanvasLayer] = []
+            for layer in document.layers {
+                layers.append(layer)
+                guard ids.contains(layer.id) else { continue }
+                var copy = layer
+                copy.id = UUID()
+                copy.strokes = layer.strokes.map { $0.copy() }
+                layers.append(copy)
+                topCopy = copy.id
+            }
+            document.layers = layers
+        }
+        if let topCopy { selectedLayerID = topCopy }
+    }
+
+    /// Replaces `ids` with `merged` in one undo step, at the topmost merged layer's place.
+    func mergeLayers(_ ids: Set<UUID>, into merged: CanvasLayer) {
+        guard ids.count >= 2,
+              let top = document.layers.lastIndex(where: { ids.contains($0.id) }) else { return }
+        let below = document.layers[..<top].filter { ids.contains($0.id) }.count
+        let old = document
+        editLayers {
+            $0.layers.removeAll { ids.contains($0.id) }
+            $0.layers.insert(merged, at: top - below)
+            $0.repairClipping(after: old, merged: (ids, merged.id))
+        }
+        selectedLayerID = merged.id
     }
 
     func moveLayer(_ id: UUID, to target: UUID) {
         guard let from = document.layers.firstIndex(where: { $0.id == id }),
               let to = document.layers.firstIndex(where: { $0.id == target }), from != to else { return }
+        let old = document
         editLayers {
             let layer = $0.layers.remove(at: from)
             $0.layers.insert(layer, at: to)
+            $0.repairClipping(after: old, moved: id)
         }
     }
 
     func updateLayer(_ id: UUID, _ edit: (inout CanvasLayer) -> Void) {
         guard let index = document.layers.firstIndex(where: { $0.id == id }) else { return }
         editLayers { edit(&$0.layers[index]) }
+    }
+
+    /// Applies `edit` to every layer in `ids` as one undo step.
+    func updateLayers(_ ids: Set<UUID>, _ edit: (inout CanvasLayer) -> Void) {
+        guard document.layers.contains(where: { ids.contains($0.id) }) else { return }
+        editLayers { document in
+            for index in document.layers.indices where ids.contains(document.layers[index].id) {
+                edit(&document.layers[index])
+            }
+        }
     }
 
     /// A complete selection drag is one undoable edit, independent of preview frames.
@@ -203,6 +273,14 @@ final class CanvasController: ObservableObject {
         clearDocumentRevision = documentRevision
     }
 
+    /// Sets or removes the frame over every layer as one Undo step; a frame without
+    /// width is removed.
+    func setFrame(_ frame: CanvasFrame?) {
+        let frame = frame.flatMap { $0.width > 0 ? $0 : nil }
+        guard frame != document.frame else { return }
+        editLayers { $0.frame = frame }
+    }
+
     /// Geometry stays editable; the complete document participates in history.
     /// The canvas turns clockwise by `quarterTurns` first; `origin` and resampling then
     /// apply to the turned canvas, so one change can rotate, resize and place the drawing.
@@ -229,6 +307,11 @@ final class CanvasController: ObservableObject {
         editLayers { document in
             document.canvasSize = newSize
             if let resolution { document.resolution = resolution }
+            // The frame keeps its share of a resampled drawing, as stroke widths do.
+            if var frame = document.frame {
+                frame.width = min(CanvasFrame.maximumWidth, max(1, frame.width * sqrt(sx * sy)))
+                document.frame = frame
+            }
             for layer in document.layers.indices {
                 document.layers[layer].strokes = document.layers[layer].strokes.map { original in
                     if original.transform != .identity || original.raster != nil || !original.excludedAreas.isEmpty || !original.erasures.isEmpty {
@@ -466,6 +549,7 @@ final class CanvasController: ObservableObject {
         document.layers = [firstLayer]
         document.backgroundColor = SIMD4(1, 1, 1, 1)
         document.backgroundIsVisible = true
+        document.frame = nil
         clearDocumentRevision = documentRevision
         // A cleared canvas starts a new drawing; its first stroke sets the start time.
         resetMetadata(to: ProjectMetadata())

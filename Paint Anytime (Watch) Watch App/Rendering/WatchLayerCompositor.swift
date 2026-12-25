@@ -7,6 +7,25 @@ import os
 nonisolated extension WatchBitmapRenderer {
     /// Layers are isolated so erasers never punch through neighbouring artwork.
     final class LayerCache {
+        /// Keep replaced inks for Undo and Redo (`previousInks`). A cache that only plays
+        /// forward, like the timelapse's, needs none of them.
+        let keepsPreviousInks: Bool
+        /// Record Undo/Redo patches of each change (`recordPatches`). Off, a change costs
+        /// no crop and LZ4, and going back replays the layer (`TimelapseDebug.skipsPatches`).
+        let recordsPatches: Bool
+        /// Bytes of float inks kept before the least recently used are compressed; the
+        /// compressed ones keep a quarter of it. Every cache uses `inkByteLimit` but the
+        /// iPhone's timelapse: it composites every layer above the newest strokes each
+        /// frame, so a budget below those layers made each frame restore ~20 of them.
+        /// The timelapse renderer moves it with the memory left (`setInkBudget`).
+        private(set) var inkBudget: Int
+
+        init(keepsPreviousInks: Bool = true, recordsPatches: Bool = true, inkBudget: Int? = nil) {
+            self.keepsPreviousInks = keepsPreviousInks
+            self.recordsPatches = recordsPatches
+            self.inkBudget = inkBudget ?? Self.inkByteLimit
+        }
+
         var size: CGSize = .zero
         var scale: CGFloat = 0
         /// Canvas point at the top-left pixel; non-zero when this cache serves a viewport region.
@@ -45,8 +64,19 @@ nonisolated extension WatchBitmapRenderer {
             var access: UInt64
         }
         /// Compressed inks stay within a quarter of the live ink budget.
-        static var compressedByteLimit: Int { inkByteLimit / 4 }
+        private var compressedByteLimit: Int { inkBudget / 4 }
         private(set) var compressedInkHits = 0
+        #if DEBUG
+        /// `TimelapseDebug`: bytes held now, by kind.
+        var debugBytes: (inks: Int, compressed: Int, previous: Int, patches: Int, composite: Int) {
+            (inks.values.reduce(0) { $0 + Self.bytes($1.ink) },
+             compressedInks.values.reduce(0) { $0 + $1.data.count },
+             previousInks.reduce(0) { $0 + Self.bytes($1.ink) },
+             patchBytes,
+             (composite.map { $0.image.bytesPerRow * $0.image.height } ?? 0)
+                + (upperComposite.map { $0.image.bytesPerRow * $0.image.height } ?? 0))
+        }
+        #endif
         /// Snapshots replaced by later commits, newest first. Undo and Redo return to one
         /// of these exactly, so the first frame after them needs no replay of the layer.
         private var previousInks: [(layerID: UUID, revisions: [UUID], ink: InkSnapshot)] = []
@@ -94,9 +124,9 @@ nonisolated extension WatchBitmapRenderer {
         }
 
         /// Never evicts `layerID`, the ink just stored, so the cache never empties here.
-        private func evictInks(keeping layerID: UUID) {
+        private func evictInks(keeping layerID: UUID?) {
             var total = inks.values.reduce(0) { $0 + Self.bytes($1.ink) }
-            while total > Self.inkByteLimit,
+            while total > inkBudget,
                   let oldest = inks.keys.filter({ $0 != layerID })
                       .min(by: { inkAccess[$0, default: 0] < inkAccess[$1, default: 0] }),
                   let removed = inks.removeValue(forKey: oldest) {
@@ -129,7 +159,7 @@ nonisolated extension WatchBitmapRenderer {
                 bitsPerComponent: image.bitsPerComponent, bitsPerPixel: image.bitsPerPixel, bitmapInfo: image.bitmapInfo,
                 space: space, access: access)
             var total = compressedInks.values.reduce(0) { $0 + $1.data.count }
-            while total > Self.compressedByteLimit,
+            while total > compressedByteLimit,
                   let oldest = compressedInks.min(by: { $0.value.access < $1.value.access })?.key,
                   let removed = compressedInks.removeValue(forKey: oldest) {
                 total -= removed.data.count
@@ -173,8 +203,12 @@ nonisolated extension WatchBitmapRenderer {
             if isEdit, let previous = inks[layerID], previous.revisions != revisions {
                 pruneRedo(of: layerID, at: LayerState(previous.revisions), keeping: LayerState(revisions))
             }
+            // Patches are recorded either way (unless `recordsPatches` is off); only the
+            // whole-ink fallback is optional.
             if let previous = inks[layerID], previous.revisions != revisions, !patched,
-               !recordPatches(layerID: layerID, from: previous, to: revisions, ink: ink, isEdit: isEdit) {
+               !(recordsPatches
+                 && recordPatches(layerID: layerID, from: previous, to: revisions, ink: ink, isEdit: isEdit)),
+               keepsPreviousInks {
                 previousInks.removeAll { $0.layerID == layerID && $0.revisions == previous.revisions }
                 previousInks.insert((layerID, previous.revisions, previous.ink), at: 0)
             }
@@ -227,6 +261,14 @@ nonisolated extension WatchBitmapRenderer {
         func releaseSpareCopies() {
             compressedInks.removeAll()
             previousInks.removeAll()
+        }
+
+        /// Sets the budget for float inks and, when it shrank, compresses the least recently
+        /// used inks down to it now rather than at the next store.
+        func setInkBudget(_ budget: Int) {
+            let shrinks = budget < inkBudget
+            inkBudget = max(1, budget)
+            if shrinks { evictInks(keeping: nil) }
         }
 
         fileprivate func retainLayers(_ ids: Set<UUID>) {
@@ -552,11 +594,16 @@ nonisolated extension WatchBitmapRenderer {
                 let id: UUID
                 let revisions: [UUID]
                 let opacity: Float
+                let clipped: Bool
             }
             let background: SIMD4<Float>
             let layers: [Layer]
         }
         fileprivate var composite: (key: CompositeKey, image: CGImage)?
+        /// The layers above the focus layer's clipping group, composited over transparency
+        /// (`render(focusLayerID:)`, the timelapse): a frame then needs the float ink of
+        /// the focus group only, instead of every layer above it as well.
+        fileprivate var upperComposite: (key: CompositeKey, image: CGImage)?
         /// Eraser regions survive layer rebuilds (Undo past retained snapshots, resizes).
         let masks = ErasureMaskCache()
         // The layered renderer must keep coverage between input events too.
@@ -827,6 +874,7 @@ nonisolated extension WatchBitmapRenderer {
         func clearCommittedImages() {
             inks.removeAll()
             composite = nil
+            upperComposite = nil
         }
 
         private(set) var replayedStrokeCount = 0
@@ -834,22 +882,31 @@ nonisolated extension WatchBitmapRenderer {
 
         fileprivate func didReplay(_ count: Int) { replayedStrokeCount += count }
         fileprivate func didBuildComposite() { compositeBuildCount += 1 }
+        private(set) var upperCompositeBuildCount = 0
+        fileprivate func didBuildUpperComposite() { upperCompositeBuildCount += 1 }
     }
 
     /// Layered frame: paper, the cached composite of lower layers, then each layer's
     /// committed ink (with the live stroke on the selected layer) in sequential blend order.
+    /// `drawsFrame` adds the document's frame over everything: for whole-canvas images that
+    /// leave the canvas (save, share, eyedropper). Lasso, merge and the canvas's own tiles
+    /// leave it out; the canvas view draws it above its rasters.
     static func render(document: CanvasDocument, size: CGSize, scale: CGFloat, origin: CGPoint = .zero,
                        isRegion: Bool = false,
                        activeStroke: Stroke? = nil, selectedLayerID: UUID? = nil,
                        cache: LayerCache? = nil, selection: WatchSelectionPreview? = nil,
-                       paper: CGSize? = nil, checkerboard: Bool = false) -> CGImage? {
+                       paper: CGSize? = nil, checkerboard: Bool = false, drawsFrame: Bool = false,
+                       focusLayerID: UUID? = nil) -> CGImage? {
+        // `focusLayerID`: with no live stroke, the layer that changes from render to render
+        // (the timelapse's newest strokes). The paper and layers below it are cached as one
+        // composite, as below a live stroke, so a frame needs only the inks from it up.
         // One-off whole-canvas renders (save, share, eyedropper, previews) of a large canvas
         // go through horizontal strips: each layer's float ink (16 B/px) then exists for
         // one strip at a time instead of for the whole paper.
         if cache == nil, !isRegion, origin == .zero, activeStroke == nil, selection == nil,
            size.width > 0, size.height > 0, scale > 0,
            ceil(size.width * scale) * ceil(size.height * scale) > stripRenderPixelThreshold {
-            return renderInStrips(document: document, size: size, scale: scale)
+            return renderInStrips(document: document, size: size, scale: scale, drawsFrame: drawsFrame)
         }
         guard size.width > 0, size.height > 0, scale > 0,
               size.width * scale <= 8192, size.height * scale <= 8192,
@@ -862,17 +919,41 @@ nonisolated extension WatchBitmapRenderer {
         }
         fillPaper(output, color: background, bounds: bounds)
         if let cache { prepare(cache, for: document, size: size, scale: scale, origin: origin, isRegion: isRegion) }
-        let visible = document.layers.filter { $0.isVisible && $0.opacity > 0 }
+        let composited = compositedLayers(document)
+        let visible = composited.map(\.layer)
         // Preserve the exact sequential blend order and 8-bit rounding. Cache the
         // paper and layers below the live layer, or the entire frame when idle.
-        let liveLayerID = selection?.layerID ?? (activeStroke == nil ? nil : selectedLayerID)
-        let prefixCount = visible.firstIndex { $0.id == liveLayerID } ?? visible.count
-        let compositeKey = LayerCache.CompositeKey(background: background, layers: visible.prefix(prefixCount).map {
-            .init(id: $0.id, revisions: $0.strokes.map(\.geometryRevision), opacity: $0.opacity)
+        let liveLayerID = selection?.layerID ?? (activeStroke == nil ? focusLayerID : selectedLayerID)
+        var prefixCount = visible.firstIndex { $0.id == liveLayerID } ?? visible.count
+        // A clipping group is composited as a whole: the cached prefix ends below its base.
+        while prefixCount < visible.count, composited[prefixCount].clipped { prefixCount -= 1 }
+        let compositeKey = LayerCache.CompositeKey(background: background, layers: composited.prefix(prefixCount).map {
+            .init(id: $0.layer.id, revisions: $0.layer.strokes.map(\.geometryRevision), opacity: $0.layer.opacity,
+                  clipped: $0.clipped)
         })
         let reusedComposite = RenderDiagnostics.measure(.composite) {
             reuseComposite(compositeKey, cache: cache, in: output, bounds: bounds)
         }
+        // The timelapse (`focusLayerID`, no live stroke or selection): the layers above the
+        // focus layer's clipping group are cached too, composited over transparency, so a
+        // frame draws one cached image instead of compositing each of them and needs no
+        // float ink of theirs. Layers blend source-over only (opacity, clipping groups
+        // composited whole), which is associative: the frame differs from the sequential
+        // one by 8-bit rounding where translucent layers overlap. The canvas never asks.
+        var upperStart = visible.count
+        if cache != nil, focusLayerID != nil, activeStroke == nil, selection == nil, prefixCount < visible.count {
+            upperStart = prefixCount + 1
+            while upperStart < visible.count, composited[upperStart].clipped { upperStart += 1 }
+        }
+        let upperKey = upperStart < visible.count
+            ? LayerCache.CompositeKey(background: .zero, layers: composited[upperStart...].map {
+                .init(id: $0.layer.id, revisions: $0.layer.strokes.map(\.geometryRevision),
+                      opacity: $0.layer.opacity, clipped: $0.clipped)
+            })
+            : nil
+        // Where layers are drawn: the frame, or from `upperStart` the upper composite being built.
+        var target = output
+        var upper: CGContext?
         // One-off renders of a save report their layers (`RenderProgress`); cached
         // canvas renders never run under one.
         // Only zoom tiles (regions with a cache) read blurs from the low-resolution source.
@@ -881,10 +962,34 @@ nonisolated extension WatchBitmapRenderer {
         let blurPaper: CGSize? = isRegion && cache != nil ? (paper ?? document.canvasSize) : nil
         let progress = cache == nil ? RenderProgress.current : nil
         progress?.expect(visible.reduce(0) { $0 + RenderProgress.units(of: $1) })
+        // A base and the layers clipped to it are drawn into `group`, which then goes onto
+        // the frame at the base's opacity, as Photoshop composites a clipping group.
+        var group: (context: CGContext, opacity: Float)?
+        func flushGroup() {
+            guard let finished = group else { return }
+            group = nil
+            guard let image = finished.context.makeImage() else { return }
+            target.saveGState()
+            target.setAlpha(CGFloat(finished.opacity))
+            target.draw(image, in: bounds)
+            target.restoreGState()
+        }
         for (index, layer) in visible.enumerated() {
             defer { progress?.complete(RenderProgress.units(of: layer)) }
+            let isClipped = composited[index].clipped
+            if !isClipped { RenderDiagnostics.measure(.composite) { flushGroup() } }
             if index == prefixCount, !reusedComposite, let cache {
                 RenderDiagnostics.measure(.composite) { storeComposite(compositeKey, from: output, in: cache) }
+            }
+            if index == upperStart, let upperKey, let cache {
+                // `upperStart` starts a group, so nothing is pending in `group` here.
+                if let cached = cache.upperComposite, cached.key == upperKey {
+                    RenderDiagnostics.measure(.composite) { output.draw(cached.image, in: bounds) }
+                    break
+                }
+                guard let context = makeDisplayContext(width: output.width, height: output.height) else { return nil }
+                upper = context
+                target = context
             }
             if reusedComposite && index < prefixCount { continue }
             let revisions = layer.strokes.map(\.geometryRevision)
@@ -902,12 +1007,37 @@ nonisolated extension WatchBitmapRenderer {
                 }) else { return nil }
                 ink = live
             }
-            RenderDiagnostics.measure(.composite) {
-                drawLayer(ink, opacity: layer.opacity, in: output, bounds: bounds)
+            let startsGroup = !isClipped && composited.indices.contains(index + 1) && composited[index + 1].clipped
+            let drawn = RenderDiagnostics.measure(.composite) { () -> Bool in
+                if isClipped, let group {
+                    drawClipped(ink, opacity: layer.opacity, in: group.context, bounds: bounds)
+                } else if startsGroup {
+                    guard let context = makeDisplayContext(width: output.width, height: output.height) else { return false }
+                    context.draw(ink.image, in: bounds)
+                    group = (context, layer.opacity)
+                } else {
+                    drawLayer(ink, opacity: layer.opacity, in: target, bounds: bounds)
+                }
+                return true
             }
+            guard drawn else { return nil }
+        }
+        RenderDiagnostics.measure(.composite) { flushGroup() }
+        if let upper, let upperKey, let cache {
+            guard RenderDiagnostics.measure(.composite, { () -> Bool in
+                guard let image = upper.makeImage() else { return false }
+                cache.upperComposite = (upperKey, image)
+                cache.didBuildUpperComposite()
+                output.draw(image, in: bounds)
+                return true
+            }) else { return nil }
         }
         if activeStroke == nil || !visible.contains(where: { $0.id == selectedLayerID }) || selection != nil {
             cache?.clearLive()
+        }
+        // Never with a cache: its composite must stay the layers alone.
+        if drawsFrame, cache == nil, let frame = document.frame {
+            drawFrame(frame, in: output, canvas: paper ?? size, scale: scale, origin: origin)
         }
         return RenderDiagnostics.measure(.composite) {
             guard let image = output.makeImage() else { return nil }
@@ -934,7 +1064,7 @@ nonisolated extension WatchBitmapRenderer {
 
     /// Each visible layer's blurs in drawing order (layers with none left out).
     private static func stripBlurs(_ document: CanvasDocument) -> [[StripBlur]] {
-        document.layers.filter { $0.isVisible && $0.opacity > 0 }.compactMap { layer in
+        compositedLayers(document).map(\.layer).compactMap { layer in
             let blurs = layer.strokes.compactMap { stroke -> StripBlur? in
                 guard stroke.style.instrument == .blur else { return nil }
                 let reach = WatchBitmapRenderer.reach(of: stroke)
@@ -996,7 +1126,8 @@ nonisolated extension WatchBitmapRenderer {
     /// and each strip renders the rows its blurs read (`stripRows`), then keeps only its own.
     /// No layer cache: like the single pass, one layer's float ink exists at a time
     /// (a cache kept every layer's ink of the strip, up to its whole budget).
-    static func renderInStrips(document: CanvasDocument, size: CGSize, scale: CGFloat) -> CGImage? {
+    static func renderInStrips(document: CanvasDocument, size: CGSize, scale: CGFloat,
+                               drawsFrame: Bool = false) -> CGImage? {
         let width = Int(ceil(size.width * scale)), height = Int(ceil(size.height * scale))
         guard width > 0, height > 0, width <= 8192, height <= 8192,
               let output = makeDisplayContext(width: width, height: height) else { return nil }
@@ -1004,7 +1135,7 @@ nonisolated extension WatchBitmapRenderer {
         output.setBlendMode(.copy)
         let rows = max(64, Int(stripPixels) / width)
         let stripCount = (height + rows - 1) / rows
-        RenderProgress.current?.expect(document.layers.filter { $0.isVisible && $0.opacity > 0 }
+        RenderProgress.current?.expect(compositedLayers(document).map(\.layer)
             .reduce(0) { $0 + RenderProgress.units(of: $1) } * Double(stripCount))
         let blurs = stripBlurs(document)
         var top = 0
@@ -1029,7 +1160,28 @@ nonisolated extension WatchBitmapRenderer {
             output.draw(image, in: CGRect(x: 0, y: height - bottom, width: width, height: bottom - top))
             top = bottom
         }
+        if drawsFrame, let frame = document.frame {
+            drawFrame(frame, in: output, canvas: size, scale: scale, origin: .zero)
+        }
         return output.makeImage()
+    }
+
+    /// The frame over a bitmap whose top-left pixel shows canvas point `origin`.
+    /// `canvas` is the whole canvas, which gives the frame its shape.
+    static func drawFrame(_ frame: CanvasFrame, in output: CGContext, canvas: CGSize, scale: CGFloat,
+                          origin: CGPoint) {
+        guard frame.width > 0, canvas.width > 0, canvas.height > 0 else { return }
+        let c = frame.color
+        output.saveGState()
+        output.setBlendMode(.normal)
+        // Canvas points run down from the top; the bitmap's rows run up from its bottom.
+        output.translateBy(x: 0, y: CGFloat(output.height))
+        output.scaleBy(x: scale, y: -scale)
+        output.translateBy(x: -origin.x, y: -origin.y)
+        output.addPath(frame.outline(canvas: canvas))
+        output.setFillColor(CGColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w)))
+        output.fillPath(using: .evenOdd)
+        output.restoreGState()
     }
 
     // MARK: Layer pipeline stages
@@ -1076,6 +1228,7 @@ nonisolated extension WatchBitmapRenderer {
         if cache.size != size || cache.scale != scale || cache.origin != origin || cache.isRegion != isRegion {
             cache.inks.removeAll()
             cache.composite = nil
+            cache.upperComposite = nil
             cache.clearLive()
         }
         cache.size = size
@@ -1180,6 +1333,31 @@ nonisolated extension WatchBitmapRenderer {
         output.setAlpha(CGFloat(opacity))
         output.draw(ink.image, in: bounds)
         output.restoreGState()
+    }
+
+    /// Source-atop: paints only where the group (its base) has alpha and keeps that alpha.
+    private static func drawClipped(_ ink: InkSnapshot, opacity: Float, in group: CGContext, bounds: CGRect) {
+        group.saveGState()
+        group.setBlendMode(.sourceAtop)
+        group.setAlpha(CGFloat(opacity))
+        group.draw(ink.image, in: bounds)
+        group.restoreGState()
+    }
+
+    /// Layers in compositing order, with whether each is clipped to the layer before it in
+    /// this list. Hidden layers are left out, and so are layers clipped to a hidden base:
+    /// a base's visibility and opacity apply to its whole clipping group.
+    static func compositedLayers(_ document: CanvasDocument) -> [(layer: CanvasLayer, clipped: Bool)] {
+        var result: [(layer: CanvasLayer, clipped: Bool)] = []
+        var baseShown = false
+        for (index, layer) in document.layers.enumerated() {
+            let clipped = document.isClipped(at: index)
+            let shown = layer.isVisible && layer.opacity > 0
+            if !clipped { baseShown = shown }
+            guard shown, !clipped || baseShown else { continue }
+            result.append((layer, clipped))
+        }
+        return result
     }
 
 

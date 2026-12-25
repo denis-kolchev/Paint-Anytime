@@ -1,10 +1,15 @@
 import Foundation
+import os
 import WatchConnectivity
 
 final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
     static let shared = WatchPhotoTransfer()
 
     private override init() { super.init() }
+
+    /// Tiny previews of drawings being sent, by image name, for the iPhone to show before
+    /// they arrive. Written on the transfer queue, read when the context is published.
+    private nonisolated static let sendingPreviews = OSAllocatedUnfairLock(initialState: [String: Data]())
 
     func start() {
         guard WCSession.isSupported() else { return }
@@ -81,7 +86,9 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
                     photoDocument = savedDocument
                     let jsonURL = imageURL.deletingPathExtension().appendingPathExtension("json")
                     try autoreleasepool {
-                        try PaintProject(document: Data(contentsOf: jsonURL), preview: Data(contentsOf: imageURL),
+                        // Mapped: the file's pages, read as the project streams them, not a copy.
+                        try PaintProject(document: Data(contentsOf: jsonURL, options: .mappedIfSafe),
+                                         preview: Data(contentsOf: imageURL),
                                          restoresCanvasSize: false)
                             .write(to: projectURL, validating: false)
                     }
@@ -91,7 +98,7 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
                     let document = try autoreleasepool { try CanvasExportStore.loadDocument(at: imageURL) }
                     photoDocument = document
                     try autoreleasepool {
-                        try PaintProject(document: JSONEncoder().encode(document), preview: Data(contentsOf: imageURL))
+                        try PaintProject(document: document.encodedJSON(), preview: Data(contentsOf: imageURL))
                             .write(to: projectURL)
                     }
                 }
@@ -101,6 +108,12 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
             } catch { NSLog("Project transfer preparation failed: %@", error.localizedDescription) }
         }
         session.transferFile(imageURL, metadata: ["drawingName": imageURL.lastPathComponent])
+        let imageName = DrawingSendProtocol.imageName(forTransferName: imageURL.lastPathComponent)
+        // Made anew each time: a re-saved drawing must not show its earlier look.
+        let preview = DrawingSendProtocol.previewData(of: imageURL)
+        sendingPreviews.withLock { $0[imageName] = preview }
+        // The iPhone shows the drawing as coming before its first byte arrives.
+        Task { @MainActor in WatchPhotoTransfer.shared.publishContext() }
         if let photoDocument {
             // Renders its overlay in the background itself; it reads the device scale.
             Task { @MainActor in
@@ -196,6 +209,31 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
         receiveSketchAssistStage(message)
     }
 
+    /// The iPhone asks how far the drawings being sent have got while its gallery is in
+    /// front; the reply also lists them, in case the application context lags behind.
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+                 replyHandler: @escaping ([String: Any]) -> Void) {
+        guard message[DrawingSendProtocol.progressRequestKey] != nil else {
+            receiveSketchAssistStage(message)
+            replyHandler([:])
+            return
+        }
+        var bytes: [String: (sent: Int64, total: Int64)] = [:]
+        var names: [String] = []
+        for transfer in session.outstandingFileTransfers {
+            guard let name = transfer.file.metadata?["drawingName"] as? String else { continue }
+            let imageName = DrawingSendProtocol.imageName(forTransferName: name)
+            if bytes[imageName] == nil { names.append(imageName) }
+            let progress = transfer.progress
+            bytes[imageName, default: (0, 0)].sent += max(0, progress.completedUnitCount)
+            bytes[imageName, default: (0, 0)].total += max(0, progress.totalUnitCount)
+        }
+        replyHandler([
+            DrawingSendProtocol.sendingKey: names,
+            DrawingSendProtocol.progressKey: bytes.mapValues { $0.total > 0 ? min(1, Double($0.sent) / Double($0.total)) : 0 }
+        ])
+    }
+
     /// True when `info` carried a sketch assist stage.
     @discardableResult
     private func receiveSketchAssistStage(_ info: [String: Any]) -> Bool {
@@ -226,6 +264,9 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
         }
         if fileTransfer.file.metadata?["drawingName"] != nil {
             if error == nil { Self.removeSentProjects() }
+            // The finished transfer may still be listed as outstanding during this call.
+            let finished = fileTransfer.file.fileURL
+            Task { @MainActor in WatchPhotoTransfer.shared.publishContext(excluding: finished) }
             return
         }
         guard fileTransfer.file.metadata?[SketchAssistProtocol.kindKey] as? String == SketchAssistProtocol.requestKind
@@ -242,13 +283,28 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Sends gallery deletions, favorites and the chosen app language. Each update replaces the whole
+    /// Sends gallery deletions, favorites, the drawings still being sent and the chosen app language. Each update replaces the whole
     /// application context, so every entry the iPhone relies on is rebuilt here together.
     @MainActor
-    func publishContext() {
+    func publishContext(excluding finished: URL? = nil) {
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         var context: [String: Any] = [:]
+        var sending: [String] = []
+        for transfer in session.outstandingFileTransfers where transfer.file.fileURL != finished {
+            guard let name = transfer.file.metadata?["drawingName"] as? String else { continue }
+            let imageName = DrawingSendProtocol.imageName(forTransferName: name)
+            if !sending.contains(imageName) { sending.append(imageName) }
+        }
+        let previews = Self.sendingPreviews.withLock { stored -> [String: Data] in
+            stored = stored.filter { sending.contains($0.key) }
+            var shown: [String: Data] = [:]
+            for name in sending.prefix(DrawingSendProtocol.maximumPreviews) { shown[name] = stored[name] }
+            return shown
+        }
+        context[DrawingSendProtocol.sendingKey] = sending
+        context[DrawingSendProtocol.previewsKey] = previews
+        context[DrawingSendProtocol.stampKey] = Date().timeIntervalSince1970
         // Only an explicit choice: otherwise the iPhone keeps its own system language.
         if let language = AppLanguage.explicitCode { context[AppLanguage.contextKey] = language }
         do {

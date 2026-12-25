@@ -16,7 +16,7 @@ final class OnboardingController: ObservableObject {
     let resumeStore: TutorialResumeStore
     /// The chapter whose saved place the requested run loads while it prepares.
     private var requestedResume: TutorialChapter?
-    private static let completionKey = "onboarding.completed.v1"
+    static let completionKey = "onboarding.completed.v1"
 
     init(defaults: UserDefaults = .standard, workspace: TutorialWorkspace? = nil) {
         self.defaults = defaults
@@ -75,14 +75,20 @@ final class OnboardingController: ObservableObject {
     func completeWelcome() {
         hasCompletedWelcome = true
         defaults.set(true, forKey: Self.completionKey)
+        // Not over the canvas the iris opens onto: "What's New" waits for the first tap
+        // on More, Layers or the brush editor.
+        WhatsNew.deferToFirstTap(defaults: defaults)
     }
 
     /// Shows the first-launch questions again. Drawings, the open document and
-    /// settings are untouched; only the welcome flag is cleared.
+    /// settings are untouched; the welcome flag is cleared and the release's
+    /// features are marked new again, as on a new install.
     func restartWelcome() {
         guard tutorialFolder == nil, !preparesTutorial else { return }
         hasCompletedWelcome = false
         defaults.set(false, forKey: Self.completionKey)
+        NewFeature.resetAll(defaults: defaults)
+        WhatsNew.resetForNewInstall(defaults: defaults)
     }
 
     func completeChapter(_ chapter: TutorialChapter) {

@@ -6,6 +6,7 @@ struct WatchWelcomeView: View {
     @State private var launchRequest: WatchLaunchRequest?
     @State private var welcomePage: WelcomePage = .language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     /// Fades the first question in instead of showing it with the first frame.
     @State private var showsWelcomeContent = false
     /// Hole of the black iris as a fraction of the half-diagonal; 1 leaves the screen open.
@@ -23,6 +24,21 @@ struct WatchWelcomeView: View {
     /// From the swap until the circle has opened: secondary chrome (the lesson card)
     /// waits, so its material does not render while the circle animates.
     @State private var irisHoldsRevealedContent = false
+    /// Set once the launch check has run; the first welcome page fades in after it.
+    @State private var welcomeIsReady = false
+    /// TestFlight builds whose developer's pages were never shown: a tour that completed
+    /// a lesson ends with them, before the editor. See `DeveloperNote` for the schedule.
+    @State private var developerNoteFollowsTutorial = false
+    /// A lesson was completed in the current tour run.
+    @State private var tutorialCompletedLesson = false
+    /// The developer's pages cover the editor: after the tour, or at a launch they are due.
+    @State private var showsDeveloperNote = false
+    /// Here, not in the pages, because their forward arrow sits in this host's toolbar.
+    @State private var developerNotePage = 0
+    @State private var developerNoteArrowIsShown = false
+    /// "What's New" covers the editor at the first launch after an update. Decided before
+    /// the first frame; the developer's pages wait for a later launch.
+    @State private var showsWhatsNew = WhatsNew.isDue()
 
     /// The list opens first, the detected language on top. A different choice is not
     /// applied yet: the question asks in that language, and only ✓ switches the app.
@@ -37,17 +53,20 @@ struct WatchWelcomeView: View {
         NavigationStack {
             ZStack {
                 // Keep the real editor alive, including its document, undo history and camera.
-                ContentView(launchRequest: $launchRequest, isActive: onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !onboarding.preparesTutorial)
-                    .opacity(onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil ? 1 : 0)
-                    .allowsHitTesting(onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !onboarding.preparesTutorial)
-                    .accessibilityHidden(!onboarding.hasCompletedWelcome || onboarding.tutorialFolder != nil)
+                ContentView(launchRequest: $launchRequest, isActive: showsEditor && !onboarding.preparesTutorial)
+                    .opacity(showsEditor ? 1 : 0)
+                    .allowsHitTesting(showsEditor && !onboarding.preparesTutorial)
+                    .accessibilityHidden(!showsEditor)
 
                 if let tutorialFolder = onboarding.tutorialFolder {
                     // The first-launch run starts with the first chapter and asks before the rest.
                     TutorialPlayerView(folder: tutorialFolder, chapters: onboarding.tutorialChapters,
                                        resume: onboarding.tutorialResume,
                                        offersRemainingChapters: true,
-                                       onCompleteChapter: onboarding.completeChapter,
+                                       onCompleteChapter: { chapter in
+                                           onboarding.completeChapter(chapter)
+                                           tutorialCompletedLesson = true
+                                       },
                                        onFinish: finishTutorialThroughIris)
                     .id(tutorialFolder)
                     .transition(.opacity)
@@ -69,15 +88,35 @@ struct WatchWelcomeView: View {
                     }
                     .opacity(showsWelcomeContent ? 1 : 0)
                     // On the container, not the pages, so the slots stay put while pages crossfade.
-                    .toolbar { centeredClockSlots }
+                    .toolbar { clockSlots() }
                     .requestsHiddenClock(hidesClockForIris)
                     // The question stays visible while the tutorial prepares, as the menu does.
                     .allowsHitTesting(!onboarding.preparesTutorial)
                     .transition(.opacity)
                     .onAppear {
+                        guard welcomeIsReady else { return }
                         withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.6)) { showsWelcomeContent = true }
                     }
                     .onDisappear { showsWelcomeContent = false }
+                } else if showsWhatsNew {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        WatchWhatsNewView(onContinue: finishWhatsNew)
+                    }
+                    .toolbar { clockSlots() }
+                    .requestsHiddenClock(hidesClockForIris)
+                    .transition(.opacity)
+                } else if showsDeveloperNote {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        WatchDeveloperNoteView(page: $developerNotePage, arrowIsShown: $developerNoteArrowIsShown)
+                    }
+                    .toolbar {
+                        clockSlots(forward: developerNoteArrow(lastLabel: L10n.text("Continue"),
+                                                               onFinish: finishDeveloperNote))
+                    }
+                    .requestsHiddenClock(hidesClockForIris)
+                    .transition(.opacity)
                 }
             }
             // The same crossfade as a tutorial started from the editor menu. Yes on the welcome
@@ -128,6 +167,10 @@ struct WatchWelcomeView: View {
             irisAwaitsTutorial = false
             Task { @MainActor in await openIrisAfterPause() }
         }
+        .task { await checkDeveloperNote() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { DeveloperNote.recordActiveDay() }
+        }
         .alert(L10n.text("Tutorial"), isPresented: $onboarding.tutorialError) {
             Button(L10n.text("OK"), role: .cancel) {}
         } message: {
@@ -145,17 +188,92 @@ struct WatchWelcomeView: View {
             irisHoldsRevealedContent = false
             irisReadiness.reset()
             irisFraction = 1
+            // Debug Start over: the developer's pages' schedule starts again, as on a new install
+            // (shown count, days of use, last shown day), so a lesson in the tour shows them.
+            DeveloperNote.reset()
+            showsDeveloperNote = false
+            developerNotePage = 0
+            showsWhatsNew = false
+            tutorialCompletedLesson = false
+            welcomeIsReady = false
             withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) {
                 onboarding.restartWelcome()
+            }
+            Task { @MainActor in await checkDeveloperNote() }
+        }
+    }
+
+    /// At launch: the welcome flow shows at once, and the developer's pages either wait for
+    /// the tour or, in an app already set up, cover the editor when their days of use have
+    /// passed. Release builds ask StoreKit once per build; an answer that comes after the
+    /// person may have started drawing leaves the pages for a later launch.
+    @MainActor private func checkDeveloperNote() async {
+        // The launch day counts before the check, whichever of this and onChange runs first.
+        DeveloperNote.recordActiveDay()
+        revealWelcome()
+        guard onboarding.hasCompletedWelcome else {
+            developerNoteFollowsTutorial = await DeveloperNote.isDueAfterTutorial()
+            return
+        }
+        // One screen per launch: "What's New" first, the developer's pages another time.
+        guard !showsWhatsNew else { return }
+        let start = ContinuousClock.now
+        guard await DeveloperNote.isDue(), ContinuousClock.now - start < .seconds(1),
+              onboarding.tutorialFolder == nil, !onboarding.preparesTutorial else { return }
+        developerNotePage = 0
+        withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.3)) { showsDeveloperNote = true }
+    }
+
+    /// Fades the first welcome page in once its content is decided.
+    @MainActor private func revealWelcome() {
+        guard !welcomeIsReady else { return }
+        welcomeIsReady = true
+        guard !onboarding.hasCompletedWelcome else { return }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.6)) { showsWelcomeContent = true }
+    }
+
+    /// The editor shows once the welcome flow, the tutorial and the developer's pages are done.
+    private var showsEditor: Bool {
+        onboarding.hasCompletedWelcome && onboarding.tutorialFolder == nil && !showsDeveloperNote
+            && !showsWhatsNew
+    }
+
+    /// Continue at the end of "What's New": the iris opens onto the editor.
+    private func finishWhatsNew() {
+        WhatsNew.markShown()
+        runThroughIris { showsWhatsNew = false }
+    }
+
+    /// Continue on the last developer page: the iris opens onto the editor.
+    private func finishDeveloperNote() {
+        DeveloperNote.markShown()
+        runThroughIris { showsDeveloperNote = false }
+    }
+
+    /// The developer pages' forward arrow: the next page, then `onFinish` on the last one.
+    /// Nil until the page's reading time has passed.
+    private func developerNoteArrow(lastLabel: String, onFinish: @escaping () -> Void) -> WatchDeveloperNoteArrow? {
+        guard developerNoteArrowIsShown else { return nil }
+        let isLast = developerNotePage >= WatchDeveloperNoteView.pageCount - 1
+        return WatchDeveloperNoteArrow(label: isLast ? lastLabel : L10n.text("Next")) {
+            // Hidden at once, so a second tap cannot skip the next page unread.
+            developerNoteArrowIsShown = false
+            if isLast {
+                onFinish()
+            } else {
+                developerNotePage += 1
             }
         }
     }
 
     /// watchOS centers the system clock when both top toolbar corners hold an item,
-    /// as on the tutorial's tools page. These slots are invisible and inert.
-    @ToolbarContentBuilder private var centeredClockSlots: some ToolbarContent {
+    /// as on the tutorial's tools page. These slots are invisible and inert, except
+    /// that `forward` takes the trailing slot, at the same size, so the clock stays put.
+    @ToolbarContentBuilder private func clockSlots(forward: WatchDeveloperNoteArrow? = nil) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) { ClockCenteringSlot() }
-        ToolbarItem(placement: .topBarTrailing) { ClockCenteringSlot() }
+        ToolbarItem(placement: .topBarTrailing) {
+            if let forward { forward } else { ClockCenteringSlot() }
+        }
     }
 
     /// A crossfade: the previous page fades out over most of the time the next one
@@ -213,8 +331,19 @@ struct WatchWelcomeView: View {
 
     /// Later after the first chapter, or finishing the tour: the same iris that opened
     /// the tour closes it, and the editor appears behind the black screen.
+    /// A tour that completed a lesson goes on to the developer's pages the first time,
+    /// instead of the editor; one left without a lesson done shows nothing yet.
     private func finishTutorialThroughIris() {
-        runThroughIris { onboarding.finishTutorial() }
+        runThroughIris {
+            let showsNote = developerNoteFollowsTutorial && tutorialCompletedLesson
+            tutorialCompletedLesson = false
+            onboarding.finishTutorial()
+            if showsNote {
+                developerNoteFollowsTutorial = false
+                developerNotePage = 0
+                showsDeveloperNote = true
+            }
+        }
     }
 
     /// Switches app modes behind the iris: closes the circle, runs `swap` unseen,
@@ -563,6 +692,7 @@ struct TutorialMenuPresentation: View {
     /// the sheet. The system background stays, so the blurred canvas behind it does not change.
     var transition: MenuGalleryTransitionState? = nil
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
+    var onInsertText: ((CanvasText) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The system sheet sits above the app's iris, so it closes its own circle in step
     /// with it; the host then removes the sheet behind black. 1 leaves the menu open.
@@ -575,7 +705,7 @@ struct TutorialMenuPresentation: View {
                              completedTutorialChapters: onboarding.completedChapters,
                              inProgressTutorialChapters: onboarding.inProgressChapters,
                              opensTutorialChapters: opensTutorialChapters, onClose: onFinish,
-                             onCanvasAction: onCanvasAction)
+                             onCanvasAction: onCanvasAction, onInsertText: onInsertText)
         .opacity(transition?.hidesMenuContent == true ? 0 : 1)
         // Debug builds: the sheet covers the app, so the timeline is drawn here too.
         .overlay(alignment: .bottom) { MenuGalleryTransitionHUD() }

@@ -8,7 +8,6 @@ struct GalleryFullscreenPager: View {
     let size: CGSize
     let canvasOriginX: CGFloat
     let canvasOriginY: CGFloat
-    let thumbnailPixels: Int
     let displayScale: CGFloat
     /// Neighbor pages may load: no grid zoom, or one that ends in this pager.
     let loadsNearbyPages: Bool
@@ -20,19 +19,20 @@ struct GalleryFullscreenPager: View {
     let zoom: GalleryPhotoZoom
     let onSelect: (URL?) -> Void
     let onDisplayedBitmap: (CanvasExport, GalleryBitmap) -> Void
+    /// The selected page's image was drawn into a frame (only while `isTransitioning`).
+    let onDrawnBitmap: (CanvasExport, GalleryBitmap) -> Void
     let onTap: () -> Void
     /// Visibility in 0...1 for a page, or nil once the page disappears.
     let onVisibilityChange: (URL, Double?) -> Void
 
     var body: some View {
+        let _ = MenuGalleryTransitionDiagnostics.shared.count("pager")
         let selectedIndex = drawings.firstIndex(where: { $0.id == selectedID }) ?? 0
         TabView(selection: Binding<URL?>(get: { selectedID }, set: onSelect)) {
             ForEach(Array(drawings.enumerated()), id: \.element.id) { index, drawing in
                 GalleryFullscreenPage(url: drawing.url, size: size, canvasOriginY: canvasOriginY,
-                                      thumbnailPixels: thumbnailPixels,
                                       displayScale: displayScale,
                                       isNearby: abs(index - selectedIndex) <= 1 && loadsNearbyPages,
-                                      loadsOriginal: abs(index - selectedIndex) <= 1 && loadsNearbyPages,
                                       fallback: transitionBitmap?.url == drawing.url ? transitionBitmap : nil,
                                       respectsSafeArea: respectsSafeArea,
                                       fitsViewport: true,
@@ -40,6 +40,10 @@ struct GalleryFullscreenPager: View {
                                       zoom: drawing.id == selectedID ? zoom : GalleryPhotoZoom(),
                                       onDisplayedBitmap: { bitmap in
                                           onDisplayedBitmap(drawing, bitmap)
+                                      },
+                                      reportsDraw: isTransitioning,
+                                      onDrawnBitmap: { bitmap in
+                                          onDrawnBitmap(drawing, bitmap)
                                       })
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onTap)
@@ -62,13 +66,34 @@ struct GalleryFullscreenPager: View {
         .position(x: size.width / 2, y: size.height / 2)
         .task(id: isTransitioning ? nil : selectedID) {
             guard !isTransitioning else { return }
-            // Warm adjacent originals even if TabView has not mounted those pages yet.
+            // Warm the screen-sized neighbors even if TabView has not mounted those
+            // pages yet, so a swipe finds them in the synchronous page cache.
             for index in [selectedIndex, selectedIndex - 1, selectedIndex + 1] {
                 guard !Task.isCancelled else { return }
                 guard drawings.indices.contains(index) else { continue }
-                _ = await GalleryImageCache.shared.load(GalleryImageRequest(
-                    url: drawings[index].url, shortSidePixels: nil, displayScale: displayScale))
+                _ = await GalleryImageCache.shared.load(GalleryImageRequest.page(
+                    url: drawings[index].url, viewport: size, displayScale: displayScale))
             }
+        }
+    }
+}
+
+/// Like the grid: the gallery's closures are new on every re-render, which re-ran the
+/// TabView and its page list on each zoom step that touched the gallery's state.
+extension GalleryFullscreenPager: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated {
+            lhs.drawings == rhs.drawings
+                && lhs.selectedID == rhs.selectedID
+                && lhs.size == rhs.size
+                && lhs.canvasOriginX == rhs.canvasOriginX
+                && lhs.canvasOriginY == rhs.canvasOriginY
+                && lhs.displayScale == rhs.displayScale
+                && lhs.loadsNearbyPages == rhs.loadsNearbyPages
+                && lhs.isTransitioning == rhs.isTransitioning
+                && lhs.transitionBitmap === rhs.transitionBitmap
+                && lhs.respectsSafeArea == rhs.respectsSafeArea
+                && lhs.zoom == rhs.zoom
         }
     }
 }

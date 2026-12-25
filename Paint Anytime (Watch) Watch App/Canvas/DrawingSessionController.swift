@@ -205,8 +205,12 @@ final class DrawingSessionController: ObservableObject {
     nonisolated private static func releaseCanvasMemoryIfNeeded(for document: CanvasDocument, size: CGSize,
                                                                 scale: CGFloat) async {
         guard let available = MemoryHeadroom.available else { return }
+        // The render's buffers, then the JSON: `encodedJSON` holds the whole output. Counted
+        // as if together. The render alone (~14 MB for a 23-layer 205×251 pt drawing) left the
+        // 17.5 MB document's encoding out, and that save ended the app at its limit.
         let peak = WatchBitmapRenderer.estimatedRenderPeakBytes(document: document,
                                                                  size: document.size(fallback: size), scale: scale)
+            + document.estimatedEncodedBytes
         guard available < peak * 3 / 2 + 24 * 1024 * 1024 else { return }
         MemoryHeadroom.log("save-release-start")
         await WatchArtworkRenderer.releaseAllCachedInks()
@@ -222,7 +226,7 @@ final class DrawingSessionController: ObservableObject {
     }
 
     private func didWrite(_ drawing: CanvasExport, replacingPending: Bool, savedDocument: CanvasDocument) {
-        GalleryFavoriteThumbnailRenderer.remove(drawing.url)
+        GalleryThumbnailMemoryCache.shared.remove(drawing.url)
         Task { await GalleryImageCache.shared.remove(drawing.url) }
         NotificationCenter.default.post(name: .galleryDrawingSaved, object: drawing.url)
         _ = WatchPhotoTransfer.shared.queue(drawing.url, replacingPending: replacingPending,

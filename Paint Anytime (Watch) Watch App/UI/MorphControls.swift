@@ -72,26 +72,34 @@ struct MorphPanelGeometry {
     }
 }
 
-/// Shared by the gallery's expanding action panel.
+/// Shared by the expanding action panels of the gallery and the layer list.
 @Observable
 final class GalleryMorphState {
     var isExpanded = false
     var toolbarFrame: CGRect?
     var backButtonFrame: CGRect?
+    /// While the gallery fades out, its toolbar slots collapse to the bar's top-leading
+    /// corner; the circles drawn at their frames stay where they were (set by the gallery).
+    @ObservationIgnored var freezesFrames = false
     // Visible glass size is independent of the native toolbar's layout slot.
     static let buttonDiameter: CGFloat = 36
     static let toolbarDiameter: CGFloat = 32
 }
 
-/// Use the same native bottom-toolbar slot as the canvas actions button.
+/// Use the same native bottom-toolbar slot as the canvas actions button. The 1:1 photo's
+/// top edit morph uses one too, in the top bar.
 struct GalleryMorphToolbarButton: View {
     let state: GalleryMorphState
+    /// The photo's other morph: one panel open at a time.
+    var collapsing: GalleryMorphState? = nil
+    var title = "More"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
             withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
                 state.isExpanded.toggle()
+                if state.isExpanded { collapsing?.isExpanded = false }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -100,10 +108,11 @@ struct GalleryMorphToolbarButton: View {
         }
         .watchToolbarButtonStyle(diameter: GalleryMorphState.toolbarDiameter, hidesNativeChrome: true)
         // The native toolbar sits above the visible morph panel and must handle taps.
-        .accessibilityLabel(L10n.text(state.isExpanded ? "Close" : "More"))
+        .accessibilityLabel(L10n.text(state.isExpanded ? "Close" : title))
         .onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .global)
         } action: { frame in
+            guard !state.freezesFrames else { return }
             if state.toolbarFrame != frame { state.toolbarFrame = frame }
         }
     }
@@ -116,9 +125,15 @@ struct GalleryMorphActions: View {
     let size: CGSize
     let isFavorite: Bool
     let favoriteProgress: Double
-    var onEdit: () -> Void
+    var onTimelapse: () -> Void
     var onFavorite: (Bool) -> Void
     var onDelete: () -> Void
+    /// Off in the tutorial, which keeps its own hints.
+    var showsNewFeatures = true
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
+    private var timelapseIsNew: Bool {
+        showsNewFeatures && NewFeature.galleryTimelapse.isNew(in: seenNewFeatures)
+    }
     private var showsGalleryActions: Bool {
         get { state.isExpanded }
         nonmutating set { state.isExpanded = newValue }
@@ -154,10 +169,22 @@ struct GalleryMorphActions: View {
                     galleryActionIcon("xmark", itemWidth: nil)
                 }
                 .accessibilityHidden(true)
-                Button { showsGalleryActions = false; onEdit() } label: {
-                    galleryActionIcon("pencil", itemWidth: nil)
+                // Edit and Rename live in the top morph; the saved drawing's timelapse takes this cell.
+                // A photo saved without its project has no strokes to play.
+                let hasStrokes = CanvasExportStore.hasDocument(at: drawing.url)
+                Button {
+                    guard hasStrokes else { UnavailableActionFeedback.play(); return }
+                    NewFeature.galleryTimelapse.markSeen()
+                    // The panel stays open: it shows under the loading dim while the project
+                    // loads, and is still there when the timelapse page closes.
+                    onTimelapse()
+                } label: {
+                    galleryActionIcon("film", itemWidth: nil)
+                        .newFeatureMark(timelapseIsNew, inset: 4)
+                        .opacity(hasStrokes ? 1 : 0.35)
                 }
-                .accessibilityLabel(L10n.text("Edit drawing"))
+                .accessibilityLabel(L10n.text("Timelapse"))
+                .accessibilityValue(hasStrokes ? "" : L10n.text("Unavailable"))
 
                 Button {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
@@ -173,8 +200,8 @@ struct GalleryMorphActions: View {
                 }
                 .accessibilityLabel(L10n.text(isFavorite ? "Remove from favorites" : "Add to favorites"))
 
-                ShareLink(item: DrawingShareItem(url: drawing.url),
-                          preview: SharePreview(Text(verbatim: drawing.url.lastPathComponent),
+                ShareLink(item: DrawingShareItem(url: drawing.url, title: drawing.title),
+                          preview: SharePreview(Text(verbatim: drawing.title ?? drawing.url.lastPathComponent),
                                                 image: DrawingShareItem(url: drawing.url))) {
                     galleryActionIcon("square.and.arrow.up", itemWidth: nil)
                 }
@@ -191,6 +218,8 @@ struct GalleryMorphActions: View {
         } collapsed: {
             Button(action: toggleGalleryActions) {
                 galleryActionIcon("ellipsis", itemWidth: GalleryMorphState.buttonDiameter)
+                    // Timelapse inside is new.
+                    .newFeatureMark(timelapseIsNew)
             }
             .accessibilityHidden(true)
         }
@@ -236,8 +265,9 @@ struct GallerySelectionActions: View {
             .disabled(!tutorial.permits([.favoriteSelection]))
             .accessibilityLabel(L10n.text(allFavorite ? "Remove from favorites" : "Add to favorites"))
 
-            ShareLink(items: drawings.map { DrawingShareItem(url: $0.url) }) { item in
-                SharePreview(Text(verbatim: item.url.lastPathComponent), image: item)
+            ShareLink(items: drawings.map { DrawingShareItem(url: $0.url, title: $0.title) }) { item in
+                SharePreview(Text(verbatim: item.title ?? item.url.lastPathComponent),
+                             image: DrawingShareItem(url: item.url))
             } label: {
                 icon("square.and.arrow.up")
             }
@@ -566,8 +596,12 @@ struct CanvasMorphPanels: View {
                     showsLayers = true
                 } label: { Image(systemName: "square.3.layers.3d") }
                 morphButton("Clear canvas", height: rowHeight, isUnavailable: !controller.canClear) {
-                    collapse { showsContentActions = false }
+                    // Collapse only once the canvas is cleared: cancelling the
+                    // confirmation returns to the open menu.
                     session.requestCanvasAction(.clear)
+                    if session.pendingCanvasAction == nil {
+                        collapse { showsContentActions = false }
+                    }
                 } label: { BroomIcon() }
             }
         } collapsed: {

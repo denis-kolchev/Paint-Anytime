@@ -95,5 +95,32 @@ struct LayerRenderCheck {
             check()
             print("PASS: layer append, composite reuse, undo, visibility, opacity, order, background and scale")
         }
+        // Damaged files (found by Tests/fuzz-project.sh): one bad stroke must neither stop the
+        // whole drawing from rendering nor make the render endless.
+        do {
+            let size = CGSize(width: 120, height: 90)
+            let marker = Stroke(points: [PointerSample(position: SIMD2(10, 10), pressure: 1, timestamp: 0),
+                                         PointerSample(position: SIMD2(100, 80), pressure: 1, timestamp: 0)],
+                                style: .initial(for: .monoline))
+            var broken = Stroke(points: [], style: .initial(for: .monoline))
+            broken.raster = StrokeRaster(png: Data("not a png".utf8), bounds: CGRect(x: 0, y: 0, width: 20, height: 20))
+            precondition(WatchBitmapRenderer.render(document: CanvasDocument(strokes: [marker, broken]), size: size, scale: 2) != nil,
+                         "An undecodable raster must not stop the drawing from rendering")
+            for instrument in [DrawingInstrument.marker, .watercolor, .pencil, .crayon] {
+                for far in [Float(1e18), -1e18, .infinity, -.infinity, .nan] {
+                    var style = PencilStyle.initial(for: instrument)
+                    style.width = 80
+                    let stroke = Stroke(points: [PointerSample(position: SIMD2(40, 40), pressure: 1, timestamp: 0),
+                                                 PointerSample(position: SIMD2(far, 50), pressure: 1, timestamp: 0),
+                                                 PointerSample(position: SIMD2(60, 60), pressure: 1, timestamp: 0)],
+                                        style: style)
+                    let started = ProcessInfo.processInfo.systemUptime
+                    _ = WatchBitmapRenderer.render(document: CanvasDocument(strokes: [stroke]), size: size, scale: 2)
+                    let seconds = ProcessInfo.processInfo.systemUptime - started
+                    precondition(seconds < 20, "\(instrument) with a point at \(far) rendered for \(Int(seconds)) s")
+                }
+            }
+            print("PASS: undecodable raster, huge and non-finite coordinates")
+        }
     }
 }

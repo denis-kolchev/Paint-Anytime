@@ -29,3 +29,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the acceptance process and [CLA.md](C
 ## Third-party material
 
 Separate licensing applies only to material for which Denis Kolchev owns or has obtained the necessary rights. This policy does not relicense third-party code, dependencies, artwork, or other assets. Their original license conditions and attribution requirements must be respected in every distribution.
+
+The fonts in `Paint Anytime (Watch) Watch App/TextEditor/Fonts` are licensed under the SIL Open Font License 1.1; see [Fonts-OFL.txt](<../Paint Anytime (Watch) Watch App/TextEditor/Fonts/Fonts-OFL.txt>).

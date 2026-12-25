@@ -175,12 +175,13 @@ struct CanvasTileSet {
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
             let count = viewTileIDs.count
             let scale = Double(tileScale ?? 0)
-            Self.regionLogger.notice("""
+            // Debug builds measuring the timelapse keep the console to that.
+            if !TimelapseDebug.isEnabled { Self.regionLogger.notice("""
                 view tiles ready \(elapsed, format: .fixed(precision: 0), privacy: .public) ms \
                 tiles=\(count, privacy: .public) \
                 scale=\(scale, format: .fixed(precision: 2), privacy: .public) \
                 zoom=\(zoom, format: .fixed(precision: 2), privacy: .public)
-                """)
+                """) }
             tilesRequestedAt = nil
         }
         failedTiles.remove(id)

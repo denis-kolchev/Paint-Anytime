@@ -165,6 +165,15 @@ nonisolated extension WatchBitmapRenderer {
                 refusal = "layer hidden"; return
             }
             let layer = visible[index]
+            // The textures split the scene into layers below and above the selection's;
+            // a clipping group cannot be split so. The drag replays the document, which
+            // composites the group exactly.
+            guard let documentIndex = preview.document.layers.firstIndex(where: { $0.id == preview.layerID }) else {
+                refusal = "layer hidden"; return
+            }
+            if preview.document.isClipped(at: documentIndex) || preview.document.hasClippedLayers(above: documentIndex) {
+                refusal = "clipping"; return
+            }
             guard let start = layer.strokes.firstIndex(where: { preview.selectedIDs.contains($0.id) }),
                   let end = layer.strokes.lastIndex(where: { preview.selectedIDs.contains($0.id) }) else {
                 refusal = "no strokes"; return
@@ -288,7 +297,8 @@ nonisolated extension WatchBitmapRenderer {
                     aboveImage = image
                 }
                 var lower = preview.document
-                lower.layers = Array(visible[..<index])
+                // Hidden layers stay: the renderer drops them with the layers clipped to them.
+                lower.layers = Array(preview.document.layers[..<documentIndex])
                 guard let backgroundImage = WatchBitmapRenderer.render(document: lower, size: fixedRect.size,
                     scale: fixedScale, origin: fixedRect.origin, isRegion: isRegion, paper: key.size) else {
                     refusal = "background"; return
@@ -296,7 +306,7 @@ nonisolated extension WatchBitmapRenderer {
                 var upper: CGImage?
                 if index + 1 < visible.count {
                     var document = preview.document
-                    document.layers = Array(visible[(index + 1)...])
+                    document.layers = Array(preview.document.layers[(documentIndex + 1)...])
                     document.backgroundIsVisible = false
                     guard let image = WatchBitmapRenderer.render(document: document, size: fixedRect.size,
                         scale: fixedScale, origin: fixedRect.origin, isRegion: isRegion, paper: key.size) else {

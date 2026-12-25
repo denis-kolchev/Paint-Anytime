@@ -317,6 +317,18 @@ nonisolated struct Stroke: Codable, Equatable, Identifiable {
         self.style = style
     }
 
+    /// The same stroke under a new ID, for duplicated layers.
+    func copy(id: UUID = UUID()) -> Stroke {
+        var copy = Stroke(points: points, style: style, id: id)
+        copy.locksTransparency = locksTransparency
+        copy.transform = transform
+        copy.raster = raster
+        copy.excludedAreas = excludedAreas
+        copy.erasures = erasures
+        copy.fillRects = fillRects
+        return copy
+    }
+
     /// A placement of a shared eraser from the document's eraser table, in this stroke's coordinates.
     nonisolated struct StoredErasure: Codable, Equatable {
         let id: UUID
@@ -378,6 +390,174 @@ nonisolated struct CanvasLayer: Codable, Equatable, Identifiable {
     var isVisible = true
     var opacity: Float = 1
     var locksTransparency = false
+    /// Clipping mask: the layer shows only over the paint of its base, the nearest
+    /// unclipped layer below (`CanvasDocument.clippingBaseIndex`). The bottom layer is
+    /// never clipped, whatever this says.
+    var clipsToLayerBelow = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, strokes, isVisible, opacity, locksTransparency, clipsToLayerBelow
+    }
+}
+
+nonisolated extension CanvasLayer {
+    /// Older files have no clipping key; files from older apps keep decoding as before.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        strokes = try values.decode([Stroke].self, forKey: .strokes)
+        isVisible = try values.decode(Bool.self, forKey: .isVisible)
+        opacity = try values.decode(Float.self, forKey: .opacity)
+        locksTransparency = try values.decode(Bool.self, forKey: .locksTransparency)
+        clipsToLayerBelow = try values.decodeIfPresent(Bool.self, forKey: .clipsToLayerBelow) ?? false
+    }
+}
+
+nonisolated extension CanvasDocument {
+    /// Whether the layer at `index` is drawn as a clipping mask over a base below it.
+    func isClipped(at index: Int) -> Bool {
+        index > 0 && index < layers.count && layers[index].clipsToLayerBelow
+    }
+
+    /// The base a clipped layer shows through: the nearest unclipped layer below it
+    /// (the bottom layer always counts as one). Nil when the layer is not clipped.
+    func clippingBaseIndex(of index: Int) -> Int? {
+        guard isClipped(at: index) else { return nil }
+        return layers.indices[..<index].last { !isClipped(at: $0) }
+    }
+
+    /// The layer at `index` is the base of clipped layers directly above it.
+    func hasClippedLayers(above index: Int) -> Bool {
+        isClipped(at: index + 1) && !isClipped(at: index)
+    }
+
+    /// Keeps clipping groups as they were after layers moved or were removed (`old` is
+    /// the document before): a clipped layer whose base was removed or moved away is
+    /// released instead of clipping to whatever now lies below it. `moved` joins the group
+    /// it was dropped into (a clipped layer above it) and stays clipped only on top of
+    /// another group; dropped elsewhere it is released. `merged`: layers replaced by one
+    /// layer, which keeps its own setting and stays the base of layers clipped to them.
+    mutating func repairClipping(after old: CanvasDocument, moved: UUID? = nil,
+                                 merged: (ids: Set<UUID>, into: UUID)? = nil) {
+        var oldBase: [UUID: UUID] = [:]
+        for index in old.layers.indices {
+            if let base = old.clippingBaseIndex(of: index) { oldBase[old.layers[index].id] = old.layers[base].id }
+        }
+        if let moved, let index = layers.firstIndex(where: { $0.id == moved }) {
+            let wasClipped = oldBase[moved] != nil
+            layers[index].clipsToLayerBelow = isClipped(at: index + 1) || (wasClipped && isClipped(at: index - 1))
+        }
+        // Bottom to top: a released layer becomes a base for the layers checked after it.
+        for index in layers.indices where layers[index].id != moved && layers[index].id != merged?.into {
+            guard var base = oldBase[layers[index].id] else { continue }
+            if let merged, merged.ids.contains(base) { base = merged.into }
+            if clippingBaseIndex(of: index).map({ layers[$0].id }) != base {
+                layers[index].clipsToLayerBelow = false
+            }
+        }
+    }
+}
+
+/// A frame drawn over every layer, shaped like the watch screen it was made on:
+/// its inner edge follows the screen's rounded corners, concentric with them.
+nonisolated struct CanvasFrame: Codable, Equatable {
+    /// Thickness in canvas points; a document without a frame stores none.
+    var width: Float
+    var color = SIMD4<Float>(0, 0, 0, 1)
+    /// Where the screen's corner curve starts, from the corner, as a share of its shorter
+    /// side: the shape follows the canvas when it is resized and stays the same on a phone
+    /// or another watch.
+    var cornerRatio: Float
+    /// The corner curve's superellipse exponent: |x|ⁿ + |y|ⁿ = 1. Watch screens are
+    /// 2.6–3.4 (measured from simulator masks, 2026-12-02); 2 would be a circle.
+    var cornerExponent: Float
+
+    static let maximumWidth: Float = 80
+    static let defaultCornerExponent: Float = 2.64
+
+    init(width: Float, color: SIMD4<Float> = SIMD4(0, 0, 0, 1), cornerRatio: Float,
+         cornerExponent: Float = CanvasFrame.defaultCornerExponent) {
+        self.width = width
+        self.color = color
+        self.cornerRatio = cornerRatio
+        self.cornerExponent = cornerExponent
+    }
+
+    private enum CodingKeys: String, CodingKey { case width, color, cornerRatio, cornerExponent }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let width = try values.decode(Float.self, forKey: .width)
+        self.width = width.isFinite ? min(Self.maximumWidth, max(0, width)) : 0
+        let color = try values.decodeIfPresent(SIMD4<Float>.self, forKey: .color) ?? SIMD4(0, 0, 0, 1)
+        self.color = color.x.isFinite && color.y.isFinite && color.z.isFinite && color.w.isFinite
+            ? simd_clamp(color, SIMD4(repeating: 0), SIMD4(repeating: 1)) : SIMD4(0, 0, 0, 1)
+        let ratio = try values.decodeIfPresent(Float.self, forKey: .cornerRatio) ?? 0
+        cornerRatio = ratio.isFinite ? min(0.5, max(0, ratio)) : 0
+        let exponent = try values.decodeIfPresent(Float.self, forKey: .cornerExponent) ?? Self.defaultCornerExponent
+        cornerExponent = exponent.isFinite ? min(8, max(1, exponent)) : Self.defaultCornerExponent
+    }
+
+    /// How far the screen's corner curve reaches along each edge, for a canvas of `size` points.
+    func cornerSize(in size: CGSize) -> CGFloat {
+        CGFloat(cornerRatio) * min(size.width, size.height)
+    }
+
+    /// The screen's shape over a canvas of `size` points (y down).
+    func screen(canvas size: CGSize) -> CGPath {
+        Self.superellipseRect(CGRect(origin: .zero, size: size), corner: cornerSize(in: size),
+                              exponent: CGFloat(cornerExponent))
+    }
+
+    /// The frame in canvas points (y down), to fill with the even-odd rule: the canvas
+    /// rectangle with the opening cut out. The opening is inset by the width; its corners
+    /// keep the screen's curve, shorter by the width, so the band follows the screen's edge.
+    func outline(canvas size: CGSize) -> CGPath {
+        let path = CGMutablePath()
+        let bounds = CGRect(origin: .zero, size: size)
+        path.addRect(bounds)
+        let inset = min(CGFloat(width), min(size.width, size.height) / 2)
+        let opening = bounds.insetBy(dx: inset, dy: inset)
+        if opening.width > 0, opening.height > 0 {
+            path.addPath(Self.superellipseRect(opening, corner: max(0, cornerSize(in: size) - inset),
+                                               exponent: CGFloat(cornerExponent)))
+        }
+        return path
+    }
+
+    /// A rectangle whose corners are quarter superellipses of size `corner`, as Apple
+    /// Watch screens are. Core Graphics only, so every target can draw it.
+    static func superellipseRect(_ rect: CGRect, corner: CGFloat, exponent: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let a = max(0, min(corner, min(rect.width, rect.height) / 2))
+        guard a > 0 else {
+            path.addRect(rect)
+            return path
+        }
+        let power = 2 / max(1, exponent)
+        // Fine enough that a corner shows no facets at the canvas's largest zoom.
+        let steps = 64
+        // Clockwise on screen (y down): centre of each corner's curve, its direction, and
+        // the angle it starts from (π/2 on a horizontal edge, 0 on a vertical one).
+        let corners: [(center: CGPoint, sx: CGFloat, sy: CGFloat, fromTop: Bool)] = [
+            (CGPoint(x: rect.maxX - a, y: rect.minY + a), 1, -1, true),
+            (CGPoint(x: rect.maxX - a, y: rect.maxY - a), 1, 1, false),
+            (CGPoint(x: rect.minX + a, y: rect.maxY - a), -1, 1, true),
+            (CGPoint(x: rect.minX + a, y: rect.minY + a), -1, -1, false)
+        ]
+        path.move(to: CGPoint(x: rect.minX + a, y: rect.minY))
+        for (center, sx, sy, fromTop) in corners {
+            for step in 0...steps {
+                let t = CGFloat(step) / CGFloat(steps)
+                let angle = (fromTop ? 1 - t : t) * .pi / 2
+                let x = pow(max(0, cos(angle)), power), y = pow(max(0, sin(angle)), power)
+                path.addLine(to: CGPoint(x: center.x + sx * a * x, y: center.y + sy * a * y))
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
 }
 
 nonisolated struct CanvasDocument: Codable, Equatable {
@@ -390,6 +570,8 @@ nonisolated struct CanvasDocument: Codable, Equatable {
     func size(fallback: CGSize) -> CGSize { canvasSize ?? fallback }
     var backgroundColor = SIMD4<Float>(1, 1, 1, 1)
     var backgroundIsVisible = true
+    /// Lies above every layer; nil without one. Older apps ignore it.
+    var frame: CanvasFrame?
     /// Present in saved files; nil in `CanvasController.document`, which keeps it apart from history.
     var metadata: ProjectMetadata?
     var effectiveBackgroundColor: SIMD4<Float> {
@@ -407,7 +589,7 @@ nonisolated struct CanvasDocument: Codable, Equatable {
 
     init(strokes: [Stroke] = []) { layers = [CanvasLayer(strokes: strokes)] }
 
-    private enum CodingKeys: String, CodingKey { case id, layers, backgroundColor, backgroundIsVisible, strokes, canvasSize, resolution, erasers, metadata }
+    private enum CodingKeys: String, CodingKey { case id, layers, backgroundColor, backgroundIsVisible, strokes, canvasSize, resolution, erasers, metadata, frame }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         if let decoded = try values.decodeIfPresent([CanvasLayer].self, forKey: .layers) {
@@ -452,12 +634,26 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         backgroundColor = try values.decodeIfPresent(SIMD4<Float>.self, forKey: .backgroundColor) ?? SIMD4(1, 1, 1, 1)
         // Older apps ignore this key; damaged metadata is dropped rather than failing the drawing.
         metadata = (try? values.decodeIfPresent(ProjectMetadata.self, forKey: .metadata)) ?? nil
+        // A damaged frame is dropped too; a zero-width frame is no frame.
+        frame = ((try? values.decodeIfPresent(CanvasFrame.self, forKey: .frame)) ?? nil).flatMap { $0.width > 0 ? $0 : nil }
     }
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(id, forKey: .id)
         try values.encodeIfPresent(canvasSize, forKey: .canvasSize)
         try values.encode(resolution, forKey: .resolution)
+        let stored = storedForm()
+        try values.encode(stored.layers, forKey: .layers)
+        if !stored.erasers.isEmpty { try values.encode(stored.erasers, forKey: .erasers) }
+        try values.encode(backgroundColor, forKey: .backgroundColor)
+        try values.encode(backgroundIsVisible, forKey: .backgroundIsVisible)
+        try values.encodeIfPresent(metadata, forKey: .metadata)
+        try values.encodeIfPresent(frame, forKey: .frame)
+    }
+
+    /// The layers as files store them, with each shared eraser's body moved to the
+    /// returned table (`erasers`) and a placement left on every stroke that uses it.
+    fileprivate func storedForm() -> (layers: [CanvasLayer], erasers: [Stroke]) {
         var table: [Stroke] = []
         var tableIndex: [UUID: Int] = [:]
         // Copies of one eraser differ only by transform: store the body once and a
@@ -486,11 +682,93 @@ nonisolated struct CanvasDocument: Codable, Equatable {
         for layer in storedLayers.indices {
             storedLayers[layer].strokes = storedLayers[layer].strokes.map(sharingErasers)
         }
-        try values.encode(storedLayers, forKey: .layers)
-        if !table.isEmpty { try values.encode(table, forKey: .erasers) }
-        try values.encode(backgroundColor, forKey: .backgroundColor)
-        try values.encode(backgroundIsVisible, forKey: .backgroundIsVisible)
-        try values.encodeIfPresent(metadata, forKey: .metadata)
+        return (storedLayers, table)
+    }
+}
+
+nonisolated extension CanvasDocument {
+    private static let layersSlot = Data(#""layers":[]"#.utf8)
+    private static let strokesSlot = Data(#""strokes":[]"#.utf8)
+
+    /// The JSON `JSONEncoder().encode(self)` writes, built one stroke at a time.
+    /// Encoding the whole document at once first builds a tree of every value: for a
+    /// 17.5 MB document (23 layers, 7048 strokes) its peak was 136 MiB above the
+    /// document itself (Mac, 2026-12-09), and an autosave on top of the canvas's
+    /// caches ended the watch app at its 300 MB limit. Here the peak is the output
+    /// plus one stroke's tree. Same keys, values and formatter as the single pass,
+    /// so every reader decodes it alike.
+    func encodedJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        // The document without layers gives every other key as the single pass writes
+        // it; layers (and the eraser table they produce) go into its empty array. A key
+        // pattern with an unescaped quote cannot occur inside a JSON string, so the slot
+        // is found only where the encoder put it; otherwise encode in one pass.
+        var shell = self
+        shell.layers = []
+        let shellData = try encoder.encode(shell)
+        guard let layersEnd = Self.end(of: Self.layersSlot, in: shellData) else { return try encoder.encode(self) }
+        let stored = storedForm()
+        var output = Data()
+        output.reserveCapacity(shellData.count + estimatedEncodedBytes)
+        output.append(shellData[..<layersEnd])
+        for (index, layer) in stored.layers.enumerated() {
+            if index > 0 { output.append(UInt8(ascii: ",")) }
+            var header = layer
+            header.strokes = []
+            let headerData = try encoder.encode(header)
+            guard let strokesEnd = Self.end(of: Self.strokesSlot, in: headerData) else {
+                try Self.appendEncoded(layer, to: &output, using: encoder)
+                continue
+            }
+            output.append(headerData[..<strokesEnd])
+            try Self.append(layer.strokes, to: &output, using: encoder)
+            output.append(headerData[strokesEnd...])
+        }
+        output.append(UInt8(ascii: "]"))
+        if !stored.erasers.isEmpty {
+            output.append(Data(#","erasers":["#.utf8))
+            try Self.append(stored.erasers, to: &output, using: encoder)
+            output.append(UInt8(ascii: "]"))
+        }
+        output.append(shellData[(layersEnd + 1)...])
+        return output
+    }
+
+    /// Roughly the size of `encodedJSON()`: ~76 bytes a point and ~490 a stroke in a
+    /// 17.5 MB document, rounded up. A shared eraser counts once, as the file stores it,
+    /// plus a placement per stroke (that document: 690 erasers, 4595 placements; the
+    /// estimate was 27.7 MB counting every copy). Plans memory for a save before it encodes.
+    var estimatedEncodedBytes: Int {
+        var counted = Set<UUID>()
+        func bytes(_ stroke: Stroke) -> Int {
+            var total = stroke.points.count * 80 + 512 + (stroke.raster?.png.count ?? 0) * 4 / 3
+            for eraser in stroke.erasures {
+                total += 160
+                if counted.insert(eraser.id).inserted { total += bytes(eraser) }
+            }
+            return total
+        }
+        return layers.reduce(4096) { total, layer in layer.strokes.reduce(total + 256) { $0 + bytes($1) } }
+    }
+
+    /// The index of the `]` closing `slot`'s empty array, when `slot` occurs exactly once.
+    private static func end(of slot: Data, in data: Data) -> Int? {
+        guard let range = data.range(of: slot),
+              data.range(of: slot, in: range.upperBound..<data.endIndex) == nil else { return nil }
+        return range.upperBound - 1
+    }
+
+    private static func appendEncoded<Value: Encodable>(_ value: Value, to output: inout Data,
+                                                        using encoder: JSONEncoder) throws {
+        // Older Foundation encodes through autoreleased objects: free each stroke's at once.
+        try autoreleasepool { output.append(try encoder.encode(value)) }
+    }
+
+    private static func append(_ strokes: [Stroke], to output: inout Data, using encoder: JSONEncoder) throws {
+        for (index, stroke) in strokes.enumerated() {
+            if index > 0 { output.append(UInt8(ascii: ",")) }
+            try appendEncoded(stroke, to: &output, using: encoder)
+        }
     }
 }
 

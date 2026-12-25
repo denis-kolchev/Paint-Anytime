@@ -612,6 +612,16 @@ nonisolated enum WatchStrokeDrawing {
             let v2: Double
         }
         private var rectangles: [Rectangle?] = []
+        /// Inward half-planes of a convex polygon (corner fans): `dot(point - origin, normal)`
+        /// is the distance inside that edge. Stored flat; `convexEdges[index]` is the range.
+        private struct HalfPlane {
+            let origin: SIMD2<Double>
+            let normal: SIMD2<Double>
+        }
+        private var halfPlanes: [HalfPlane] = []
+        private var convexEdges: [Range<Int>?] = []
+        /// Distance from an edge, in points, inside which Core Graphics decides.
+        private static let convexMargin = 0.0001
         private var tiles: [SIMD2<Int>: [Int]] = [:]
         private let tileSize: CGFloat = 8
         private var tileRevisions: [SIMD2<Int>: Int] = [:]
@@ -659,6 +669,7 @@ nonisolated enum WatchStrokeDrawing {
                 }
             }
             rectangles.append(rectangle)
+            convexEdges.append(rectangle == nil ? appendConvex(polygon) : nil)
             guard !rect.isNull, !rect.isEmpty else { return }
             guard let range = tileRange(rect), Self.tileCount(range) <= Double(Self.maximumTiles) else {
                 oversized.append(index)
@@ -671,6 +682,50 @@ nonisolated enum WatchStrokeDrawing {
                     tileRevisions[SIMD2(x, y)] = paths.count
                 }
             }
+        }
+
+        /// Half-planes of `polygon` when it is a simple convex polygon, else nil (Core Graphics
+        /// only). Fans from `BrushGeometry.pencilPolygons` turn at most π, so they qualify.
+        private mutating func appendConvex(_ polygon: [SIMD2<Float>]) -> Range<Int>? {
+            // Distinct consecutive vertices; a repeated vertex adds no edge.
+            var points: [SIMD2<Double>] = []
+            for vertex in polygon {
+                let p = SIMD2<Double>(Double(vertex.x), Double(vertex.y))
+                guard p.x.isFinite, p.y.isFinite else { return nil }
+                if let last = points.last, last == p { continue }
+                points.append(p)
+            }
+            if points.count > 1, points.first == points.last { points.removeLast() }
+            guard points.count >= 3 else { return nil }
+            // Twice the signed area gives the orientation; a sliver is left to Core Graphics.
+            var area = 0.0
+            for i in points.indices {
+                let a = points[i], b = points[(i + 1) % points.count]
+                area += a.x * b.y - a.y * b.x
+            }
+            guard abs(area) > 1e-6 else { return nil }
+            let orientation: Double = area > 0 ? 1 : -1
+            // Convex and simple: every turn goes the same way and they add up to one full turn.
+            var turning = 0.0
+            for i in points.indices {
+                let a = points[i], b = points[(i + 1) % points.count], c = points[(i + 2) % points.count]
+                let u = b - a, v = c - b
+                let cross = u.x * v.y - u.y * v.x
+                if cross * orientation < -1e-9 * simd_length(u) * simd_length(v) { return nil }
+                turning += atan2(cross, simd_dot(u, v))
+            }
+            guard abs(abs(turning) - 2 * Double.pi) < 1e-6 else { return nil }
+            let start = halfPlanes.count
+            for i in points.indices {
+                let a = points[i], b = points[(i + 1) % points.count]
+                let edge = b - a
+                let length = simd_length(edge)
+                guard length > 0 else { continue }
+                // Left normal for a counter-clockwise polygon, right for clockwise: inward.
+                let normal = SIMD2(-edge.y, edge.x) * (orientation / length)
+                halfPlanes.append(HalfPlane(origin: a, normal: normal))
+            }
+            return start..<halfPlanes.count
         }
 
         func revision(in rect: CGRect) -> Int {
@@ -701,15 +756,37 @@ nonisolated enum WatchStrokeDrawing {
         }
 
         func contains(_ point: CGPoint, in index: Int) -> Bool {
+            quickContains(point, in: index) ?? pathContains(point, in: index)
+        }
+
+        /// The answer without Core Graphics when `point` is clearly inside or outside a
+        /// rectangle or convex polygon; nil near an edge or for other shapes.
+        @inline(__always) func quickContains(_ point: CGPoint, in index: Int) -> Bool? {
             if let r = rectangles[index] {
                 let d = SIMD2<Double>(Double(point.x), Double(point.y)) - r.origin
                 let u = simd_dot(d, r.u) / r.u2, v = simd_dot(d, r.v) / r.v2
                 let epsilon = 0.00001
                 if u > epsilon && u < 1 - epsilon && v > epsilon && v < 1 - epsilon { return true }
                 if u < -epsilon || u > 1 + epsilon || v < -epsilon || v > 1 + epsilon { return false }
+                return nil
             }
-            // Keep Core Graphics' edge conventions at boundaries and corner fans.
-            return paths[index].contains(point)
+            if let edges = convexEdges[index] {
+                let p = SIMD2<Double>(Double(point.x), Double(point.y))
+                var clearlyInside = true
+                for edge in edges {
+                    let plane = halfPlanes[edge]
+                    let distance = simd_dot(p - plane.origin, plane.normal)
+                    if distance < -Self.convexMargin { return false }
+                    if distance <= Self.convexMargin { clearlyInside = false }
+                }
+                return clearlyInside ? true : nil
+            }
+            return nil
+        }
+
+        /// Core Graphics' answer, which keeps its edge conventions at boundaries.
+        func pathContains(_ point: CGPoint, in index: Int) -> Bool {
+            paths[index].contains(point)
         }
 
         func contains(_ point: CGPoint) -> Bool {

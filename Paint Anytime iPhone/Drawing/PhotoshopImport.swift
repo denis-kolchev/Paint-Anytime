@@ -4,11 +4,12 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// Turns a Photoshop file into a `.paintanytime` project on this iPhone: each pixel
-/// layer becomes a layer holding one raster stroke, with its name, opacity, visibility
-/// and transparency lock. The counterpart of `PhotoshopExport`.
+/// layer becomes a layer holding one raster stroke, with its name, opacity, visibility,
+/// transparency lock and clipping mask. The counterpart of `PhotoshopExport`.
 ///
-/// What the drawing model cannot hold is baked or dropped: pixel masks and clipping
-/// masks are applied to the pixels, groups pass their visibility and opacity to their
+/// What the drawing model cannot hold is baked or dropped: pixel masks are applied to
+/// the pixels, and so are clipping masks over a base that became the paper or is missing;
+/// groups pass their visibility and opacity to their
 /// layers, and blend modes, layer effects, adjustment and fill layers and vector masks
 /// are lost (`Imported.notice` says so). Files the reader cannot take apart (PSB, CMYK,
 /// Lab, 32-bit…) open as one layer from their flattened image.
@@ -114,7 +115,8 @@ enum PhotoshopImport {
         document.layers = []
         document.resolution = reader.resolution * Double(fit)
         // The last unclipped layer, which the clipped layers above it are clipped to.
-        var base: (rect: PSDReader.Rect, alpha: [UInt8]?, isVisible: Bool, opacity: Double)?
+        // `isLayer`: it became a drawing layer (not the paper), so clipping is kept as is.
+        var base: (rect: PSDReader.Rect, alpha: [UInt8]?, isVisible: Bool, opacity: Double, isLayer: Bool)?
         var isBottom = true
         for index in layers.indices {
             let layer = layers[index]
@@ -130,12 +132,18 @@ enum PhotoshopImport {
             var isVisible = !layer.isHidden && inheritedVisibility[index]
             var opacity = Double(layer.opacity) / 255 * Double(layer.fillOpacity) / 255 * inheritedOpacity[index]
             var pixels = try autoreleasepool { try reader.pixels(of: layer) }
-            if layer.isClipped, let clip = base {
+            var clipsToLayerBelow = false
+            if layer.isClipped, let clip = base, clip.isLayer {
+                // The base, in the same group, carries the group's visibility and opacity
+                // to the whole clipping group (`WatchBitmapRenderer.compositedLayers`).
+                clipsToLayerBelow = true
+                opacity = Double(layer.opacity) / 255 * Double(layer.fillOpacity) / 255
+            } else if layer.isClipped, let clip = base {
                 isVisible = isVisible && clip.isVisible
                 opacity *= clip.opacity
                 if pixels != nil { applyClip(&pixels!, rect: layer.rect, to: clip.rect, alpha: clip.alpha) }
             } else {
-                base = (layer.rect, pixels.map(alphaPlane), isVisible, opacity)
+                base = (layer.rect, pixels.map(alphaPlane), isVisible, opacity, true)
             }
 
             defer {
@@ -149,6 +157,7 @@ enum PhotoshopImport {
                 // a PSD this app exported, becomes the paper.
                 document.backgroundColor = color
                 document.backgroundIsVisible = isVisible
+                base?.isLayer = false
                 continue
             }
 
@@ -156,6 +165,7 @@ enum PhotoshopImport {
             canvasLayer.isVisible = isVisible
             canvasLayer.opacity = Float(min(1, max(0, opacity)))
             canvasLayer.locksTransparency = layer.locksTransparency
+            canvasLayer.clipsToLayerBelow = clipsToLayerBelow
             if let pixels {
                 let stroke = try autoreleasepool {
                     try rasterStroke(pixels, rect: layer.rect, space: space, scaleX: scaleX, scaleY: scaleY)

@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 
 /// A viewport region (`origin`, stroke culling, 1×1 inks of layers without ink there,
 /// region-offset live buffers) must reproduce the full-canvas raster inside it.
@@ -8,9 +9,10 @@ struct ViewportRegionCheck {
         let canvas = CGSize(width: 120, height: 140)
 
         func stroke(_ instrument: DrawingInstrument, width: Float, _ points: [SIMD2<Float>],
-                    color: SIMD4<Float>? = nil, opacity: Float? = nil) -> Stroke {
+                    color: SIMD4<Float>? = nil, opacity: Float? = nil, eraserMode: EraserMode? = nil) -> Stroke {
             var style = PencilStyle.initial(for: instrument)
             style.width = width
+            if let eraserMode { style.eraserMode = eraserMode }
             if let color { style.color = color }
             if let opacity { style.opacity = opacity }
             return Stroke(points: points.enumerated().map {
@@ -46,13 +48,13 @@ struct ViewportRegionCheck {
             bottom.append(fill)
             // A turned object with its own erasers, one crossing the region edges.
             var object = stroke(.monoline, width: 14, zigzag(from: SIMD2(25, 60), to: SIMD2(95, 85)))
-            var eraser = stroke(.eraser, width: 9, zigzag(from: SIMD2(20, 65), to: SIMD2(100, 80), amplitude: 9))
-            eraser.style.eraserMode = .pixels
+            let eraser = stroke(.eraser, width: 9, zigzag(from: SIMD2(20, 65), to: SIMD2(100, 80), amplitude: 9),
+                                eraserMode: .pixels)
             object.erasures = [eraser]
             object.transform = StrokeTransform(CGAffineTransform(rotationAngle: 0.12).translatedBy(x: 3.5, y: -6.25))
             bottom.append(object)
-            var pixelEraser = stroke(.eraser, width: 11, zigzag(from: SIMD2(60, 10), to: SIMD2(65, 130), amplitude: 8))
-            pixelEraser.style.eraserMode = .pixels
+            let pixelEraser = stroke(.eraser, width: 11, zigzag(from: SIMD2(60, 10), to: SIMD2(65, 130), amplitude: 8),
+                                     eraserMode: .pixels)
             bottom.append(pixelEraser)
 
             var locked = CanvasLayer(name: "Locked", strokes: [

@@ -40,6 +40,16 @@ struct ClockVisibilityHost: ViewModifier {
             }
             // watchOS keeps its clock visible with persistentSystemOverlays(.hidden).
             // Its SDK exposes status-bar visibility through this underscored modifier.
-            ._statusBarHidden(isRequested && isSettled)
+            // Installed only while hidden, never as an explicit `false`: a permanent
+            // `_statusBarHidden` pins the state it last applied. The menu sheet's clock stayed
+            // in its corner that way (f062147), and the gallery kept a clock over its clean view
+            // or lost it with its controls back after a sheet. Removing the modifier returns
+            // the clock to the system default; re-inserting it applies `true` again.
+            // In a background, so toggling it does not rebuild the hosted content.
+            .background {
+                if isRequested && isSettled {
+                    Color.clear._statusBarHidden(true)
+                }
+            }
     }
 }

@@ -32,17 +32,18 @@ nonisolated struct PSDWriter {
 
     /// Appends a layer from `image`, drawn over the whole canvas. Any pixel format;
     /// it is converted to straight-alpha sRGB RGBA.
+    /// `isClipped`: clipped to the nearest unclipped layer below (a clipping mask).
     mutating func appendLayer(name: String, image: CGImage?, opacity: Float,
-                              isVisible: Bool, locksTransparency: Bool) throws {
+                              isVisible: Bool, locksTransparency: Bool, isClipped: Bool = false) throws {
         guard let image else {
             append(name: name, rect: .empty, channels: Self.emptyChannels, opacity: opacity,
-                   isVisible: isVisible, locksTransparency: locksTransparency)
+                   isVisible: isVisible, locksTransparency: locksTransparency, isClipped: isClipped)
             return
         }
         let pixels = try Self.straightRGBA(of: image, width: width, height: height)
         guard let rect = Self.opaqueBounds(pixels, width: width, height: height) else {
             append(name: name, rect: .empty, channels: Self.emptyChannels, opacity: opacity,
-                   isVisible: isVisible, locksTransparency: locksTransparency)
+                   isVisible: isVisible, locksTransparency: locksTransparency, isClipped: isClipped)
             return
         }
         // Photoshop channel ids: -1 transparency, then red, green, blue.
@@ -51,7 +52,7 @@ nonisolated struct PSDWriter {
             (channel.id, Self.layerChannel(pixels, stride: width * 4, offset: channel.offset, rect: rect))
         }
         append(name: name, rect: rect, channels: channels, opacity: opacity,
-               isVisible: isVisible, locksTransparency: locksTransparency)
+               isVisible: isVisible, locksTransparency: locksTransparency, isClipped: isClipped)
     }
 
     /// Appends a layer filled with one straight-alpha sRGB colour (components 0…1),
@@ -147,7 +148,7 @@ nonisolated struct PSDWriter {
     }
 
     private mutating func append(name: String, rect: LayerRect, channels: [(id: Int16, data: Data)],
-                                 opacity: Float, isVisible: Bool, locksTransparency: Bool) {
+                                 opacity: Float, isVisible: Bool, locksTransparency: Bool, isClipped: Bool = false) {
         var record = BigEndianWriter()
         record.i32(Int32(rect.top))
         record.i32(Int32(rect.left))
@@ -161,7 +162,7 @@ nonisolated struct PSDWriter {
         record.ascii("8BIM")
         record.ascii("norm")
         record.u8(Self.byte(opacity))
-        record.u8(0) // Base clipping.
+        record.u8(isClipped ? 1 : 0) // 0: base, 1: clipped to the layer below.
         // Bit 0: transparency protected; bit 1: hidden.
         record.u8((locksTransparency ? 1 : 0) | (isVisible ? 0 : 2))
         record.u8(0)

@@ -68,9 +68,53 @@ nonisolated struct PaintProject: Codable {
     ///   encoded; reading it back parses the whole document twice more.
     func write(to url: URL, validating: Bool = true) throws {
         // `init` already restored the canvas size and set the current format and version.
-        let data = try JSONEncoder().encode(self)
-        if validating { _ = try Self.decode(data) }
-        try data.write(to: url, options: .atomic)
+        // Written to a temporary file, checked there, then moved in place: as `.atomic` did.
+        let fileManager = FileManager.default
+        let pendingFolder = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                appropriateFor: url, create: true)
+        defer { try? fileManager.removeItem(at: pendingFolder) }
+        let pending = pendingFolder.appendingPathComponent(url.lastPathComponent)
+        try writeEncoded(to: pending)
+        if validating { _ = try Self.read(pending) }
+        if fileManager.fileExists(atPath: url.path) {
+            _ = try fileManager.replaceItemAt(url, withItemAt: pending)
+        } else {
+            try fileManager.moveItem(at: pending, to: url)
+        }
+    }
+
+    /// The JSON `JSONEncoder().encode(self)` writes (same keys, standard Base64), streamed
+    /// to the file. Encoding at once held the document's Base64 string and the whole output
+    /// besides the document: ~47 MB more for a 17.5 MB document, on the watch right after
+    /// a save. Here: one 192 KB slice at a time. Writers escape `/` in strings or not;
+    /// readers take either.
+    private func writeEncoded(to url: URL) throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        let encoder = JSONEncoder()
+        func text(_ value: String) throws { try handle.write(contentsOf: Data(value.utf8)) }
+        func base64(_ data: Data) throws {
+            // Whole 3-byte groups per slice, so the slices' Base64 joins without padding.
+            let slice = 3 * 65_536
+            var start = data.startIndex
+            while start < data.endIndex {
+                let end = data.index(start, offsetBy: slice, limitedBy: data.endIndex) ?? data.endIndex
+                try autoreleasepool { try handle.write(contentsOf: data[start..<end].base64EncodedData()) }
+                start = end
+            }
+        }
+        try text(#"{"format":"#)
+        try handle.write(contentsOf: encoder.encode(format))
+        try text(#","version":"#)
+        try handle.write(contentsOf: encoder.encode(version))
+        try text(#","document":""#)
+        try base64(document)
+        try text(#"","preview":""#)
+        try base64(preview)
+        try text(#""}"#)
     }
 
     /// Legacy exports omitted the logical canvas size. Recover it from the

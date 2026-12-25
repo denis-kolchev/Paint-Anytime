@@ -42,6 +42,11 @@
 		AF1060170000000000000001 /* Shared/Drawing/FountainPenGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */; };
 		AF1060180000000000000001 /* Shared/App/AppReleaseFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */; };
 		AF1060190000000000000001 /* Shared/Localization/AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */; };
+		AF1070010000000000000001 /* Shared/Timelapse/TimelapseSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */; };
+		AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */; };
+		AF1070030000000000000001 /* Shared/Timelapse/TimelapsePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1070030000000000000002 /* Shared/Timelapse/TimelapsePlayer.swift */; };
+		AF1080010000000000000001 /* Shared/App/DeveloperNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */; };
+		AF10C0010000000000000001 /* Shared/Connectivity/DrawingSendProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */; };
 		B20000010000000000000001 /* Preset Photos in Resources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000002 /* Preset Photos */; };
 		C30000000000000000000001 /* PaintAnytimeComplications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C30000000000000000000002 /* PaintAnytimeComplications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D40000000000000000000001 /* Shared/Gallery/GalleryWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000002 /* Shared/Gallery/GalleryWidgetStore.swift */; };
@@ -143,6 +148,11 @@
 		AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Drawing/FountainPenGeometry.swift; sourceTree = SOURCE_ROOT; };
 		AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/AppReleaseFeatures.swift; sourceTree = SOURCE_ROOT; };
 		AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Localization/AppLanguage.swift; sourceTree = SOURCE_ROOT; };
+		AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseSequence.swift; sourceTree = SOURCE_ROOT; };
+		AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapseRenderer.swift; sourceTree = SOURCE_ROOT; };
+		AF1070030000000000000002 /* Shared/Timelapse/TimelapsePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Timelapse/TimelapsePlayer.swift; sourceTree = SOURCE_ROOT; };
+		AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/App/DeveloperNote.swift; sourceTree = SOURCE_ROOT; };
+		AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Connectivity/DrawingSendProtocol.swift; sourceTree = SOURCE_ROOT; };
 		B20000020000000000000002 /* Preset Photos */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Preset Photos"; sourceTree = "<group>"; };
 		C30000000000000000000002 /* PaintAnytimeComplications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PaintAnytimeComplications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D40000000000000000000002 /* Shared/Gallery/GalleryWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/Gallery/GalleryWidgetStore.swift; sourceTree = SOURCE_ROOT; };
@@ -209,6 +219,7 @@
 				AF1030100000000000000002 /* Shared/App/PaintDeepLink.swift */,
 				AF1030200000000000000002 /* Shared/Connectivity/SketchAssistProtocol.swift */,
 				AF1030300000000000000002 /* Shared/Connectivity/PhotoImportProtocol.swift */,
+				AF10C0010000000000000002 /* Shared/Connectivity/DrawingSendProtocol.swift */,
 				AF1060010000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift */,
 				AF1060020000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift */,
 				AF1060030000000000000002 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift */,
@@ -227,7 +238,11 @@
 				AF1060160000000000000002 /* Shared/Drawing/BrushGeometry.swift */,
 				AF1060170000000000000002 /* Shared/Drawing/FountainPenGeometry.swift */,
 				AF1060180000000000000002 /* Shared/App/AppReleaseFeatures.swift */,
+				AF1080010000000000000002 /* Shared/App/DeveloperNote.swift */,
 				AF1060190000000000000002 /* Shared/Localization/AppLanguage.swift */,
+				AF1070010000000000000002 /* Shared/Timelapse/TimelapseSequence.swift */,
+				AF1070020000000000000002 /* Shared/Timelapse/TimelapseRenderer.swift */,
+				AF1070030000000000000002 /* Shared/Timelapse/TimelapsePlayer.swift */,
 				AB1000000000000000000002 /* Shared/Document/PaintProject.swift */,
 				AC1000000000000000000002 /* Shared/Gallery/GalleryDeletionStore.swift */,
 				AE1030000000000000000002 /* Shared/Gallery/GalleryImageLayout.swift */,
@@ -462,6 +477,7 @@
 				AF1030100000000000000001 /* Shared/App/PaintDeepLink.swift in Sources */,
 				AF1030200000000000000001 /* Shared/Connectivity/SketchAssistProtocol.swift in Sources */,
 				AF1030300000000000000001 /* Shared/Connectivity/PhotoImportProtocol.swift in Sources */,
+				AF10C0010000000000000001 /* Shared/Connectivity/DrawingSendProtocol.swift in Sources */,
 				AF1060010000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/RenderProgress.swift in Sources */,
 				AF1060020000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapCache.swift in Sources */,
 				AF1060030000000000000001 /* Paint Anytime (Watch) Watch App/Rendering/WatchBitmapRenderer.swift in Sources */,
@@ -480,7 +496,11 @@
 				AF1060160000000000000001 /* Shared/Drawing/BrushGeometry.swift in Sources */,
 				AF1060170000000000000001 /* Shared/Drawing/FountainPenGeometry.swift in Sources */,
 				AF1060180000000000000001 /* Shared/App/AppReleaseFeatures.swift in Sources */,
+				AF1080010000000000000001 /* Shared/App/DeveloperNote.swift in Sources */,
 				AF1060190000000000000001 /* Shared/Localization/AppLanguage.swift in Sources */,
+				AF1070010000000000000001 /* Shared/Timelapse/TimelapseSequence.swift in Sources */,
+				AF1070020000000000000001 /* Shared/Timelapse/TimelapseRenderer.swift in Sources */,
+				AF1070030000000000000001 /* Shared/Timelapse/TimelapsePlayer.swift in Sources */,
 				AB1000000000000000000001 /* Shared/Document/PaintProject.swift in Sources */,
 				AC1000000000000000000001 /* Shared/Gallery/GalleryDeletionStore.swift in Sources */,
 				AE1030000000000000000001 /* Shared/Gallery/GalleryImageLayout.swift in Sources */,
@@ -535,7 +555,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "Paint-Anytime";
 				CODE_SIGN_ENTITLEMENTS = PhoneApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				EXECUTABLE_NAME = PaintAnytime;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -546,7 +566,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -558,6 +578,8 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -569,7 +591,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "Paint-Anytime";
 				CODE_SIGN_ENTITLEMENTS = PhoneApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				EXCLUDED_SOURCE_FILE_NAMES = DebugGallerySamples;
 				EXECUTABLE_NAME = PaintAnytime;
@@ -581,7 +603,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -593,6 +615,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALIDATE_PRODUCT = YES;
@@ -607,7 +630,7 @@
 				CODE_SIGN_ENTITLEMENTS = WatchApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				ENABLE_PREVIEWS = YES;
 				EXECUTABLE_NAME = PaintAnytimeWatch;
@@ -622,7 +645,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -631,6 +654,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
@@ -646,7 +670,7 @@
 				CODE_SIGN_ENTITLEMENTS = WatchApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				ENABLE_PREVIEWS = YES;
 				EXCLUDED_SOURCE_FILE_NAMES = (
@@ -665,7 +689,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -816,7 +840,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Complications.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Complications-Info.plist";
@@ -827,7 +851,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp.complications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -845,7 +869,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Complications.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Complications-Info.plist";
@@ -856,7 +880,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.watchkitapp.complications;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -874,7 +898,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Widgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Widgets-Info.plist";
@@ -886,7 +910,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -903,7 +927,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Widgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 7H7XHY3693;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Widgets-Info.plist";
@@ -915,7 +939,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.deniskolchev.paintanytime.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

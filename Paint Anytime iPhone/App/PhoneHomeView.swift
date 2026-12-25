@@ -8,13 +8,13 @@ struct PhoneHomeView: View {
     @ObservedObject var photoInbox: WatchPhotoInbox
 
     @AppStorage("phoneGalleryColumnCount") private var storedColumnCount = 5
-    #if DEBUG
-    /// The app root follows this default; the watch overwrites it when it shares its language.
-    @AppStorage(AppLanguage.storageKey) private var debugLanguageCode = AppLanguage.defaultCode
-    #endif
+    /// The app root follows this default; the watch and the iPad share changes to it.
+    @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
     @State private var previewCache = PhoneGalleryPreviewCache()
     @State private var zoom = PhoneGalleryZoomController()
     @State private var imageLayout = GalleryImageLayout()
+    /// Modification dates of the listed drawings, to tell an added drawing from a rewritten one.
+    @State private var imageDates: [URL: Date] = [:]
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
     @State private var galleryHeaderBottom: CGFloat = 0
@@ -42,6 +42,12 @@ struct PhoneHomeView: View {
     @State private var showingInboxError = false
     @State private var projectMessage: String?
     @State private var watchDestination: PaintDeepLink?
+    /// TestFlight builds open the developer's pages at launch on the `DeveloperNote`
+    /// schedule, and list them in More.
+    @State private var showsDeveloperNote = false
+    /// Only a scheduled showing counts toward the schedule; opening them from More does not.
+    @State private var developerNoteIsScheduled = false
+    @State private var isTestFlight = false
     /// True when iPhone Duo puts its vertical bar on the leading edge, as when
     /// folded in landscape. The More button then stays beside the title.
     @State private var verticalBarIsLeading = false
@@ -85,20 +91,28 @@ struct PhoneHomeView: View {
                 if let selectedDrawing, !images.contains(selectedDrawing) {
                     self.selectedDrawing = nil
                 }
-                imageLayout = GalleryImageLayout(images: images)
+                // A sync can rewrite a file under the same URL: only then is everything
+                // decoded again. Drawings arriving from the watch keep the tiles already shown.
+                let dates = Self.modificationDates(of: images)
+                let rewritten = images.contains { url in
+                    imageDates[url].map { $0 != dates[url] } ?? false
+                }
+                imageDates = dates
+                imageLayout = GalleryImageLayout(images: images, reusing: rewritten ? nil : imageLayout)
                 // Low-res snapshots fill tiles until sharp previews decode.
-                // A sync can rewrite a file under the same URL, so recheck dates.
                 GalleryPreviewStore.shared.prepare(urls: images, displayScale: displayScale,
-                                                   delay: .zero, revalidate: true)
-                previewCache.invalidate()
-                previewCache = PhoneGalleryPreviewCache()
+                                                   delay: .zero, revalidate: rewritten)
+                if rewritten {
+                    previewCache.invalidate()
+                    previewCache = PhoneGalleryPreviewCache()
+                }
                 if zoom.pinchTarget != nil, images != zoom.zoomSnapshot { resetGalleryZoom() }
                 previewCache.preparationPaused = zoom.pinchTarget != nil
             }
             .onDisappear { resetGalleryZoom() }
             // Restarts when the app or the gallery stops being in front, so the
             // request never interrupts a drawing.
-            .task(id: scenePhase == .active && navigationPath.isEmpty && selectedDrawing == nil) {
+            .task(id: scenePhase == .active && navigationPath.isEmpty && selectedDrawing == nil && !showsDeveloperNote) {
                 await requestReviewIfDue()
             }
             .navigationTitle("Watch Gallery")
@@ -157,9 +171,19 @@ struct PhoneHomeView: View {
                     PhotoshopImportProgressView(status: photoshopImport)
                         .padding(.bottom, container.safeAreaInsets.bottom + 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if watchIsSending || cloudActivity.isActive {
+                    VStack(spacing: 8) {
+                        if watchIsSending { watchIndicator }
+                        if cloudActivity.isActive { cloudIndicator }
+                    }
+                    .padding(.bottom, container.safeAreaInsets.bottom + 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: photoshopImport != nil)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: watchIsSending)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: cloudActivity.isActive)
             .refreshable { photoInbox.synchronize() }
             .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg]) { result in
                 switch result {
@@ -232,6 +256,25 @@ struct PhoneHomeView: View {
         .ignoresSafeArea(.container, edges: .all)
         .onOpenURL(perform: openURL)
         .accessibilityHidden(watchDestination != nil)
+        .task {
+            // The launch day counts before the check, whichever of this and onChange runs first.
+            DeveloperNote.recordActiveDay()
+            isTestFlight = await DeveloperNote.isTestFlight()
+            if await DeveloperNote.isDue() {
+                developerNoteIsScheduled = true
+                showsDeveloperNote = true
+            }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { DeveloperNote.recordActiveDay() }
+        }
+        .fullScreenCover(isPresented: $showsDeveloperNote) {
+            PhoneDeveloperNoteView {
+                if developerNoteIsScheduled { DeveloperNote.markShown() }
+                developerNoteIsScheduled = false
+                showsDeveloperNote = false
+            }
+        }
         .overlay {
             if let watchDestination {
                 PhoneWatchDestinationView(destination: watchDestination) {
@@ -250,7 +293,14 @@ struct PhoneHomeView: View {
                 ScrollViewReader { scrollProxy in
                 ZStack {
                 ScrollView {
-                    if photoInbox.images.isEmpty {
+                    if photoInbox.images.isEmpty,
+                       !photoInbox.hasLoaded || watchIsSending || cloudActivity.isActive {
+                        // Not listed yet, or the first drawings are on their way; the
+                        // indicator at the bottom says what is coming.
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 120)
+                    } else if photoInbox.images.isEmpty {
                         PhoneGalleryEmptyState { photoInbox.synchronize() }
                     } else {
                         PhoneGalleryGrid(
@@ -397,6 +447,10 @@ struct PhoneHomeView: View {
             synchronize: { photoInbox.synchronize() },
             isPreparingPhoto: preparingPhoto,
             isImportingProject: photoshopImport != nil)
+        if isTestFlight { menu.developerNote = { showsDeveloperNote = true } }
+        menu.language = Binding(
+            get: { AppLanguage.resolvedSavedCode(languageCode, preferences: Locale.preferredLanguages) },
+            set: { LanguageCloudSync.shared.choose($0) })
         #if DEBUG
         // Sorted 1, 3, 5: zooming in moves to fewer columns.
         let options = columnOptions.sorted()
@@ -407,9 +461,6 @@ struct PhoneHomeView: View {
         }
         // Shows the review request now, without the days-of-use condition.
         menu.requestReview = { requestReview() }
-        menu.language = Binding(
-            get: { AppLanguage.resolvedSavedCode(debugLanguageCode, preferences: Locale.preferredLanguages) },
-            set: { debugLanguageCode = $0 })
         #endif
         return menu
     }
@@ -418,7 +469,9 @@ struct PhoneHomeView: View {
     private func requestReviewIfDue() async {
         guard scenePhase == .active else { return }
         PhoneReviewPrompt.recordActiveDay()
-        guard navigationPath.isEmpty, selectedDrawing == nil, PhoneReviewPrompt.isDue() else { return }
+        // Never over the developer's pages.
+        guard navigationPath.isEmpty, selectedDrawing == nil, !showsDeveloperNote,
+              PhoneReviewPrompt.isDue() else { return }
         // Let the gallery settle after launch before the system sheet appears.
         try? await Task.sleep(for: .seconds(2))
         guard !Task.isCancelled, PhoneReviewPrompt.isDue() else { return }
@@ -502,6 +555,34 @@ struct PhoneHomeView: View {
                 .queryItems?.first(where: { $0.name == "artwork" })?.value,
               let drawing = photoInbox.images.first(where: { $0.lastPathComponent == name }) else { return }
         if showsBookLayout { selectedDrawing = drawing } else { navigationPath = [drawing] }
+    }
+
+    private var cloudActivity: CloudGalleryActivity { .shared }
+
+    private var watchIsSending: Bool { photoInbox.isReceiving || !photoInbox.sending.isEmpty }
+
+    private var watchIndicator: some View {
+        let sending = photoInbox.sending
+        return PhoneIncomingDrawingsIndicator(
+            title: sending.isEmpty ? "Receiving drawings from Apple Watch…" : "Sending from Apple Watch",
+            detail: sending.isEmpty ? nil : "Waiting for Apple Watch…",
+            state: sending, placeholderSymbol: "applewatch")
+    }
+
+    /// Mostly seen on iPad, which gets every drawing through iCloud.
+    private var cloudIndicator: some View {
+        PhoneIncomingDrawingsIndicator(
+            title: cloudActivity.incoming.isEmpty ? "Checking iCloud…" : "Receiving from iCloud",
+            state: cloudActivity.incoming, placeholderSymbol: "icloud")
+    }
+
+    /// One stat per drawing, without opening the files.
+    private static func modificationDates(of images: [URL]) -> [URL: Date] {
+        var dates: [URL: Date] = [:]
+        for url in images {
+            dates[url] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        return dates
     }
 
     private func openSettings() {

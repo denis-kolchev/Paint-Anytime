@@ -7,6 +7,22 @@ protocol PhotoLibraryWriting {
     var permissionRequiresSettings: Bool { get }
     func requestPermission() async
     func save(_ image: URL) async throws
+    func saveVideo(_ video: URL) async throws
+}
+
+extension PhotoLibraryWriting {
+    func saveVideo(_ video: URL) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: video)
+        }
+    }
+
+    /// Adds the file's own data as the photo, so a GIF stays animated in Photos.
+    func saveAnimatedImage(_ image: URL) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: image, options: nil)
+        }
+    }
 }
 
 @MainActor

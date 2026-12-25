@@ -595,6 +595,20 @@ final class WatchLassoController: ObservableObject {
         self.bounds = bounds
     }
 
+    /// Adds an object above the current layer's strokes as one undoable edit and selects it
+    /// for adjusting.
+    func insert(_ object: Stroke, controller: CanvasController) {
+        guard isActive, let bounds = object.raster?.bounds else { return }
+        let before = state(controller)
+        let layerID = controller.selectedLayer.id
+        let strokes = controller.selectedLayer.strokes + [object]
+        controller.replaceLayerStrokes(strokes, in: layerID)
+        selection = WatchLassoSelection(document: controller.document, layerID: layerID, strokes: strokes,
+                                        selectedIDs: [object.id], bounds: bounds)
+        self.bounds = bounds
+        record(before, controller: controller)
+    }
+
     func cancelGesture() {
         guard drag != nil || previewState != nil else { return }
         drag = nil

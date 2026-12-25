@@ -88,6 +88,11 @@ nonisolated extension WatchStrokeDrawing {
         func update(_ geometry: DryGeometry, stroke: Stroke) {
             let reset = geometry.generation != generation || geometry.polygons.count < polygonCount
             guard reset || geometry.polygons.count > polygonCount else { return }
+            // `-BrushTimingLog` / HUD: where update's time goes (all zero when not recording).
+            let recording = RenderDiagnostics.isRecording
+            var counts = DryUpdateCounts()
+            counts.reset = reset
+            let started = RenderDiagnostics.begin()
             changedRects.removeAll(keepingCapacity: true)
             changedBuckets.removeAll(keepingCapacity: true)
             if reset {
@@ -119,6 +124,7 @@ nonisolated extension WatchStrokeDrawing {
                     for x in minX...maxX { probeTiles[SIMD2(x, y), default: []].append(Int32(polygonIndex)) }
                 }
             }
+            let registered = RenderDiagnostics.begin()
 
             // 1. Ownership, in dryTexture's order: segments first, then corner fans.
             let ordered = added.filter { !geometry.isJoin[$0] } + added.filter { geometry.isJoin[$0] }
@@ -126,17 +132,21 @@ nonisolated extension WatchStrokeDrawing {
                 let bounds = footprints.bounds[polygonIndex]
                 guard !bounds.isNull, !bounds.isEmpty else { continue }
                 let polygonIsJoin = geometry.isJoin[polygonIndex]
+                if recording { if polygonIsJoin { counts.joins += 1 } else { counts.segments += 1 } }
                 forEachCell(in: geometry.polygons[polygonIndex], expand: 0) { x, y, seed in
+                    if recording { counts.ownVisited += 1; if polygonIsJoin { counts.ownVisitedJoin += 1 } }
                     let key = Self.chunkKey(x, y), local = Self.localIndex(x, y)
                     if let chunk = chunk(key, create: false), chunk.cells[local].owner >= 0 {
                         // A new segment only takes a cell from an older corner fan.
                         guard !polygonIsJoin, geometry.isJoin[Int(chunk.cells[local].owner)],
                               footprints.contains(Self.center(x, y, seed: seed), in: polygonIndex) else { return }
                         chunk.cells[local].owner = Int32(polygonIndex)
+                        if recording { counts.takenFromJoin += 1 }
                         touch(chunk, local, x, y, current)
                     } else {
                         guard footprints.contains(Self.center(x, y, seed: seed), in: polygonIndex),
                               let chunk = chunk(key, create: true) else { return }
+                        if recording { counts.claimed += 1 }
                         chunk.cells[local].owner = Int32(polygonIndex)
                         chunk.cells[local].probes = 0
                         chunk.cells[local].freshStamp = current
@@ -145,15 +155,18 @@ nonisolated extension WatchStrokeDrawing {
                 }
             }
 
+            let owned = RenderDiagnostics.begin()
             // 2. Coverage of older cells: test only probes still outside, against new polygons.
             for polygonIndex in added {
                 let polygonBounds = footprints.bounds[polygonIndex]
                 guard !polygonBounds.isNull, !polygonBounds.isEmpty else { continue }
                 forEachCell(in: geometry.polygons[polygonIndex], expand: feather) { x, y, seed in
+                    if recording { counts.coverVisited += 1 }
                     guard let chunk = chunk(Self.chunkKey(x, y), create: false) else { return }
                     let local = Self.localIndex(x, y)
                     let cell = chunk.cells[local]
                     guard cell.owner >= 0, cell.freshStamp != current, cell.probes != 0xFF else { return }
+                    if recording { counts.coverTested += 1 }
                     let center = Self.center(x, y, seed: seed)
                     var mask = cell.probes
                     for bit in 0..<8 where mask & (1 << bit) == 0 {
@@ -164,13 +177,32 @@ nonisolated extension WatchStrokeDrawing {
                         if footprints.contains(point, in: polygonIndex) { mask |= 1 << bit }
                     }
                     guard mask != cell.probes else { return }
+                    if recording { counts.coverChanged += 1 }
                     chunk.cells[local].probes = mask
                     touch(chunk, local, x, y, current)
                 }
             }
 
+            let covered = RenderDiagnostics.begin()
             // 3. Rebuild grains whose owner or coverage changed. The outline, paper gap and
             //    pigment depend on the owner only; a probe change reuses them.
+            // Per-stroke and per-owner values are taken out of the cell loop (same math, computed
+            // once): cells arrive grouped by the polygon that touched them, so one cached owner
+            // serves runs of thousands of cells (`-BrushTimingLog` 2026-12-17: ~2.4 µs per cell).
+            let style = GrainStyle(stroke: stroke, feather: feather)
+            var owner = OwnerBase.none
+            var lastBucket = SIMD2<Int>(.min, .min)
+            let edgeDensities = Self.edgeDensities, edgeBands = Self.edgeBands
+            // `-BrushTimingLog` only: raw clock ticks per part of a cell's rebuild (0 when off).
+            var split = RebuildSplit()
+            var probeCounts = ProbeCounts()
+            var tick: UInt64 = recording ? mach_absolute_time() : 0
+            @inline(__always) func lap(_ total: inout UInt64) {
+                guard recording else { return }
+                let now = mach_absolute_time()
+                total &+= now &- tick
+                tick = now
+            }
             for cell in touched {
                 guard let chunk = chunk(Self.chunkKey(cell.x, cell.y), create: false) else { continue }
                 let local = Self.localIndex(cell.x, cell.y)
@@ -179,31 +211,64 @@ nonisolated extension WatchStrokeDrawing {
                 let center = Self.center(cell.x, cell.y, seed: seed)
                 let previous = entry
                 let ownerChanged = entry.baseOwner != entry.owner
+                lap(&split.look)
                 if ownerChanged {
-                    let safelyInside = buildBase(&entry, center: center, seed: seed, stroke: stroke, geometry: geometry)
+                    if owner.index != entry.owner {
+                        owner = OwnerBase(Int(entry.owner), geometry: geometry, stroke: stroke)
+                        if recording { split.owners += 1 }
+                        lap(&split.owner)
+                    }
+                    let safelyInside = buildBase(&entry, center: center, seed: seed, owner: owner, style: style)
+                    if recording { counts.baseBuilt += 1 }
+                    lap(&split.base)
                     if safelyInside {
                         entry.probes = 0xFF
+                        if recording { counts.safelyInside += 1 }
                     } else if entry.freshStamp == current {
-                        entry.probes = probeAll(center, owner: Int(entry.owner), footprints: footprints)
+                        entry.probes = probeAll(center, owner: Int(entry.owner), footprints: footprints,
+                                                counts: &probeCounts)
                         probeCount += 8
+                        if recording { counts.probedAll += 1 }
+                        lap(&split.probe)
                     }
                 }
                 // Copy of dryTexture's coverage test; it and the gap test are independent.
-                let coverage = Double(entry.probes.nonzeroBitCount) / Double(probes.count)
-                let edgeDensity = 0.12 + 0.88 * pow(coverage, 3)
-                let edgeBand = coverage > 0.87 ? 2 : (coverage > 0.62 ? 1 : 0)
-                entry.band = entry.pigment != Cell.noGrain && noise(seed &+ 11) < edgeDensity
-                    ? UInt8(edgeBand * 3) + entry.pigment : Cell.noGrain
+                // Coverage takes 9 values (k of 8 probes): density and band come from tables.
+                let inside = entry.probes.nonzeroBitCount
+                entry.band = entry.pigment != Cell.noGrain && noise(seed &+ 11) < edgeDensities[inside]
+                    ? edgeBands[inside] * 3 + entry.pigment : Cell.noGrain
                 chunk.cells[local] = entry
+                lap(&split.band)
                 let changed = entry.band != previous.band || (entry.band != Cell.noGrain && ownerChanged &&
                     (entry.a != previous.a || entry.b != previous.b || entry.c != previous.c || entry.d != previous.d))
                 if changed {
-                    changedBuckets.insert(SIMD2(Int(floor(Double(cell.x) * Self.cellSize / Double(Self.bucketSize))),
-                                                Int(floor(Double(cell.y) * Self.cellSize / Double(Self.bucketSize)))))
+                    if recording { counts.changed += 1 }
+                    let bucket = SIMD2(Int(floor(Double(cell.x) * Self.cellSize / Double(Self.bucketSize))),
+                                       Int(floor(Double(cell.y) * Self.cellSize / Double(Self.bucketSize))))
+                    // Neighbouring cells share a 2 pt bucket: skip the set insert for repeats.
+                    if bucket != lastBucket {
+                        changedBuckets.insert(bucket)
+                        lastBucket = bucket
+                    }
                 }
+                lap(&split.mark)
             }
             geometry.grainBuildCount += touched.count
             geometry.coverageProbeCount += probeCount
+            if recording, started != 0 {
+                let rebuilt = RenderDiagnostics.begin()
+                counts.touched = touched.count
+                counts.registerNS = registered &- started
+                counts.ownNS = owned &- registered
+                counts.coverNS = covered &- owned
+                counts.rebuildNS = rebuilt &- covered
+                counts.rebuildSplit = split.nanoseconds()
+                counts.rebuildSplit.probeTests = probeCounts.tests
+                counts.rebuildSplit.probePaths = probeCounts.paths
+                counts.rebuildSplit.probeScans = probeCounts.scans
+                counts.rebuildSplit.probeCandidates = probeCounts.candidates
+                RenderDiagnostics.dryGrainsUpdated(counts)
+            }
         }
 
         /// Paper rectangles to redraw after `update`, each covering the changed grains'
@@ -415,21 +480,31 @@ nonisolated extension WatchStrokeDrawing {
 
         /// Probe bits of a newly owned cell against the whole footprint: its owner first,
         /// then the polygons reaching each probe's 2 pt tile, newest first.
-        private func probeAll(_ center: CGPoint, owner: Int, footprints: DryFootprintIndex) -> UInt8 {
+        private func probeAll(_ center: CGPoint, owner: Int, footprints: DryFootprintIndex,
+                              counts: inout ProbeCounts) -> UInt8 {
+            /// `footprints.contains`, counting the tests and the ones Core Graphics had to decide.
+            @inline(__always) func contains(_ point: CGPoint, _ polygon: Int) -> Bool {
+                counts.tests += 1
+                if let quick = footprints.quickContains(point, in: polygon) { return quick }
+                counts.paths += 1
+                return footprints.pathContains(point, in: polygon)
+            }
             let ownerBounds = footprints.bounds[owner]
             var mask: UInt8 = 0
             for bit in 0..<8 {
                 let point = CGPoint(x: center.x + probes[bit].x, y: center.y + probes[bit].y)
-                if Self.inside(point, ownerBounds), footprints.contains(point, in: owner) {
+                if Self.inside(point, ownerBounds), contains(point, owner) {
                     mask |= 1 << bit
                     continue
                 }
                 let tile = SIMD2(Int(floor(Double(point.x) / Self.probeTileSize)),
                                  Int(floor(Double(point.y) / Self.probeTileSize)))
                 guard let candidates = probeTiles[tile] else { continue }
+                counts.scans += 1
+                counts.candidates += candidates.count
                 for index in candidates.reversed() where Int(index) != owner {
                     let polygon = Int(index)
-                    if Self.inside(point, footprints.bounds[polygon]), footprints.contains(point, in: polygon) {
+                    if Self.inside(point, footprints.bounds[polygon]), contains(point, polygon) {
                         mask |= 1 << bit
                         break
                     }
@@ -438,31 +513,125 @@ nonisolated extension WatchStrokeDrawing {
             return mask
         }
 
+        /// Work of `probeAll` (`-BrushTimingLog`): owner and candidate tests, how many fell to
+        /// Core Graphics, probes that scanned a tile and the candidates listed there.
+        struct ProbeCounts {
+            var tests = 0, paths = 0, scans = 0, candidates = 0
+        }
+
         private static func inside(_ point: CGPoint, _ rect: CGRect) -> Bool {
             point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY
+        }
+
+        /// Coverage density and edge band for k of 8 probes inside, as dryTexture computes
+        /// them from `coverage = k / 8` (identical values, looked up instead of `pow` per cell).
+        private static let edgeDensities: [Double] = (0...8).map { 0.12 + 0.88 * pow(Double($0) / Double(8), 3) }
+        private static let edgeBands: [UInt8] = (0...8).map { inside in
+            let coverage = Double(inside) / Double(8)
+            return coverage > 0.87 ? 2 : (coverage > 0.62 ? 1 : 0)
+        }
+
+        /// Clock ticks spent in each part of step 3 (`-BrushTimingLog` only).
+        private struct RebuildSplit {
+            var look: UInt64 = 0, owner: UInt64 = 0, base: UInt64 = 0, probe: UInt64 = 0
+            var band: UInt64 = 0, mark: UInt64 = 0
+            var owners = 0
+
+            private static let timebase: (numer: UInt64, denom: UInt64) = {
+                var info = mach_timebase_info_data_t()
+                mach_timebase_info(&info)
+                return (UInt64(info.numer), UInt64(max(1, info.denom)))
+            }()
+
+            /// Cost of one clock read in ticks, measured once: every lap includes one.
+            private static let readTicks: UInt64 = {
+                let start = mach_absolute_time()
+                var last = start
+                for _ in 0..<256 { last = mach_absolute_time() }
+                return (last &- start) / 256
+            }()
+
+            func nanoseconds() -> DryRebuildSplit {
+                let (numer, denom) = Self.timebase
+                func ns(_ ticks: UInt64) -> UInt64 { ticks &* numer / denom }
+                return DryRebuildSplit(lookNS: ns(look), ownerNS: ns(owner), owners: owners,
+                                       baseNS: ns(base), probeNS: ns(probe),
+                                       bandNS: ns(band), markNS: ns(mark),
+                                       clockNS: ns(Self.readTicks * 1000) / 1000)
+            }
+        }
+
+        /// Per-update constants of `buildBase`.
+        private struct GrainStyle {
+            let pastel: Bool
+            let margin: Float
+            let halfNib: Float
+
+            init(stroke: Stroke, feather: Double) {
+                pastel = stroke.style.instrument == .crayon
+                margin = Float(feather) + 0.0001
+                halfNib = max(0.1, stroke.style.width) / 2
+            }
+        }
+
+        /// Owner-dependent values of `buildBase` shared by every cell of one polygon.
+        private struct OwnerBase {
+            let index: Int32
+            let isJoin: Bool
+            let hasFrame: Bool
+            let tangent: SIMD2<Float>
+            let normal: SIMD2<Float>
+            /// `frame?.origin ?? .zero` (cell offset) and `?? first point` (pastel lanes).
+            let origin: SIMD2<Float>
+            let laneOrigin: SIMD2<Float>
+            let length: Float
+            let distance: Float
+            /// Pastel grains follow the nib: `atan2` of the tangent.
+            let nibAngle: Float
+
+            static let none = OwnerBase(index: -1, isJoin: false, hasFrame: false, tangent: .zero, normal: .zero,
+                                        origin: .zero, laneOrigin: .zero, length: 0, distance: 0, nibAngle: 0)
+
+            private init(index: Int32, isJoin: Bool, hasFrame: Bool, tangent: SIMD2<Float>, normal: SIMD2<Float>,
+                         origin: SIMD2<Float>, laneOrigin: SIMD2<Float>, length: Float, distance: Float,
+                         nibAngle: Float) {
+                self.index = index; self.isJoin = isJoin; self.hasFrame = hasFrame
+                self.tangent = tangent; self.normal = normal; self.origin = origin; self.laneOrigin = laneOrigin
+                self.length = length; self.distance = distance; self.nibAngle = nibAngle
+            }
+
+            init(_ polygonIndex: Int, geometry: DryGeometry, stroke: Stroke) {
+                let polygon = geometry.polygons[polygonIndex]
+                let delta = polygon.count == 4 ? polygon[3] - polygon[0]
+                    : (polygon.last ?? .zero) - (polygon.dropFirst().first ?? .zero)
+                let frame = geometry.frames[polygonIndex]
+                let tangent = frame?.tangent ?? (simd_length(delta) > 0.001 ? simd_normalize(delta) : SIMD2<Float>(0, 1))
+                self.init(index: Int32(polygonIndex), isJoin: geometry.isJoin[polygonIndex], hasFrame: frame != nil,
+                          tangent: tangent, normal: SIMD2<Float>(-tangent.y, tangent.x),
+                          origin: frame?.origin ?? .zero,
+                          laneOrigin: frame?.origin ?? stroke.points.first?.position ?? .zero,
+                          length: frame?.length ?? 0, distance: frame?.distance ?? 0,
+                          nibAngle: atan2(tangent.y, tangent.x))
+            }
         }
 
         /// Owner-dependent part of the grain closure in `dryTexture` (copied): sets the
         /// outline and pigment, or `pigment = noGrain` when the paper gap removes the grain.
         /// Returns dryTexture's `safelyInside`, which makes every probe inside.
-        private func buildBase(_ entry: inout Cell, center: CGPoint, seed: Int, stroke: Stroke,
-                               geometry: DryGeometry) -> Bool {
-            let pastel = stroke.style.instrument == .crayon
-            let polygonIndex = Int(entry.owner)
+        /// `owner` must describe `entry.owner`.
+        private func buildBase(_ entry: inout Cell, center: CGPoint, seed: Int, owner: OwnerBase,
+                               style: GrainStyle) -> Bool {
+            let pastel = style.pastel
             entry.baseOwner = entry.owner
-            let polygon = geometry.polygons[polygonIndex]
-            let delta = polygon.count == 4 ? polygon[3] - polygon[0]
-                : (polygon.last ?? .zero) - (polygon.dropFirst().first ?? .zero)
-            let frame = geometry.frames[polygonIndex]
-            let tangent = frame?.tangent ?? (simd_length(delta) > 0.001 ? simd_normalize(delta) : SIMD2<Float>(0, 1))
-            let normal = SIMD2<Float>(-tangent.y, tangent.x)
-            let local = SIMD2<Float>(Float(center.x), Float(center.y)) - (frame?.origin ?? .zero)
+            let tangent = owner.tangent
+            let normal = owner.normal
+            let local = SIMD2<Float>(Float(center.x), Float(center.y)) - owner.origin
             let alongDistance = simd_dot(local, tangent)
             let acrossDistance = abs(simd_dot(local, normal))
-            let margin = Float(feather) + 0.0001
-            let safelyInside = !geometry.isJoin[polygonIndex] && frame != nil &&
-                alongDistance > margin && alongDistance < (frame?.length ?? 0) - margin &&
-                acrossDistance < max(0.1, stroke.style.width) / 2 - margin
+            let margin = style.margin
+            let safelyInside = !owner.isJoin && owner.hasFrame &&
+                alongDistance > margin && alongDistance < owner.length - margin &&
+                acrossDistance < style.halfNib - margin
             let toothX = Int(floor(Double(center.x) / 1.8))
             let toothY = Int(floor(Double(center.y) / 1.8))
             let tooth = noise((toothX &* 83492791) ^ (toothY &* Int(truncatingIfNeeded: UInt32(2971215073))) ^ strokeSeed)
@@ -470,10 +639,9 @@ nonisolated extension WatchStrokeDrawing {
             var groove = 0.5
             var wear = 0.5
             if pastel {
-                let relative = centerVector - (frame?.origin ?? stroke.points[0].position)
+                let relative = centerVector - owner.laneOrigin
                 let acrossNib = Double(simd_dot(relative, normal))
-                let pathDistance = Double((frame?.distance ?? 0) +
-                    min(frame?.length ?? 0, max(0, simd_dot(relative, tangent))))
+                let pathDistance = Double(owner.distance + min(owner.length, max(0, simd_dot(relative, tangent))))
                 let lane = acrossNib / 0.85
                 let laneIndex = Int(floor(lane))
                 let laneFraction = lane - floor(lane)
@@ -504,7 +672,7 @@ nonisolated extension WatchStrokeDrawing {
                                   : 0.30 + noise(seed &+ 4) * 0.34) * grainScale
             let halfLength = Float(pastel ? 0.28 + noise(seed &+ 5) * 0.32
                                    : 0.24 + noise(seed &+ 5) * 0.32) * grainScale
-            let angle = pastel ? atan2(tangent.y, tangent.x) + Float(noise(seed &+ 6) - 0.5) * 0.28
+            let angle = pastel ? owner.nibAngle + Float(noise(seed &+ 6) - 0.5) * 0.28
                 : Float(noise(seed &+ 6)) * 2 * Float.pi
             let along = SIMD2<Float>(cos(angle), sin(angle))
             let across = SIMD2<Float>(-along.y, along.x)

@@ -1,10 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// Crown zoom inside the settled 1:1 photo, about the screen center, up to 8×.
+/// Crown zoom inside the settled 1:1 photo, about the screen center, as deep as the
+/// canvas zooms a drawing of the photo's size (`PictureZoom`).
 /// The fitted photo is scale 1; the offset is in screen points after scaling.
 struct GalleryPhotoZoom: Equatable {
-    static let maximumScale: CGFloat = 8
+    /// The deepest zoom for a photo of `imageSize` points (the drawing's canvas points).
+    static func maximumScale(imageSize: CGSize, viewport: CGSize) -> CGFloat {
+        let fitted = GalleryArtworkLayout.frame(imageSize: imageSize, viewport: viewport, fitsViewport: true)
+        guard imageSize.width > 0, fitted.width > 0 else { return 8 }
+        return CGFloat(PictureZoom.maximum(pointsPerCanvasPoint: fitted.width / imageSize.width))
+    }
     /// Magnification per two units of Crown travel, close to the grid zoom's feel.
     private static let crownBase: CGFloat = 5
 
@@ -17,7 +23,7 @@ struct GalleryPhotoZoom: Equatable {
     @discardableResult
     mutating func zoom(byCrown delta: Double, imageSize: CGSize, viewport: CGSize) -> Bool {
         let requested = scale * pow(Self.crownBase, CGFloat(delta) / 2)
-        let next = min(Self.maximumScale, max(1, requested))
+        let next = min(Self.maximumScale(imageSize: imageSize, viewport: viewport), max(1, requested))
         guard next != scale else { return false }
         // Keep the picture point under the screen center fixed.
         offset = CGSize(width: offset.width * next / scale, height: offset.height * next / scale)

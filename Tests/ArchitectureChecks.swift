@@ -79,9 +79,62 @@ struct ArchitectureChecks {
         precondition(canvas.document == moved)
     }
 
+    /// Found by Tests/fuzz-history.sh: Undo must leave an existing layer selected, and an
+    /// object eraser interrupted by Undo, Redo or Clear must not leave a half-erased step.
+    @MainActor static func checkHistoryEdgeCases() {
+        let layers = CanvasController(persistsPreferences: false)
+        layers.load(CanvasDocument())
+        let first = layers.selectedLayer.id
+        layers.addLayer()
+        let middle = layers.selectedLayer.id
+        layers.addLayer()
+        layers.selectLayer(middle)
+        layers.addLayer()
+        layers.undo()
+        precondition(layers.selectedLayerID == middle, "Undo of Add layer selects the layer selected before it")
+        layers.duplicateLayers([first])
+        layers.undo()
+        precondition(layers.selectedLayerID == middle, "Undo of Duplicate selects the layer selected before it")
+        layers.redo()
+        precondition(layers.document.layers.contains { $0.id == layers.selectedLayerID })
+
+        let canvas = CanvasController(persistsPreferences: false)
+        canvas.load(CanvasDocument())
+        func sample(_ x: Float, _ y: Float) -> PointerSample {
+            PointerSample(position: SIMD2(x, y), pressure: 1, timestamp: 0)
+        }
+        canvas.tools.pencilStyle = .initial(for: .monoline)
+        for y: Float in [20, 60] {
+            canvas.beginStroke(at: sample(10, y))
+            canvas.continueStroke(at: sample(40, y))
+            canvas.endStroke(at: sample(70, y))
+        }
+        let drawn = canvas.document
+        precondition(drawn.strokes.count == 2)
+        var objects = PencilStyle.initial(for: .eraser)
+        objects.eraserMode = .objects
+        objects.width = 8
+        canvas.tools.pencilStyle = objects
+        func eraseSecondStroke() {
+            canvas.beginStroke(at: sample(40, 50))
+            for y: Float in [58, 62, 66] { canvas.continueStroke(at: sample(40, y)) }
+            precondition(canvas.document.strokes.count == 1, "the object eraser removes the crossed stroke while drawing")
+        }
+        eraseSecondStroke()
+        canvas.undo()
+        precondition(canvas.document.strokes.count == 1 && canvas.activeStroke == nil)
+        canvas.redo()
+        precondition(canvas.document == drawn, "Redo after Undo mid-erase restores the drawing before the eraser")
+        eraseSecondStroke()
+        canvas.clear()
+        canvas.undo()
+        precondition(canvas.document == drawn, "Undo of Clear mid-erase restores the drawing before the eraser")
+    }
+
     @MainActor static func main() throws {
         checkSelectionTransfer()
         checkClear()
+        checkHistoryEdgeCases()
         let fillCanvas = CanvasController(persistsPreferences: false)
         var fill = Stroke(points: [PointerSample(position: SIMD2(10, 10), pressure: 1, timestamp: 0)],
                           style: .initial(for: .fill))
@@ -230,7 +283,10 @@ struct ArchitectureChecks {
         defer { try? FileManager.default.removeItem(at: folder) }
         let drawing = try CanvasExportStore.save(document: document, imageData: Data([1, 2, 3]),
                                                 name: "Paint-Anytime_2026-09-28", in: folder)
-        let loaded = try CanvasExportStore.loadDocument(for: drawing)
+        var loaded = try CanvasExportStore.loadDocument(for: drawing)
+        // A file without metadata gets an estimate in memory; this name carries no time, so no start.
+        precondition(document.metadata == nil && loaded.metadata != nil && loaded.metadata?.createdAt == nil)
+        loaded.metadata = nil
         precondition(loaded == document)
         let all = try CanvasExportStore.all(in: folder)
         precondition(all.map { $0.id.resolvingSymlinksInPath() } == [drawing.id.resolvingSymlinksInPath()])

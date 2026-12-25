@@ -19,6 +19,8 @@ struct InkPaletteBrowser: View {
     @State private var editing = false
     @State private var paletteBeforeEditing: SavedInkPalette?
     @State private var showsColorEditor = false
+    @State private var showsInformation = false
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
     @State private var sampledColor: SIMD4<Float>?
     @State private var addedColors: [(paletteID: String, colorID: String)] = []
     @State private var pendingDeletionID: String?
@@ -142,6 +144,13 @@ struct InkPaletteBrowser: View {
         )) {
             colorEditor
         }
+        .navigationDestination(isPresented: $showsInformation) {
+            if let entry = library.palettes.first(where: { $0.id == currentID }) {
+                PaletteInformationView(entry: entry, isCurrent: library.activeID == entry.id) { name in
+                    rename(entry.id, to: name)
+                }
+            }
+        }
         .toolbar {
             if tutorial.isActive && !showsColorEditor {
                 // Reserve the trailing native toolbar slot to center the system clock.
@@ -166,12 +175,22 @@ struct InkPaletteBrowser: View {
             }
             if !tutorial.isActive {
                 if browsing || currentID == addID {
-                    // Occupy the cancellation slot so watchOS does not insert its own close button.
+                    // Top-leading: the palette's information. The slot stays occupied
+                    // even without it so watchOS does not insert its own close button.
                     ToolbarItem(placement: .cancellationAction) {
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        if showsInformationButton {
+                            Button { showsInformation = true } label: {
+                                Image(systemName: "info")
+                                    // Renaming inside is new.
+                                    .newFeatureMark(NewFeature.paletteRename.isNew(in: seenNewFeatures), inset: -4)
+                            }
+                                .accessibilityLabel(L10n.text("Information"))
+                        } else {
+                            Color.clear
+                                .frame(width: 1, height: 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                 } else if editing {
                     ToolbarItem(placement: .cancellationAction) {
@@ -287,13 +306,25 @@ struct InkPaletteBrowser: View {
                     ? (width - stride) / 2 - CGFloat(pageIndex) * stride + carouselTranslation.width
                     : width / 2 - CGFloat(insertionIndex) * previewStride + previewGap / 2
                 let cardShape = paletteShape(width: cardWidth, height: cardHeight)
+                let previewPalettes = reorderPreviewPalettes
+                // Build only the cards around the visible one. Each drag frame
+                // re-evaluates the strip, so its cost must not grow with the stack.
+                let window = renderedRange(around: movingID == nil ? pageIndex : insertionIndex,
+                                           count: previewPalettes.count)
+                let slotWidth: (SavedInkPalette) -> CGFloat = { movingID == $0.id ? 0 : slotStride }
+                let leadingWidth = previewPalettes[..<window.lowerBound].reduce(0) { $0 + slotWidth($1) }
+                let trailingWidth = previewPalettes[window.upperBound...].reduce(0) { $0 + slotWidth($1) }
+                let titlePosition = min(CGFloat(previewPalettes.count),
+                                        max(0, CGFloat(pageIndex) - carouselTranslation.width / stride))
 
                 VStack(spacing: verticalGap) {
                     HStack(alignment: .top, spacing: 0) {
-                        ForEach(reorderPreviewPalettes) { entry in
+                        Color.clear.frame(width: leadingWidth, height: 1)
+                        ForEach(window.map { (index: $0, entry: previewPalettes[$0]) }, id: \.entry.id) { item in
+                            let entry = item.entry
                             VStack(spacing: verticalGap) {
                                 carouselTitle(entry.palette.displayTitle, width: slotStride - 6, height: titleHeight)
-                                    .opacity(titleOpacity(for: entry.id, stride: stride))
+                                    .opacity(titleOpacity(at: item.index, position: titlePosition))
                                 paletteSlot(entry,
                                             width: movingID == nil ? cardWidth : previewSize,
                                             height: movingID == nil ? cardHeight : previewSize,
@@ -307,9 +338,10 @@ struct InkPaletteBrowser: View {
                                    height: titleHeight + verticalGap + cardHeight, alignment: .top)
                             .accessibilityHidden(currentID != entry.id)
                         }
+                        Color.clear.frame(width: trailingWidth, height: 1)
                         VStack(spacing: verticalGap) {
                             carouselTitle(L10n.text("New palette"), width: stride - 6, height: titleHeight)
-                                .opacity(titleOpacity(for: addID, stride: stride))
+                                .opacity(titleOpacity(at: previewPalettes.count, position: titlePosition))
                             Button {
                                 guard pendingDeletionID == nil, movingID == nil,
                                       tutorial.permits([.createPalette]) else { return }
@@ -415,16 +447,13 @@ struct InkPaletteBrowser: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .background {
-                        Capsule().fill(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.08)],
-                                                      startPoint: .top, endPoint: .bottom))
-                    }
-                    .overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
+                    .background { carouselButtonBackground }
                     .contentShape(Capsule())
                     .opacity(tutorial.isActive || currentID == addID || movingID != nil ? 0 : 1)
                     .allowsHitTesting(!tutorial.isActive && currentID != addID && movingID == nil)
                     .accessibilityHidden(tutorial.isActive || currentID == addID || movingID != nil)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: currentID == addID)
+                    .frame(width: width)
                 }
                 .padding(.bottom, bottomPadding)
                 .padding(.top, tutorial.isActive ? tutorialTop : 0)
@@ -436,14 +465,34 @@ struct InkPaletteBrowser: View {
             .ignoresSafeArea(.container, edges: tutorial.isActive ? .vertical : .bottom)
     }
 
-    private func titleOpacity(for id: String, stride: CGFloat) -> Double {
-        guard movingID == nil, let index = pageIDs.firstIndex(of: id) else { return 0 }
-        // Use the same displacement as the cards, so only the current title
-        // and the title in the swipe direction participate in the crossfade.
-        // Clamping keeps the end title visible during edge resistance.
-        let position = min(CGFloat(pageIDs.count - 1),
-                           max(0, CGFloat(pageIndex) - carouselTranslation.width / stride))
+    private var carouselButtonBackground: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.08)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
+    }
+
+    /// Information in the top-leading toolbar slot, for a saved palette at rest.
+    private var showsInformationButton: Bool {
+        currentID != addID && movingID == nil && pendingDeletionID == nil
+    }
+
+    /// `position` uses the same displacement as the cards, so only the current title
+    /// and the title in the swipe direction participate in the crossfade.
+    /// Clamping it keeps the end title visible during edge resistance.
+    private func titleOpacity(at index: Int, position: CGFloat) -> Double {
+        guard movingID == nil else { return 0 }
         return Double(max(0, 1 - abs(CGFloat(index) - position)))
+    }
+
+    /// Cards farther than this from the centered one stay off screen even mid-swipe
+    /// or while a held card shows the compact reorder row.
+    private static let renderedNeighbors = 3
+
+    private func renderedRange(around center: Int, count: Int) -> Range<Int> {
+        let lower = min(count, max(0, center - Self.renderedNeighbors))
+        let upper = min(count, max(lower, center + Self.renderedNeighbors + 1))
+        return lower..<upper
     }
 
     private func carouselTitle(_ title: String, width: CGFloat, height: CGFloat) -> some View {
@@ -500,6 +549,8 @@ struct InkPaletteBrowser: View {
         let spacing = min(4, width * 0.03)
         let swatchSize = max(1, min((width - horizontalInset * 2 - spacing * 2) / 3,
                                    (height - verticalInset * 2 - spacing * 4) / 5))
+        // allColors rebuilds sets and a dictionary: read it once per card.
+        let swatches = entry.palette.allColors.prefix(15).map(\.rgba)
         return Button {
             guard pendingDeletionID == nil, movingID == nil, !tutorial.isActive else { return }
             if currentID == entry.id {
@@ -509,17 +560,15 @@ struct InkPaletteBrowser: View {
                 withAnimation(pageAnimation) { currentID = entry.id }
             }
         } label: {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(swatchSize), spacing: spacing), count: 3), spacing: spacing) {
-                ForEach(Array(entry.palette.allColors.prefix(15))) { color in
-                    Circle().fill(color.color)
-                        .overlay { Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1) }
-                        .frame(width: swatchSize, height: swatchSize)
-                }
-                if entry.palette.allColors.isEmpty {
+            Group {
+                if swatches.isEmpty {
                     Image(systemName: "plus").foregroundStyle(.gray)
+                } else {
+                    PaletteSwatchGrid(colors: swatches, swatchSize: swatchSize, spacing: spacing,
+                                      rightToLeft: layoutDirection == .rightToLeft)
+                        .equatable()
                 }
             }
-            .environment(\.layoutDirection, layoutDirection)
             .frame(width: width, height: height)
             .background(.white.opacity(0.08), in: cardShape)
             .overlay {
@@ -723,9 +772,20 @@ struct InkPaletteBrowser: View {
         tutorial.record(.createdPalette)
     }
 
+    /// Dropping the generated name makes it available to other palettes again.
+    private func rename(_ id: String, to input: String) {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = library.palettes.firstIndex(where: { $0.id == id }),
+              !name.isEmpty, name != library.palettes[index].palette.displayTitle else { return }
+        library.palettes[index].palette.customName = name
+        library.palettes[index].palette.generatedNameID = nil
+    }
+
     private func updateGeneratedName() {
         guard let index = library.palettes.firstIndex(where: { $0.id == currentID }) else { return }
         let palette = library.palettes[index].palette
+        // A name the user chose stays, whatever happens to the colors.
+        guard palette.customName == nil else { return }
         guard palette.generatedNameID != nil || palette.title == "New palette" else { return }
         guard !palette.allColors.isEmpty else {
             library.palettes[index].palette.generatedNameID = nil
@@ -767,4 +827,34 @@ struct InkPaletteBrowser: View {
         }
     }
 
+}
+
+/// A card's swatches drawn in one pass, laid out like the former 3-column
+/// `LazyVGrid`. Equatable lets SwiftUI skip it while the carousel moves.
+private struct PaletteSwatchGrid: View, Equatable {
+    let colors: [SIMD4<Float>]
+    let swatchSize: CGFloat
+    let spacing: CGFloat
+    let rightToLeft: Bool
+
+    var body: some View {
+        let rows = (colors.count + 2) / 3
+        let gridWidth = swatchSize * 3 + spacing * 2
+        let gridHeight = CGFloat(rows) * swatchSize + CGFloat(max(0, rows - 1)) * spacing
+        Canvas { context, _ in
+            let stroke = GraphicsContext.Shading.color(.white.opacity(0.25))
+            for (index, rgba) in colors.enumerated() {
+                let column = CGFloat(index % 3)
+                let row = CGFloat(index / 3)
+                var x = column * (swatchSize + spacing)
+                if rightToLeft { x = gridWidth - swatchSize - x }
+                let rect = CGRect(x: x, y: row * (swatchSize + spacing), width: swatchSize, height: swatchSize)
+                context.fill(Path(ellipseIn: rect), with: .color(Color(.sRGB,
+                    red: Double(rgba.x), green: Double(rgba.y), blue: Double(rgba.z), opacity: Double(rgba.w))))
+                context.stroke(Path(ellipseIn: rect.insetBy(dx: 0.5, dy: 0.5)), with: stroke, lineWidth: 1)
+            }
+        }
+        .frame(width: gridWidth, height: gridHeight)
+        .accessibilityHidden(true)
+    }
 }

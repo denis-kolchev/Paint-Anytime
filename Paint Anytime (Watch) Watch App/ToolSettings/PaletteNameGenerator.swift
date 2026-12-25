@@ -117,20 +117,51 @@ nonisolated struct PaletteNameGenerator {
     func displayName(_ id: PaletteNameID, language: String? = nil) -> String {
         let language = language ?? AppLanguage.currentCode
         guard (0..<20).contains(id.theme), (0..<25).contains(id.mood) else { return L10n.text("Palette") }
-        let names = Self.translations[language] ?? Self.translations["en"]
-        guard let names, names.indices.contains(id.theme), names[id.theme].indices.contains(id.mood)
+        let names = Self.names(for: language)
+        guard names.indices.contains(id.theme), names[id.theme].indices.contains(id.mood)
         else { return L10n.text("Palette") }
         let name = names[id.theme][id.mood]
         return id.suffix == 1 ? name : name + " (\(id.suffix))"
     }
 
-    private static let translations: [String: [[String]]] = {
+    /// The names of one language. The JSON holds all 29 (about 14,500 names); only the
+    /// language in use stays in memory, and a language change replaces it.
+    @MainActor private static var loaded: (language: String, names: [[String]])?
+
+    @MainActor
+    private static func names(for language: String) -> [[String]] {
+        if let loaded, loaded.language == language { return loaded.names }
+        let names = decodeNames(language) ?? (language == "en" ? nil : decodeNames("en")) ?? []
+        loaded = (language, names)
+        return names
+    }
+
+    /// Decodes only `language` from PaletteNames500.json; the other languages are skipped.
+    private static func decodeNames(_ language: String) -> [[String]]? {
         guard let url = Bundle.main.url(forResource: "PaletteNames500", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let translations = try? JSONDecoder().decode([String: [[String]]].self, from: data)
-        else { return [:] }
-        return translations
-    }()
+              let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.userInfo[OneLanguage.languageKey] = language
+        return (try? decoder.decode(OneLanguage.self, from: data))?.names
+    }
+
+    nonisolated private struct OneLanguage: Decodable {
+        static let languageKey = CodingUserInfoKey(rawValue: "paletteNames.language")!
+        let names: [[String]]?
+
+        nonisolated private struct Key: CodingKey {
+            let stringValue: String
+            init(stringValue: String) { self.stringValue = stringValue }
+            var intValue: Int? { nil }
+            init?(intValue: Int) { nil }
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Key.self)
+            let language = decoder.userInfo[Self.languageKey] as? String ?? "en"
+            names = try container.decodeIfPresent([[String]].self, forKey: Key(stringValue: language))
+        }
+    }
 
     nonisolated private struct Lab { let l: Double; let a: Double; let b: Double }
     private static func parseHex(_ raw: String) -> (Double,Double,Double)? {

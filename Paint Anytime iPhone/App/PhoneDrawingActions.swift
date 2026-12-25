@@ -7,8 +7,12 @@ struct PhoneDrawingActions: ToolbarContent {
     /// The drawing started from a photo whose original this iPhone keeps.
     let hasPhotoOriginal: Bool
     let isSaving: Bool
+    /// Shows the Timelapse in place of the picture.
+    let playTimelapse: () -> Void
     let share: (PhoneShareRequest) -> Void
     let saveToPhotos: () -> Void
+    /// Opens the timelapse export window: format, speed, then Share or Save to Photos.
+    let exportTimelapse: () -> Void
     let exportImage: () -> Void
     let exportJPEG: () -> Void
     let exportProject: () -> Void
@@ -18,6 +22,17 @@ struct PhoneDrawingActions: ToolbarContent {
     let delete: () -> Void
 
     var body: some ToolbarContent {
+        ToolbarItem(placement: .bottomBar) {
+            // Played from the project, which keeps the strokes in the order they were drawn.
+            Button(action: playTimelapse) {
+                Label("Timelapse", systemImage: "film")
+                    .frame(minWidth: 24, minHeight: 24)
+            }
+            .disabled(!hasProject)
+        }
+        if #available(iOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .bottomBar)
+        }
         ToolbarItem(placement: .bottomBar) {
             Menu {
                 // Buttons rather than ShareLink: on iPad a ShareLink in a menu opens an
@@ -49,6 +64,11 @@ struct PhoneDrawingActions: ToolbarContent {
                     Label("Photoshop (.psd)", systemImage: "square.3.layers.3d")
                 }
                 .disabled(!hasProject)
+                // The strokes' order exists only in the project; the export window encodes it.
+                Button(action: exportTimelapse) {
+                    Label("Timelapse…", systemImage: "film")
+                }
+                .disabled(!hasProject)
             } label: {
                 Label("Share", systemImage: "square.and.arrow.up")
                     .frame(minWidth: 24, minHeight: 24)
@@ -64,6 +84,10 @@ struct PhoneDrawingActions: ToolbarContent {
                     Label("Photos", systemImage: "photo.badge.plus")
                 }
                 .disabled(isSaving)
+                Button(action: exportTimelapse) {
+                    Label("Timelapse…", systemImage: "film")
+                }
+                .disabled(isSaving || !hasProject)
                 Button(action: exportImage) {
                     Label("Image (.png)", systemImage: "folder")
                 }

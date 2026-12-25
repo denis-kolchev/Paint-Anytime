@@ -67,7 +67,7 @@ enum CanvasExporter {
         let strokes = document.strokes
         guard size.width > 0, size.height > 0 else { throw ExportError.render }
         // Export exactly the same compositing as the live canvas, including long marker paths.
-        guard let image = WatchBitmapRenderer.render(document: document, size: size, scale: scale)
+        guard let image = WatchBitmapRenderer.render(document: document, size: size, scale: scale, drawsFrame: true)
         else { throw ExportError.render }
         RenderProgress.current?.enter(.encoding)
         let details: [String: Any] = [
@@ -110,7 +110,7 @@ enum CanvasExporter {
     static func sharePNG(document: CanvasDocument, size: CGSize, scale: CGFloat) throws -> (url: URL, image: CGImage) {
         let size = document.size(fallback: size)
         guard size.width > 0, size.height > 0,
-              let image = WatchBitmapRenderer.render(document: document, size: size, scale: scale)
+              let image = WatchBitmapRenderer.render(document: document, size: size, scale: scale, drawsFrame: true)
         else { throw ExportError.render }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
         // Only the latest shared image is needed.

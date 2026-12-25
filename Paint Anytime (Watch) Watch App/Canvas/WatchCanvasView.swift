@@ -66,6 +66,8 @@ struct WatchCanvasView: View {
     }
     @State private var offset = CGSize.zero
     @State private var panOrigin: CGSize?
+    /// The eyedropper gesture under way: under the finger or by the handle.
+    @State private var eyedropperGesture: EyedropperHandle.Gesture?
     @State private var acceptsCurrentGesture: Bool?
     @State private var lassoGestureStartBounds: CGRect?
     @State private var blockedEraserLayerID: UUID?
@@ -108,6 +110,7 @@ struct WatchCanvasView: View {
     private var allowsInkTip: Bool {
         let layer = controller.selectedLayer
         return !lasso.isActive && layer.isVisible && layer.opacity >= 1 && !layer.locksTransparency
+            && !controller.document.isClipped(at: controller.selectedLayerIndex)
             && controller.document.layers.last(where: { $0.isVisible && $0.opacity > 0 })?.id == layer.id
     }
 
@@ -496,6 +499,15 @@ struct WatchCanvasView: View {
                 }
             .clipped()
             .overlay {
+                // Over every layer, as in saved images; hidden with the artwork.
+                if let frame = controller.document.frame {
+                    CanvasFrameOverlay(frame: frame, canvasSize: paperSize,
+                                       canvasToScreen: canvasToScreen(geometry.size))
+                        .clipped()
+                        .opacity(rendersArtwork ? 1 : 0)
+                }
+            }
+            .overlay {
                 ZStack {
                     if showsGuides {
                         PerspectiveGuidesOverlay(layout: guides.layout(paperSize: paperSize),
@@ -545,15 +557,19 @@ struct WatchCanvasView: View {
             }
             .overlay {
                 if isEyedropperActive, let loupeImage = eyedropper.loupeImage, let loupePoint = eyedropper.loupePoint {
-                    EyedropperLoupe(image: loupeImage)
+                    EyedropperLoupe(image: loupeImage, pixelSide: eyedropper.loupePixelSide,
+                                    color: eyedropper.loupeColor)
                         .position(loupePoint)
+                    EyedropperHandleBadge(loupe: loupePoint, screen: geometry.size,
+                                          pinned: eyedropperGesture?.handleSide)
                 }
             }
             .overlay {
                 if fillRequestID != nil { ProgressView().allowsHitTesting(false) }
             }
             .overlay(alignment: renderDebug.hudPosition.alignment) {
-                if RenderDebug.isEnabled, renderDebug.showsDebugInfo, renderDebug.showsHUD, rendersArtwork {
+                if RenderDebug.isEnabled, !TimelapseDebug.isEnabled, renderDebug.showsDebugInfo, renderDebug.showsHUD,
+                   rendersArtwork {
                     RenderDebugOverlay()
                         .padding(renderDebug.hudPosition.insets)
                 }
@@ -673,6 +689,7 @@ struct WatchCanvasView: View {
                 }
                 lasso.cancelGesture()
                 panOrigin = nil
+                eyedropperGesture = nil
                 acceptsCurrentGesture = nil
                 protectedStartControl = nil
                 endGuideInteraction()
@@ -766,7 +783,15 @@ struct WatchCanvasView: View {
             return
         }
         if isMovingCanvas && isEyedropperActive {
-            updateSample(at: value.location, size: geometry.size)
+            let gesture = eyedropperGesture ?? EyedropperHandle.Gesture.begin(
+                at: value.startLocation, loupe: eyedropper.loupePoint, screen: geometry.size)
+            if eyedropperGesture == nil {
+                eyedropperGesture = gesture
+                // Confirm the grab once, as the lasso's handles do.
+                if gesture.handleSide != nil { WKInterfaceDevice.current().play(.click) }
+            }
+            updateSample(at: gesture.location(finger: value.location, translation: value.translation,
+                                              screen: geometry.size), size: geometry.size)
             return
         }
         if isMovingCanvas {
@@ -825,6 +850,7 @@ struct WatchCanvasView: View {
                     toward: canvasPoint(value.location, size: geometry.size), tolerance: tolerance)
             }
             controller.beginStroke(at: sample(at: ruled(start), time: value.time))
+            if BrushTimingLog.isEnabled { RenderDiagnostics.strokeBegan(strokeTimingInfo()) }
         }
         controller.continueStroke(at: sample(
             at: ruled(canvasPoint(value.location, size: geometry.size)), time: value.time))
@@ -842,7 +868,7 @@ struct WatchCanvasView: View {
             // A tap, not a stroke: it belongs to the control it started on.
             onProtectedTap(control)
         }
-        defer { acceptsCurrentGesture = nil; protectedStartControl = nil; panOrigin = nil; lassoGestureStartBounds = nil; endGuideInteraction() }
+        defer { acceptsCurrentGesture = nil; protectedStartControl = nil; panOrigin = nil; eyedropperGesture = nil; lassoGestureStartBounds = nil; endGuideInteraction() }
         guard acceptsInput && acceptsCurrentGesture == true else { return }
         if guideDrag != nil { return }
         if lasso.isActive {
@@ -894,6 +920,7 @@ struct WatchCanvasView: View {
         // Read before the gesture's cleanup clears the ruler.
         let followedGuide = guides.activeRuler != nil
         if controller.isShapeSnapped { RenderDiagnostics.shapeLifted() }
+        RenderDiagnostics.strokeLifted()
         controller.endStroke(at: sample(
             at: ruled(canvasPoint(value.location, size: geometry.size)), time: value.time))
         if controller.document.strokes.count > previousCount {
@@ -904,6 +931,15 @@ struct WatchCanvasView: View {
             tutorial.record(.stroke)
             tutorial.finishedStroke(in: controller.selectedLayer)
         }
+    }
+
+    /// Head of the `-BrushTimingLog` stroke summary: brush and scene the stroke starts in.
+    private func strokeTimingInfo() -> String {
+        let style = controller.pencilStyle
+        func short(_ value: Double) -> String { String((value * 100).rounded() / 100) }
+        return "\(style.instrument) w\(short(Double(style.width))) op\(short(Double(style.effectiveOpacity)))"
+            + " · zoom \(short(zoom)) tiles \(tileSet.tiles.count)"
+            + " · layers \(controller.document.layers.count) strokes \(controller.document.strokes.count)"
     }
 
     private func protectedControl(at point: CGPoint, canvasFrame: CGRect) -> CanvasToolbarControl? {

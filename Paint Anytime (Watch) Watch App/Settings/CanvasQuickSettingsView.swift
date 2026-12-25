@@ -4,6 +4,8 @@ struct CanvasQuickSettingsView: View {
     let action: CanvasQuickAction
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
+    /// Keeps the text the Text action made; the caller places it after the sheet closes.
+    var onInsertText: (CanvasText) -> Void = { _ in }
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dismiss) private var dismiss
 
@@ -34,6 +36,13 @@ struct CanvasQuickSettingsView: View {
         case .reference: ReferenceSettingsView(controller: controller, viewportSize: viewportSize)
         // The More menu's Canvas → Display page: how zoomed-in pixels are drawn.
         case .display: DisplaySettingsView()
+        // The same editor as More → Tools → Text.
+        case .text:
+            WatchTextEditorView(controller: controller) { text in
+                onInsertText(text)
+                dismiss()
+            }
+            .onAppear { NewFeature.text.markSeen() }
         default: EmptyView()
         }
     }

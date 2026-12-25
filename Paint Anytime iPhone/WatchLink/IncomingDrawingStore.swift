@@ -25,31 +25,129 @@ struct IncomingDrawingStore: IncomingDrawingStoring {
         return folder
     }
 
+    /// The gallery folder; iCloud sync reads drawings from it to upload them.
+    nonisolated func folder() throws -> URL { try directory() }
+
     nonisolated func receive(_ temporaryFile: URL) throws {
         try receive(temporaryFile, name: UUID().uuidString + ".png")
     }
 
+    /// Parses and writes outside `fileLock`, which is held only to move the finished files
+    /// in place: the main actor lists the gallery under the same lock, and a large project
+    /// takes seconds to check. The project is checked once, by `read`.
     nonisolated func receive(_ temporaryFile: URL, name: String) throws {
-        Self.fileLock.lock()
-        defer { Self.fileLock.unlock() }
+        let safeName = try Self.validatedName(name)
+        let folder = try directory()
+        let destination = folder.appendingPathComponent(safeName)
+        let image = destination.deletingPathExtension().appendingPathExtension("png")
+        func isDeleted() throws -> Bool {
+            try GalleryDeletionStore.names(in: folder).contains(image.lastPathComponent)
+        }
+        if try Self.locked(isDeleted) {
+            try FileManager.default.removeItem(at: temporaryFile)
+            return
+        }
+        let fileManager = FileManager.default
+        if destination.pathExtension == PaintProject.fileExtension {
+            let project = try PaintProject.read(temporaryFile)
+            let pendingFolder = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                    appropriateFor: destination, create: true)
+            defer { try? fileManager.removeItem(at: pendingFolder) }
+            let pendingProject = pendingFolder.appendingPathComponent(safeName)
+            let pendingImage = pendingFolder.appendingPathComponent(image.lastPathComponent)
+            // `read` has just decoded this document; reading the copy back would parse it twice more.
+            try project.write(to: pendingProject, validating: false)
+            try project.preview.write(to: pendingImage)
+            try Self.locked {
+                // Deleted on the watch while this was being written.
+                guard try !isDeleted() else { return }
+                try Self.place(pendingProject, at: destination)
+                try Self.place(pendingImage, at: image)
+            }
+        } else {
+            let data = try Data(contentsOf: temporaryFile)
+            try Self.locked {
+                guard try !isDeleted() else { return }
+                // The watch sends a drawing's project, then its PNG: the project's preview, the
+                // same bytes. Leaving the file keeps its date, so the gallery need not reload it.
+                if (try? fileManager.attributesOfItem(atPath: destination.path)[.size] as? Int) == data.count,
+                   (try? Data(contentsOf: destination)) == data { return }
+                try data.write(to: destination, options: .atomic)
+            }
+        }
+        try fileManager.removeItem(at: temporaryFile)
+    }
+
+    // MARK: - Staging
+
+    /// WatchConnectivity deletes a received file when its delegate call returns. The receiver
+    /// moves it here at once and processes it later, off that queue; files left by a quit
+    /// app are processed at the next launch, in the order they came.
+    nonisolated private func stagingDirectory() throws -> URL {
+        let folder: URL
+        if let folderOverride {
+            folder = folderOverride.deletingLastPathComponent()
+                .appendingPathComponent(folderOverride.lastPathComponent + "-staging", isDirectory: true)
+        } else {
+            folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                 appropriateFor: nil, create: true)
+                .appendingPathComponent("IncomingWatchDrawingsStaging", isDirectory: true)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// Moves a received file into its own staging folder, named so folders sort by arrival.
+    nonisolated func stage(_ temporaryFile: URL, name: String) throws -> URL {
+        let safeName = try Self.validatedName(name)
+        let stamp = String(format: "%017.6f", Date().timeIntervalSince1970)
+        let item = try stagingDirectory().appendingPathComponent(stamp + "-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: item, withIntermediateDirectories: true)
+        let staged = item.appendingPathComponent(safeName)
+        try FileManager.default.moveItem(at: temporaryFile, to: staged)
+        return staged
+    }
+
+    /// Files staged but not yet processed, oldest first.
+    nonisolated func stagedFiles() throws -> [URL] {
+        let fileManager = FileManager.default
+        return try fileManager.contentsOfDirectory(at: stagingDirectory(), includingPropertiesForKeys: nil)
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .flatMap { item -> [URL] in
+                let files = (try? fileManager.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)) ?? []
+                if files.isEmpty { try? fileManager.removeItem(at: item) }
+                return files
+            }
+    }
+
+    /// Adds a staged file to the gallery. Its staging folder goes either way, so a file
+    /// that cannot be read is not retried at every launch.
+    nonisolated func receiveStaged(_ staged: URL) throws {
+        defer { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
+        try receive(staged, name: staged.lastPathComponent)
+    }
+
+    nonisolated private static func validatedName(_ name: String) throws -> String {
         let safeName = URL(fileURLWithPath: name).lastPathComponent
         guard safeName == name, ["png", PaintProject.fileExtension].contains(URL(fileURLWithPath: safeName).pathExtension.lowercased()) else {
             throw CocoaError(.fileReadInvalidFileName)
         }
-        let destination = try directory().appendingPathComponent(safeName)
-        let imageName = destination.deletingPathExtension().appendingPathExtension("png").lastPathComponent
-        if try GalleryDeletionStore.names(in: directory()).contains(imageName) {
-            try FileManager.default.removeItem(at: temporaryFile)
-            return
-        }
-        if destination.pathExtension == PaintProject.fileExtension {
-            let project = try PaintProject.read(temporaryFile)
-            try project.write(to: destination)
-            try project.preview.write(to: destination.deletingPathExtension().appendingPathExtension("png"), options: .atomic)
+        return safeName
+    }
+
+    nonisolated private static func locked<T>(_ body: () throws -> T) rethrows -> T {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        return try body()
+    }
+
+    nonisolated private static func place(_ file: URL, at destination: URL) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destination.path) {
+            _ = try fileManager.replaceItemAt(destination, withItemAt: file)
         } else {
-            try Data(contentsOf: temporaryFile).write(to: destination, options: .atomic)
+            try fileManager.moveItem(at: file, to: destination)
         }
-        try FileManager.default.removeItem(at: temporaryFile)
     }
 
     nonisolated func pendingImages() throws -> [URL] {

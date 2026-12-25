@@ -9,11 +9,16 @@ struct AppReleaseFeatures {
     let includesVersion11Tools: Bool
     let includesVersion12Tools: Bool
     let includesVersion13Tools: Bool
+    let includesVersion14Tools: Bool
     /// Keep canvas editing available for the same future release as Pencil and Crayon.
     var showsCanvasSizeControls: Bool { includesVersion12Tools }
     var showsNamedInkColors: Bool { includesVersion12Tools }
     /// Apple Intelligence sketch completion through the iPhone app.
     var showsSketchAssist: Bool { includesVersion12Tools }
+    /// The paper's frame over every layer (More → Canvas → Frame).
+    var showsCanvasFrame: Bool { includesVersion14Tools }
+    /// Alternate color-grid layout in the watch brush editor, deferred to 1.4.
+    var showsBrushEditorColorGrid: Bool { includesVersion14Tools }
     let showsPhotoTransferControls: Bool
 
     init(version: String) {
@@ -24,6 +29,7 @@ struct AppReleaseFeatures {
         includesVersion11Tools = isVersion11OrLater
         includesVersion12Tools = majorVersion > 1 || (majorVersion == 1 && minorVersion >= 2)
         includesVersion13Tools = majorVersion > 1 || (majorVersion == 1 && minorVersion >= 3)
+        includesVersion14Tools = majorVersion > 1 || (majorVersion == 1 && minorVersion >= 4)
         showsPhotoTransferControls = isVersion11OrLater
     }
 

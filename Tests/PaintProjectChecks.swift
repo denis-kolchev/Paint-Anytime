@@ -101,7 +101,54 @@ struct PaintProjectChecks {
         let rawLegacy = try JSONDecoder().decode(PaintProject.self, from: Data(contentsOf: legacyURL))
         precondition(PaintProject.restoringCanvasSize(in: rawLegacy.document, preview: png) == rawLegacy.document,
                      "Missing metadata must not invent a canvas size")
-        print("PASS: canvas size recovery, persistence, explicit size precedence, missing metadata;")
+        // JSONSerialization reads 1e309 as infinity; writing it back with the restored size raised an
+        // Objective-C exception and ended the app (found by Tests/fuzz-project.sh).
+        let overflowing = Data(("{\"canvasSize\":null,\"layers\":[{\"id\":\"\(UUID().uuidString)\",\"name\":\"L\",\"strokes\":[],"
+            + "\"isVisible\":true,\"opacity\":-1e309,\"locksTransparency\":false}]}").utf8)
+        precondition(PaintProject.restoringCanvasSize(in: overflowing, preview: legacy.preview) == overflowing,
+                     "A number beyond Double must leave the document unchanged")
+        let overflowingProject = try JSONEncoder().encode(PaintProject(document: overflowing, preview: legacy.preview,
+                                                                       restoresCanvasSize: false))
+        do {
+            _ = try JSONDecoder().decode(CanvasDocument.self, from: PaintProject.decode(overflowingProject).document)
+            preconditionFailure("A number beyond Double must not open")
+        } catch {}
+        // A damaged canvas size, which the decoder drops, is restored from the preview at once,
+        // so the first open and a reopened copy agree.
+        var damagedSize = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resized)) as! [String: Any]
+        damagedSize["canvasSize"] = [205, 1e18]
+        let restoredSize = PaintProject.restoringCanvasSize(in: try JSONSerialization.data(withJSONObject: damagedSize),
+                                                            preview: legacy.preview)
+        let restoredCanvas = try JSONDecoder().decode(CanvasDocument.self, from: restoredSize).canvasSize
+        precondition(restoredCanvas == CGSize(width: 205, height: 251), "A damaged canvas size must come from the preview metadata")
+        // The project reader refuses what the document decoder refuses, and eraser references
+        // outside layer strokes (never written by the encoder) are damage, not silently dropped.
+        do {
+            var eraserStyle = PencilStyle.initial(for: .eraser)
+            eraserStyle.eraserMode = .pixels
+            let eraser = Stroke(points: [PointerSample(position: SIMD2(1, 1), pressure: 1, timestamp: 0)], style: eraserStyle)
+            var first = Stroke(points: eraser.points, style: .initial(for: .monoline))
+            var second = Stroke(points: eraser.points, style: .initial(for: .monoline))
+            first.erasures = [eraser]
+            second.erasures = [eraser]
+            var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(CanvasDocument(strokes: [first, second])))
+                as! [String: Any]
+            var table = json["erasers"] as! [[String: Any]]
+            table[0]["erasureRefs"] = [["id": table[0]["id"]!, "transform": ["a": 1, "b": 0, "c": 0, "d": 1, "tx": 0, "ty": 0]]]
+            json["erasers"] = table
+            let nested = try JSONSerialization.data(withJSONObject: json)
+            do {
+                _ = try JSONDecoder().decode(CanvasDocument.self, from: nested)
+                preconditionFailure("Eraser references in the eraser table must not decode")
+            } catch is DecodingError {}
+            do {
+                _ = try PaintProject.decode(JSONEncoder().encode(PaintProject(document: nested, preview: legacy.preview,
+                                                                              restoresCanvasSize: false)))
+                preconditionFailure("A project whose document does not decode must be refused")
+            } catch PaintProject.ProjectError.invalid {}
+        }
+        print("PASS: canvas size recovery, persistence, explicit size precedence, missing metadata, out-of-range numbers;")
+        print("PASS: damaged canvas size, nested eraser references, unreadable documents refused;")
         print("PASS: editable project round trip, phone import, preview, invalid and future version rejection")
     }
 }

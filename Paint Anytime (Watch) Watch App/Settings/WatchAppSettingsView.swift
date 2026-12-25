@@ -2,11 +2,14 @@ import SwiftUI
 
 struct WatchAppSettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
-    @AppStorage(CanvasControlLayout.storageKey) private var controlLayoutData = Data()
-    @AppStorage(CanvasControlLayout.enabledKey) private var customLayoutEnabled = false
     @Environment(\.openURL) private var openURL
     @Environment(\.restartWelcome) private var restartWelcome
     @State private var confirmsStartOver = false
+    @AppStorage(NewFeature.storageKey) private var seenNewFeatures = ""
+    #if DEBUG
+    /// Debug builds: the developer note's days of use, refreshed by the +1 day row.
+    @State private var developerNoteProgress = DeveloperNote.debugProgress()
+    #endif
     private let supportEmail = "paintanytime.app@gmail.com"
     @ObservedObject var controller: CanvasController
     let viewportSize: CGSize
@@ -20,11 +23,16 @@ struct WatchAppSettingsView: View {
     /// Runs a canvas action chosen in the menu; the caller closes the menu first.
     /// Without it the menu offers no canvas actions.
     var onCanvasAction: ((CanvasQuickAction) -> Void)? = nil
+    /// Places text from the text editor on the canvas, given the width of its preview;
+    /// the caller closes the menu first. Without it the menu offers no text editor.
+    var onInsertText: ((CanvasText) -> Void)? = nil
     @ObservedObject var tutorial = TutorialSession.inactive
     /// The tutorial passes its own practice guides; the editor uses the saved ones.
     var guides = PerspectiveGuides.shared
     /// The tutorial opens Canvas as its own page instead of pushing it.
     var onOpenCanvasSettings: (() -> Void)? = nil
+    /// The tutorial opens Tools as its own page, as it does Canvas.
+    var onOpenToolsMenu: (() -> Void)? = nil
     /// The tutorial opens Drawing as its own page, as it does Canvas.
     var onOpenDrawingSettings: (() -> Void)? = nil
     /// The tutorial opens Autosave as its own page, with only the switch.
@@ -99,82 +107,151 @@ struct WatchAppSettingsView: View {
     @ViewBuilder
     private var menuRows: some View {
         // Each later lesson adds its row at the top, so the list seems to grow upward:
-        // autosave shows Autosave, Gallery, then after its Back Canvas, Autosave, Gallery;
-        // blending Drawing, Canvas, Autosave, Gallery; the canvas editor and adjust size Canvas,
-        // Drawing, Autosave, Gallery; gallery selection Gallery, Canvas, Drawing, Autosave.
+        // autosave shows Autosave, Gallery, then after its Back Tools, Autosave, Gallery;
+        // blending Drawing, Tools, Autosave, Gallery; the canvas editor and adjust size Canvas,
+        // Drawing, Tools, Autosave, Gallery; gallery selection Gallery, Canvas, Drawing, Tools, Autosave.
         if tutorialCanvasLeads {
             tutorialCanvasRow
         }
         if tutorialShowsDrawingRow {
             tutorialDrawingRow
         }
-        if tutorialShowsCanvasRow && !tutorialCanvasLeads {
-            tutorialCanvasRow
+        if tutorialShowsToolsRow {
+            tutorialToolsRow
         }
         if tutorialShowsAutosaveRow && !tutorial.teachesGallerySelection {
             tutorialAutosaveRow
         }
-        Button(action: onOpenDrawings) {
-            Label(L10n.text("Gallery"), systemImage: "photo.on.rectangle")
-                .tutorialHint(tutorial, steps: [.openGallery])
+        if tutorial.isActive {
+            galleryButton
+            if tutorial.teachesGallerySelection {
+                // Gallery leads here; the other rows follow it and do nothing in this lesson.
+                tutorialCanvasRow
+                tutorialDrawingRow
+                tutorialToolsRow
+                if tutorialShowsAutosaveRow { tutorialAutosaveRow }
+            }
+        } else {
+            mainMenuRows
         }
-        if !tutorial.isActive {
-            if let onCanvasAction {
-                ForEach(actionsMissingFromCanvas) { action in
-                    MenuCanvasActionButton(action: action, controller: controller, perform: onCanvasAction)
-                }
-            }
-            NavigationLink {
-                DrawingSettingsView(controller: controller, viewportSize: viewportSize)
-            } label: {
-                Label(L10n.text("Drawing"), systemImage: "paintbrush")
-            }
-            canvasLink
+    }
+
+    /// What the person works on decides the row, most used first: the gallery, the drawing
+    /// tools, the canvas and what surrounds it on screen, settings set once, then help.
+    @ViewBuilder
+    private var mainMenuRows: some View {
+        galleryButton
+        toolsLink
+        canvasLink
+        NavigationLink {
+            SettingsMenuView(controller: controller)
+        } label: {
+            Label(L10n.text("Settings"), systemImage: "gearshape")
+        }
+        NavigationLink {
+            helpPage
+        } label: {
+            Label(L10n.text("Help"), systemImage: "questionmark.circle")
+        }
+        debugRows
+    }
+
+    private var helpPage: some View {
+        List {
             NavigationLink {
                 TutorialChaptersView(completed: completedTutorialChapters, inProgress: inProgressTutorialChapters,
                                      onStart: onStartTutorial)
             } label: {
                 Label(L10n.text("Tutorial"), systemImage: "graduationcap")
             }
+            // Next to the tour: both are about what the app can do, the rest is support.
             NavigationLink {
-                AutosaveSettingsView()
+                WatchWhatsNewView()
+                    // Seen here, it is not shown again at a later tap.
+                    .onAppear { WhatsNew.markShown() }
             } label: {
-                Label(L10n.text("Autosave"), systemImage: AutosaveSettings.symbolName)
+                Label(L10n.text("What’s New"), systemImage: "sparkles")
             }
-            NavigationLink {
-                AppLanguageSelectionView()
-            } label: {
-                Label(L10n.text("Language"), systemImage: "globe")
+            Button(action: reportBug) {
+                Label(L10n.text("Report a bug"), systemImage: "envelope")
             }
             NavigationLink {
                 WatchLegalDocumentView(title: "Privacy Policy", paragraphs: WatchLegalText.privacy)
             } label: {
                 Label(L10n.text("Privacy Policy"), systemImage: "hand.raised")
             }
-            Button(action: reportBug) {
-                Label(L10n.text("Report a bug"), systemImage: "envelope")
+        }
+        .labelStyle(CenteredMenuLabelStyle())
+        .navigationTitle(L10n.text("Help"))
+        .toolbarTitleDisplayMode(.inline)
+    }
+
+    private var galleryButton: some View {
+        Button(action: onOpenDrawings) {
+            Label(L10n.text("Gallery"), systemImage: "photo.on.rectangle")
+                .tutorialHint(tutorial, steps: [.openGallery])
+        }
+    }
+
+    /// Every drawing tool, Text and Perspective guides, on a page of their own.
+    private var toolsLink: some View {
+        NavigationLink {
+            WatchToolsMenuView(controller: controller, viewportSize: viewportSize, onCanvasAction: onCanvasAction,
+                               onInsertText: onInsertText, guides: guides)
+        } label: {
+            toolsLabel
+                .newFeatureRow(!tutorial.isActive && onInsertText != nil && NewFeature.text.isNew(in: seenNewFeatures))
+        }
+    }
+
+    private var toolsLabel: some View {
+        Label(L10n.text("Tools"), systemImage: WatchToolsMenuView.symbol)
+    }
+
+    /// Debug builds only, after Help.
+    @ViewBuilder
+    private var debugRows: some View {
+        #if DEBUG
+        // Debug builds only: replays the first-launch questions.
+        if restartWelcome != nil {
+            Button { confirmsStartOver = true } label: {
+                Label(L10n.text("Start over"), systemImage: "arrow.counterclockwise")
             }
-            #if DEBUG
-            // Debug builds only: replays the first-launch questions.
-            if restartWelcome != nil {
-                Button { confirmsStartOver = true } label: {
-                    Label(L10n.text("Start over"), systemImage: "arrow.counterclockwise")
-                }
+        }
+        // Debug builds only; not localized. Tests the developer note's repeats: the next
+        // launch shows the pages once the count reaches the required days.
+        Button {
+            DeveloperNote.debugAddDayOfUse()
+            developerNoteProgress = DeveloperNote.debugProgress()
+        } label: {
+            Label {
+                Text(verbatim: "Note: +1 day (\(developerNoteProgress.days)/\(developerNoteProgress.required))")
+            } icon: {
+                Image(systemName: "calendar.badge.plus")
             }
-            #endif
-            if RenderDebug.isEnabled {
-                // Debug builds only; not localized.
-                NavigationLink {
-                    RenderDebugSettingsView()
-                } label: {
-                    Label { Text(verbatim: "Render debug") } icon: { Image(systemName: "speedometer") }
-                }
+        }
+        // Debug builds only; not localized. The next launch shows "What's New" again,
+        // as after an update from 1.2.x.
+        Button {
+            WhatsNew.debugReset()
+        } label: {
+            Label { Text(verbatim: "What’s New: next launch") } icon: { Image(systemName: "sparkles") }
+        }
+        // Debug builds only; not localized. The next tap on More, Layers or the brush editor
+        // shows "What's New", as after the welcome flow of a new install.
+        Button {
+            WhatsNew.debugResetToFirstTap()
+        } label: {
+            Label { Text(verbatim: "What’s New: next tap") } icon: { Image(systemName: "hand.tap") }
+        }
+        #endif
+        if RenderDebug.isEnabled {
+            // Debug builds only; not localized.
+            NavigationLink {
+                RenderDebugSettingsView()
+            } label: {
+                Label { Text(verbatim: "Render debug") } icon: { Image(systemName: "speedometer") }
             }
-        } else if tutorial.teachesGallerySelection {
-            // Gallery leads here; the other rows follow it and do nothing in this lesson.
-            tutorialCanvasRow
-            tutorialDrawingRow
-            if tutorialShowsAutosaveRow { tutorialAutosaveRow }
         }
     }
 
@@ -194,10 +271,21 @@ struct WatchAppSettingsView: View {
         tutorial.isActive && (tutorial.teachesAutosave || tutorial.showsAutosaveInMenu)
     }
 
-    /// The perspective lesson adds Canvas only after Back from Autosave.
-    private var tutorialShowsCanvasRow: Bool {
-        tutorial.isActive && ((tutorial.teachesPerspective && !tutorial.teachesAutosave) || tutorial.teachesAdjustSize
-                              || tutorial.teachesCanvasEditor || tutorial.teachesBlending)
+    /// The perspective lesson adds Tools only after Back from Autosave; later lessons
+    /// keep the row. Gallery selection places it after Drawing itself.
+    private var tutorialShowsToolsRow: Bool {
+        tutorial.isActive && !tutorial.teachesGallerySelection
+            && ((tutorial.teachesPerspective && !tutorial.teachesAutosave) || tutorial.teachesAdjustSize
+                || tutorial.teachesCanvasEditor || tutorial.teachesBlending)
+    }
+
+    @ViewBuilder
+    private var tutorialToolsRow: some View {
+        if let onOpenToolsMenu {
+            Button(action: onOpenToolsMenu) {
+                toolsLabel.tutorialHint(tutorial, steps: [.openToolsMenu])
+            }
+        }
     }
 
     @ViewBuilder
@@ -231,18 +319,12 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    /// Tool settings, Layers, Save, Lasso and Clear appear here only once the canvas
-    /// editor has removed them from the canvas, so they always stay reachable.
-    private var actionsMissingFromCanvas: [CanvasQuickAction] {
-        let onCanvas = CanvasControlLayout.current(from: controlLayoutData, enabled: customLayoutEnabled).actions
-        return [CanvasQuickAction.brush, .layers, .save, .lasso, .clear].filter { !onCanvas.contains($0) }
-    }
-
     private var canvasLink: some View {
         NavigationLink {
-            CanvasSettingsView(controller: controller, viewportSize: viewportSize, guides: guides)
+            CanvasMenuView(controller: controller, viewportSize: viewportSize, onCanvasAction: onCanvasAction)
         } label: {
             canvasLabel
+                .newFeatureRow(!tutorial.isActive && NewFeature.freeCameraLayout.isNew(in: seenNewFeatures))
         }
     }
 
@@ -323,38 +405,18 @@ struct CenteredMenuLabelStyle: LabelStyle {
     }
 }
 
-struct DrawingSettingsView: View {
+/// The tutorial's Drawing page: More → Drawing → Color blending, the blending lesson's way.
+/// Outside the tour the ⋯ menu has Color blending in Settings (`SettingsMenuView`).
+struct TutorialDrawingSettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
-    @ObservedObject var controller: CanvasController
-    let viewportSize: CGSize
-    @ObservedObject var tutorial = TutorialSession.inactive
-    /// The tutorial shows Color blending itself and keeps only that row.
-    var onOpenColorBlending: (() -> Void)? = nil
+    @ObservedObject var tutorial: TutorialSession
+    var onOpenColorBlending: () -> Void
 
     var body: some View {
         List {
-            if let onOpenColorBlending, tutorial.isActive {
-                Button(action: onOpenColorBlending) {
-                    Label(L10n.text("Color blending"), systemImage: "circle.lefthalf.filled")
-                        .tutorialHint(tutorial, steps: [.openColorBlending])
-                }
-            } else {
-                // Most often changed first: blending alters every stroke, synchronization is set once.
-                NavigationLink {
-                    ColorBlendingSelectionView(controller: controller)
-                } label: {
-                    Label(L10n.text("Color blending"), systemImage: "circle.lefthalf.filled")
-                }
-                NavigationLink {
-                    PaletteVisibilitySettingsView(controller: controller)
-                } label: {
-                    Label(L10n.text("Visible palettes"), systemImage: "paintpalette")
-                }
-                NavigationLink {
-                    ToolSynchronizationView(controller: controller)
-                } label: {
-                    Label(L10n.text("Tool synchronization"), systemImage: "arrow.triangle.2.circlepath")
-                }
+            Button(action: onOpenColorBlending) {
+                Label(L10n.text("Color blending"), systemImage: "circle.lefthalf.filled")
+                    .tutorialHint(tutorial, steps: [.openColorBlending])
             }
         }
         .labelStyle(CenteredMenuLabelStyle())
@@ -363,134 +425,72 @@ struct DrawingSettingsView: View {
     }
 }
 
-/// The canvas itself: its size, the arrangement of its controls and its guides.
-struct CanvasSettingsView: View {
+/// The tutorial's Canvas page: Canvas size and the canvas editor, each shown by the lesson
+/// itself. Outside the tour the ⋯ menu uses `CanvasMenuView`.
+struct TutorialCanvasSettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.defaultCode
-    @ObservedObject var controller: CanvasController
-    let viewportSize: CGSize
-    @ObservedObject var tutorial = TutorialSession.inactive
-    var guides = PerspectiveGuides.shared
-    /// The tutorial shows these pages itself; without them the rows push their pages.
-    var onOpenCanvasSize: (() -> Void)? = nil
-    var onOpenPerspective: (() -> Void)? = nil
-    var onOpenCanvasEditor: (() -> Void)? = nil
-    @Environment(\.displayScale) private var displayScale
-    @State private var showsEditor = false
+    @ObservedObject var tutorial: TutorialSession
+    var onOpenCanvasSize: () -> Void
+    var onOpenCanvasEditor: () -> Void
 
     var body: some View {
         List {
-            if tutorial.isActive {
-                // Each lesson puts the row it teaches on top and keeps the earlier rows
-                // below it, so the list grows; the lesson guards those rows' actions.
-                canvasSizeRow
-                canvasEditorRow
-                perspectiveRow
-            } else {
-                // By how often they are opened: aids for the current drawing first, then its
-                // paper, then app-wide choices set once (how zoom shows pixels, then the
-                // controls' layout). Deliberately differs from the tutorial's order.
-                perspectiveRow
-                // The tour has no lesson for it, so its canvas never shows a reference.
-                NavigationLink {
-                    ReferenceSettingsView(controller: controller, viewportSize: viewportSize)
-                } label: {
-                    Label(L10n.text("Reference"), systemImage: "photo")
+            // Each lesson puts the row it teaches on top and keeps the earlier rows
+            // below it, so the list grows; the lesson guards those rows' actions.
+            if AppReleaseFeatures.current.showsCanvasSizeControls && tutorial.teachesAdjustSize {
+                Button(action: onOpenCanvasSize) {
+                    Label(L10n.text("Canvas size"), systemImage: "arrow.up.left.and.arrow.down.right")
+                        .tutorialHint(tutorial, steps: [.openCanvasSize])
                 }
-                canvasSizeRow
-                // Changed now and then for pixel work, more often than the layout.
-                NavigationLink {
-                    DisplaySettingsView()
-                } label: {
-                    Label(L10n.text("Display"), systemImage: "eye")
+            }
+            if tutorial.teachesCanvasEditor || tutorial.teachesAdjustSize {
+                Button(action: onOpenCanvasEditor) {
+                    Label {
+                        Text(L10n.text("Canvas editor"))
+                    } icon: {
+                        CanvasLayoutIcon()
+                    }
+                    .tutorialHint(tutorial, steps: [.openCanvasEditor])
                 }
-                canvasEditorRow
             }
         }
         .labelStyle(CenteredMenuLabelStyle())
         .navigationTitle(L10n.text("Canvas"))
         .toolbarTitleDisplayMode(.inline)
-        // Not a sheet: the sheet's clock band sits above its content and takes
-        // the taps of the editor's top buttons drawn in the clock's place.
-        .fullScreenCover(isPresented: $showsEditor) {
-            CanvasLayoutEditorView(instrument: controller.pencilStyle.instrument)
-        }
-    }
-
-    @ViewBuilder private var canvasSizeRow: some View {
-        if AppReleaseFeatures.current.showsCanvasSizeControls && (!tutorial.isActive || tutorial.teachesAdjustSize) {
-            if let onOpenCanvasSize {
-                Button(action: onOpenCanvasSize) {
-                    Label(L10n.text("Canvas size"), systemImage: "arrow.up.left.and.arrow.down.right")
-                        .tutorialHint(tutorial, steps: [.openCanvasSize])
-                }
-            } else {
-                NavigationLink {
-                    WatchCanvasAdjustmentView(controller: controller, viewportSize: viewportSize,
-                                              displayScale: displayScale)
-                        .onAppear { controller.cancelStroke() }
-                } label: {
-                    Label(L10n.text("Canvas size"), systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var canvasEditorRow: some View {
-        if tutorial.isActive, tutorial.teachesCanvasEditor || tutorial.teachesAdjustSize, let onOpenCanvasEditor {
-            Button(action: onOpenCanvasEditor) {
-                Label {
-                    Text(L10n.text("Canvas editor"))
-                } icon: {
-                    CanvasLayoutIcon()
-                }
-                .tutorialHint(tutorial, steps: [.openCanvasEditor])
-            }
-        } else if !tutorial.isActive {
-            // Opens the editor itself: Reset and Save live on its canvas preview.
-            Button {
-                showsEditor = true
-            } label: {
-                Label {
-                    Text(L10n.text("Canvas editor"))
-                } icon: {
-                    CanvasLayoutIcon()
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var perspectiveRow: some View {
-        if !tutorial.isActive || tutorial.teachesPerspective || tutorial.teachesCanvasEditor
-            || tutorial.teachesAdjustSize {
-            if let onOpenPerspective {
-                Button(action: onOpenPerspective) {
-                    Label(L10n.text("Perspective guides"), systemImage: "perspective")
-                        .tutorialHint(tutorial, steps: [.openPerspective])
-                }
-            } else {
-                NavigationLink {
-                    PerspectiveGuidesSettingsView(controller: controller, viewportSize: viewportSize,
-                                                  guides: guides)
-                } label: {
-                    Label(L10n.text("Perspective guides"), systemImage: "perspective")
-                }
-            }
-        }
     }
 }
 
-/// A canvas action in the More menu, with the same icon and title as in the canvas editor.
-private struct MenuCanvasActionButton: View {
+/// A canvas action in the More menu or its Tools page, with the same icon and title as in
+/// the canvas editor.
+struct MenuCanvasActionButton: View {
     let action: CanvasQuickAction
     @ObservedObject var controller: CanvasController
+    /// Clear arrives here already confirmed: the menu asks over itself, so the canvas
+    /// appears only once the drawing is cleared.
     let perform: (CanvasQuickAction) -> Void
+    @State private var confirmsClear = false
 
     var body: some View {
-        Button { perform(action) } label: {
+        Button {
+            if action == .clear && controller.needsDiscardConfirmation {
+                confirmsClear = true
+            } else {
+                perform(action)
+            }
+        } label: {
             CanvasQuickActionLabel(action: action, instrument: controller.pencilStyle.instrument)
         }
         // Mirrors the canvas, which ignores Clear on an empty drawing.
         .disabled(action == .clear && !controller.canClear)
+        .fullScreenCover(isPresented: $confirmsClear) {
+            DestructiveConfirmationView(title: L10n.text("Clear the canvas?"),
+                                        confirmTitle: L10n.text("Clear")) {
+                confirmsClear = false
+            } onConfirm: {
+                // The menu closes with the confirmation still over it.
+                perform(.clear)
+            }
+        }
     }
 }
 
