@@ -123,36 +123,29 @@
     <td align="center">
       <img
         src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/1%20iPhone%20english%201.3.png"
-        width="144"
+        width="180"
         alt="Paint Anytime gallery across iPhone, iPad and Apple Watch"
       >
     </td>
     <td align="center">
       <img
         src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/2%20iPhone%20english%201.3.png"
-        width="144"
+        width="180"
         alt="Artwork used in Apple Watch faces"
       >
     </td>
     <td align="center">
       <img
         src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/3%20iPhone%20english%201.3.png"
-        width="144"
+        width="180"
         alt="Photo editing on Apple Watch"
       >
     </td>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/9%20iPhone%20english%201.3.png"
-        width="144"
-        alt="Artwork exported as a short video"
-      >
-    </td>
-    <td align="center">
-      <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/10%20iPhone%20english%201.3.png"
-        width="144"
-        alt="Interactive drawing tutorials on Apple Watch"
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPhone/4%20iPhone%20english%201.3.png"
+        width="180"
+        alt="Brushes from pencil to watercolor"
       >
     </td>
   </tr>
@@ -163,37 +156,46 @@
   <tr>
     <td align="center">
       <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/8%20iPad%20english%201.3.png"
-        width="144"
-        alt="Layered PSD export shown on iPad, desktop and Apple Watch"
-      >
-    </td>
-    <td align="center">
-      <img
-        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/4%20iPad%20english%201.3.png"
-        width="144"
-        alt="Brushes from pencil to watercolor"
-      >
-    </td>
-    <td align="center">
-      <img
         src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/5%20iPad%20english%201.3.png"
-        width="144"
+        width="240"
         alt="Artwork on Apple Watch at up to 51,200% zoom"
       >
     </td>
     <td align="center">
       <img
         src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/6%20iPad%20english%201.3.png"
-        width="144"
+        width="240"
         alt="Shape recognition and perspective guides on Apple Watch"
       >
     </td>
     <td align="center">
       <img
         src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/7%20iPad%20english%201.3.png"
-        width="144"
+        width="240"
         alt="Custom canvas tool layouts on Apple Watch"
+      >
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/8%20iPad%20english%201.3.png"
+        width="240"
+        alt="Layered PSD export shown on iPad, desktop and Apple Watch"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/9%20iPad%20english%201.3.png"
+        width="240"
+        alt="Artwork exported as a short video"
+      >
+    </td>
+    <td align="center">
+      <img
+        src="https://raw.githubusercontent.com/denis-kolchev/Paint-Anytime/96c4e1f60b7fa9b3e3d4d76092625f4c861e7db4/images/app%20previews/release%201.3/iPad/10%20iPad%20english%201.3.png"
+        width="240"
+        alt="Interactive drawing tutorials on Apple Watch"
       >
     </td>
   </tr>
