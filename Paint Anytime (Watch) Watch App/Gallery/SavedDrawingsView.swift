@@ -182,9 +182,9 @@ struct SavedDrawingsView: View {
                     // row scrolls fully above the tutorial card and the selection panel.
                     topInset: contentTopInset,
                     bottomInset: tutorialHintReservedHeight + (isSelecting ? selectionPanelInset : 0),
-                    coordinateSpace: "drawingGallery",
+                    extraTravel: tutorial.teachesGallerySelection && tutorial.isActive ? min(36, width + spacing) : 0,
                     onActivity: { tutorial.activity() },
-                    onTap: tapGrid
+                    onTap: { tapGrid(at: $0, side: width, spacing: spacing, topInset: contentTopInset) }
                 ) {
                     SavedDrawingsGrid(
                         drawings: drawings, isLoaded: controller.hasLoaded,
@@ -548,11 +548,20 @@ struct SavedDrawingsView: View {
         scroller.scroll(contentY: y + side / 2, toViewportY: viewport.height / 2)
     }
 
-    /// The scroller's tap: the tile under the finger, as its button would have reported it.
-    private func tapGrid(at point: CGPoint) {
-        guard let id = thumbnailFrames.first(where: { $0.value.contains(point) })?.key,
-              let drawing = drawings.first(where: { $0.id == id }) else { return }
-        tapThumbnail(drawing)
+    /// Mirror GalleryGridCanvas in viewport coordinates. The layout preferences
+    /// used for zoom can lag behind the visible grid during tutorial transitions.
+    private func tapGrid(at point: CGPoint, side: CGFloat, spacing: CGFloat, topInset: CGFloat) {
+        let stride = side + spacing
+        let y = point.y - topInset + (scroller.drawnOffset ?? scroller.offset)
+        guard side > 0, point.x >= 0, y >= 0 else { return }
+        let column = Int(point.x / stride)
+        let row = Int(y / stride)
+        guard column < columnCount,
+              point.x - CGFloat(column) * stride < side,
+              y - CGFloat(row) * stride < side else { return }
+        let index = row * columnCount + column - leadingSlots
+        guard drawings.indices.contains(index) else { return }
+        tapThumbnail(drawings[index])
     }
 
     /// One host for the grid, the zoom and the photo: focus never moves between hosts,

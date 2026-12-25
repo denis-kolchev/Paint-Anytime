@@ -27,12 +27,14 @@ final class GalleryScrollModel {
     @ObservationIgnored private var motionEnd: Task<Void, Never>?
     /// The offset of the last drawn frame. The tile frames a zoom captures were laid out at
     /// it, not at `currentOffset`, which has run on since (device log: 3 pt).
-    @ObservationIgnored private var drawnOffset: CGFloat?
+    @ObservationIgnored private(set) var drawnOffset: CGFloat?
 
     /// The scroller drew the grid at `offset`; called from its timeline, observes nothing.
     func drew(_ offset: CGFloat) { drawnOffset = offset }
 
-    var maxOffset: CGFloat { max(0, contentHeight + topInset + bottomInset - viewportHeight) }
+    var extraTravel: CGFloat = 0 { didSet { if extraTravel != oldValue { settleBounds() } } }
+    private var minOffset: CGFloat { -extraTravel }
+    var maxOffset: CGFloat { max(0, contentHeight + topInset + bottomInset - viewportHeight) + extraTravel }
     var isDragging: Bool { dragOrigin != nil }
 
     /// The offset on screen at `time`, inertia included.
@@ -128,7 +130,7 @@ final class GalleryScrollModel {
 
     private func startMotion(velocity: CGFloat) {
         let motion = GalleryScrollMotion(start: Self.now, origin: offset, velocity: velocity,
-                                         lower: 0, upper: maxOffset)
+                                         lower: minOffset, upper: maxOffset)
         guard let motion else {
             offset = clamped(offset)
             return
@@ -160,7 +162,7 @@ final class GalleryScrollModel {
     /// Before the grid is measured, a target (a launch straight into a photo) is kept and
     /// clamped once the height arrives.
     private func clamped(_ value: CGFloat) -> CGFloat {
-        contentHeight > 0 ? min(max(0, value), maxOffset) : max(0, value)
+        contentHeight > 0 ? min(max(minOffset, value), maxOffset) : max(0, value)
     }
 
     /// Past an edge the grid follows the finger less and less (the system's rubber band).
@@ -169,7 +171,7 @@ final class GalleryScrollModel {
         func band(_ distance: CGFloat) -> CGFloat {
             (1 - 1 / (distance * 0.55 / dimension + 1)) * dimension
         }
-        if value < 0 { return -band(-value) }
+        if value < minOffset { return minOffset - band(minOffset - value) }
         if value > maxOffset { return maxOffset + band(value - maxOffset) }
         return value
     }
@@ -288,7 +290,7 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
     /// Content passes behind the header above the first row and the panels below the last.
     let topInset: CGFloat
     let bottomInset: CGFloat
-    let coordinateSpace: String
+    let extraTravel: CGFloat
     let onActivity: () -> Void
     let onTap: (CGPoint) -> Void
     @ViewBuilder let content: Content
@@ -318,9 +320,11 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
                 model.viewportHeight = geometry.size.height
                 model.topInset = topInset
                 model.bottomInset = bottomInset
+                model.extraTravel = extraTravel
             }
             .onChange(of: geometry.size.height) { _, height in model.viewportHeight = height }
         }
+        .onChange(of: extraTravel) { _, travel in model.extraTravel = travel }
         .onChange(of: topInset) { _, inset in model.topInset = inset }
         .onChange(of: bottomInset) { _, inset in model.bottomInset = inset }
         .contentShape(Rectangle())
@@ -341,7 +345,7 @@ struct GalleryScroller<Content: View, Pinned: View>: View {
     }
 
     private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpace))
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
                 guard isEnabled else { return }
                 model.dragChanged(translation: value.translation.height)
