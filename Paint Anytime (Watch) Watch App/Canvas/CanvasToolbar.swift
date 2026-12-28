@@ -111,23 +111,15 @@ struct CanvasToolbar: ToolbarContent {
         }
     }
 
-    /// The tool settings' corner opens the palette on the Color page and Information elsewhere.
-    /// `ContentView` observes the corner, so this toolbar is rebuilt as the page changes.
-    private var cornerOpensPalette: Bool {
-        // Until the settings restore their page, open on the page they will restore.
-        toolSettingsCorner.opensPalette
-            ?? WatchToolSettingsView.opensOnColorPage(style: controller.pencilStyle)
-    }
-
     /// More, canvas actions, the free camera's eyedropper, the lasso's check or,
-    /// in tool settings, the palette / Information corner.
+    /// in tool settings, the expanding actions corner.
     private var leadingControl: some View {
         let hidesForStroke = !showsToolSettings && hasActiveStroke
         return MorphControlsScope {
             Button(action: leadingAction) {
                 Group {
                     if showsToolSettings {
-                        ToolSettingsCornerIcon(opensPalette: cornerOpensPalette)
+                        Image(systemName: "ellipsis").opacity(0)
                     } else {
                         Image(systemName: lassoIsActive ? "checkmark" : isMovingCanvas ? "eyedropper" : usesMorphToolbar ? "doc.badge.gearshape" : "ellipsis")
                             .foregroundStyle(lassoIsActive || isEyedropperActive ? .green : .primary)
@@ -140,10 +132,13 @@ struct CanvasToolbar: ToolbarContent {
             // Canvas material in tool settings too: the native style lays the button out
             // about 2.5 pt from this slot, and the toolbar slid it there as the settings opened.
             .watchToolbarButtonStyle(diameter: showsToolSettings ? toolSettingsDiameter : canvasToolbarDiameter, usesCanvasMaterial: true,
-                                     hidesNativeChrome: !showsToolSettings && (lassoIsActive || usesMorphToolbar || isMovingCanvas || hasActiveStroke))
-            .accessibilityLabel(L10n.text(showsToolSettings ? (cornerOpensPalette ? "Current palette" : "Information") : lassoIsActive ? (showsSelectionActions ? "Move to layer above" : WatchLassoMode.strokes.title) : isMovingCanvas ? "Eyedropper" : usesMorphToolbar && !showsContentActions ? "Canvas actions" : "More"))
+                                     hidesNativeChrome: showsToolSettings || lassoIsActive || usesMorphToolbar || isMovingCanvas || hasActiveStroke)
+            .accessibilityLabel(L10n.text(showsToolSettings ? (toolSettingsCorner.isExpanded ? "Close" : "More") : lassoIsActive ? (showsSelectionActions ? "Move to layer above" : WatchLassoMode.strokes.title) : isMovingCanvas ? "Eyedropper" : usesMorphToolbar && !showsContentActions ? "Canvas actions" : "More"))
             .disabled(!showsToolSettings && lassoIsActive && showsSelectionActions && !canMoveSelectionUp)
             .accessibilityAddTraits(!showsToolSettings && isEyedropperActive ? [.isSelected] : [])
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                if toolSettingsCorner.frame != frame { toolSettingsCorner.frame = frame }
+            }
             .trackCanvasControl(.more, frames: controlFrames)
             .modifier(CanvasMenuControlVisibility(isHidden: hidesMenuControls))
             .opacity(hidesForStroke ? 0 : 1)
@@ -193,6 +188,9 @@ struct CanvasToolbar: ToolbarContent {
             .watchToolbarButtonStyle(diameter: canvasToolbarDiameter, usesCanvasMaterial: true,
                                      hidesNativeChrome: !isShown)
             .accessibilityLabel(L10n.text("Cancel"))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                if toolSettingsCorner.frame != frame { toolSettingsCorner.frame = frame }
+            }
             .trackCanvasControl(.more, frames: controlFrames)
             .opacity(isShown ? 1 : 0)
             .allowsHitTesting(isShown)

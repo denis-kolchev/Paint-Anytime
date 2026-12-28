@@ -10,7 +10,7 @@ struct ToolColorGrid: View {
     let title: String
     /// Room above the first row for the clock and toolbar, which the grid scrolls under.
     let topInset: CGFloat
-    /// Room below the last row for the toggle drawn over the grid's trailing corner.
+    /// Room to scroll the last row fully above the overlaid page carousel.
     let bottomInset: CGFloat
     let includesAddButton: Bool
     let isEnabled: Bool

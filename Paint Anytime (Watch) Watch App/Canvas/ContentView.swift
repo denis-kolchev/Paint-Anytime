@@ -623,6 +623,9 @@ struct ContentView: View {
                 WatchToolSettingsView(controller: controller, corner: toolSettingsCorner)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .background(.black)
+                .overlay {
+                    ToolSettingsMorph(corner: toolSettingsCorner)
+                }
                 .transition(.opacity)
                 .zIndex(1)
             }

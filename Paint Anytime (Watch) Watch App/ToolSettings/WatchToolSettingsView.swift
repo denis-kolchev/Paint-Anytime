@@ -20,7 +20,7 @@ struct WatchToolSettingsView: View {
     }
     @AppStorage("watch.inkPalette.v1") private var paletteData = Data()
     @AppStorage("watch.inkPalettes.v2") private var palettesData = Data()
-    /// The canvas's leading corner, which opens the palette or Information from here.
+    /// Shared state and actions for the leading corner morph.
     var corner: ToolSettingsCorner? = nil
     @State private var showsPalette = false
     /// Add color opens the HSB and RGB editor straight away, not the palette first.
@@ -75,11 +75,11 @@ struct WatchToolSettingsView: View {
             controller.pencilStyle.color = colors[index].rgba
         }
     }
-    /// The Color page shows every color in a grid under a shrunken preview. Remembered,
+    /// The Color page can replace the preview with every color in a grid. Remembered,
     /// so whoever prefers the grid gets it on the next opening too.
     @AppStorage("watch.settings.colorGridExpanded") private var colorGridExpanded = false
     private var allowsColorGrid: Bool {
-        AppReleaseFeatures.current.showsBrushEditorColorGrid && !tutorial.isActive
+        !tutorial.isActive
     }
     private var showsColorGrid: Bool { allowsColorGrid && colorGridExpanded && selection == .color }
     private var gridAnimation: Animation? {
@@ -91,27 +91,6 @@ struct WatchToolSettingsView: View {
         WKInterfaceDevice.current().play(.click)
         withAnimation(gridAnimation) { colorGridExpanded = expanded }
         crownFocused = true
-    }
-    private let colorGridToggleSize: CGFloat = 28
-
-    /// One button, at one spot under the color column in both layouts: the grid icon
-    /// opens every color, the stroke icon brings the preview back.
-    private var colorGridToggle: some View {
-        Button {
-            setColorGridExpanded(!colorGridExpanded)
-        } label: {
-            Image(systemName: showsColorGrid ? "scribble" : "square.grid.2x2.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: colorGridToggleSize, height: colorGridToggleSize)
-                .background(.gray.opacity(0.4), in: Circle())
-                .frame(width: 40, height: colorGridToggleSize)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .disabled(!tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue))
-        .accessibilityLabel(L10n.text(showsColorGrid ? "Hide colors" : "Show all colors"))
     }
     @State private var strokePreviewHeight: CGFloat = 0
     @Environment(\.layoutDirection) private var layoutDirection
@@ -326,6 +305,8 @@ struct WatchToolSettingsView: View {
 
     @ScaledMetric(relativeTo: .caption2) private var previewCaptionHeight: CGFloat = 16
     private let topChromeHeight: CGFloat = 40
+    // Carousel (30), stack spacing (4), and the editor's bottom inset (8).
+    private let colorGridBottomOverlap: CGFloat = 42
 
     private var pageAnimation: Animation? {
         reduceMotion ? nil : .easeInOut(duration: 0.3)
@@ -436,7 +417,7 @@ struct WatchToolSettingsView: View {
                                                 showsNavigationHints: !tutorial.isActive,
                                                 includesAddButton: includesAddColor,
                                                 tutorial: tutorial,
-                                                reservedBottomHeight: allowsColorGrid ? colorGridToggleSize + 2 : 0) { index in
+                                                reservedBottomHeight: 0) { index in
                                     guard tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue) else { return }
                                     tutorial.activity()
                                     selectColor(index)
@@ -489,7 +470,7 @@ struct WatchToolSettingsView: View {
 
                 if showsColorGrid {
                     ToolColorGrid(presets: colors, selectedIndex: colorIndex, title: valueTitle,
-                                  topInset: topChromeHeight, bottomInset: colorGridToggleSize + 4,
+                                  topInset: topChromeHeight, bottomInset: colorGridBottomOverlap + 12,
                                   includesAddButton: includesAddColor,
                                   isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue)) { index in
                         tutorial.activity()
@@ -500,13 +481,9 @@ struct WatchToolSettingsView: View {
                     }
                     // Scroll under the clock and toolbar, as watch lists do.
                     .padding(.top, -topChromeHeight)
+                    // Continue behind the page carousel instead of clipping at its top edge.
+                    .padding(.bottom, -colorGridBottomOverlap)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if selection == .color && allowsColorGrid {
-                    colorGridToggle
-                        .transition(.opacity)
                 }
             }
             .animation(pageAnimation, value: selection)
@@ -517,6 +494,24 @@ struct WatchToolSettingsView: View {
                                 tutorial: tutorial,
                                 trailingInset: tutorial.isActive && selection == .direction ? 48 : 0)
                 .frame(height: 30)
+                .background(alignment: .bottom) {
+                    if showsColorGrid {
+                        Rectangle()
+                            .fill(.regularMaterial)
+                            .mask {
+                                LinearGradient(stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .black, location: 0.45),
+                                    .init(color: .black, location: 1)
+                                ], startPoint: .top, endPoint: .bottom)
+                            }
+                            .frame(height: 56)
+                            .padding(.horizontal, -10)
+                            .offset(y: 8)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
         }
         .overlay(alignment: .trailing) {
             if tutorial.isActive && selection == .direction {
@@ -623,7 +618,7 @@ struct WatchToolSettingsView: View {
                     if availableSettings.indices.contains(next) { select(availableSettings[next]) }
                 }
         )
-        // The leading corner is installed by the canvas toolbar (`ToolSettingsCornerIcon`)
+        // The leading corner is installed by the canvas toolbar (the native morph slot)
         // and in the tutorial by the player, outside the fade that opens these settings:
         // inserted from here, the toolbar moved the new item into place from the corner.
         .fullScreenCover(isPresented: $showsPalette, onDismiss: { crownFocused = true }) {
@@ -676,7 +671,24 @@ struct WatchToolSettingsView: View {
             tutorial.showedToolPage(selectedPage)
             if !tutorial.isActive { crownFocused = true }
             corner?.opensPalette = selection == .color
-            corner?.onTap = { cornerTapped() }
+            corner?.onTap = {
+                withAnimation(gridAnimation) { corner?.isExpanded.toggle() }
+            }
+            corner?.onInformation = {
+                corner?.isExpanded = false
+                crownFocused = false
+                showsInformation = true
+            }
+            corner?.onPalette = {
+                corner?.isExpanded = false
+                crownFocused = false
+                showsPalette = true
+            }
+            corner?.onTogglePreview = {
+                setColorGridExpanded(!colorGridExpanded)
+                withAnimation(gridAnimation) { corner?.isExpanded = false }
+            }
+            corner?.previewHidden = colorGridExpanded
         }
         .task {
             // The canvas shows its native bars again as these settings open, which rebuilds
@@ -692,8 +704,16 @@ struct WatchToolSettingsView: View {
             controller.flushStylePreferences()
             corner?.opensPalette = nil
             corner?.onTap = {}
+            corner?.onInformation = {}
+            corner?.onPalette = {}
+            corner?.onTogglePreview = {}
+            corner?.isExpanded = false
         }
-        .onChange(of: selection) { _, setting in corner?.opensPalette = setting == .color }
+        .onChange(of: selection) { _, setting in
+            corner?.opensPalette = setting == .color
+            withAnimation(gridAnimation) { corner?.isExpanded = false }
+        }
+        .onChange(of: colorGridExpanded) { _, expanded in corner?.previewHidden = expanded }
         .onChange(of: tutorial.showsInstruction) { _, showing in
             if !tutorial.isActive {
                 crownFocused = !showing && tutorial.allowsToolAdjustment(page: selection.rawValue)
@@ -712,16 +732,6 @@ struct WatchToolSettingsView: View {
         }
         .onChange(of: controller.pencilStyle.instrument) { _, _ in
             withAnimation(pageAnimation) { selectedPage = selection.rawValue }
-        }
-    }
-
-    /// The canvas's leading corner: the current palette on the Color page, Information elsewhere.
-    private func cornerTapped() {
-        crownFocused = false
-        if selection == .color {
-            showsPalette = true
-        } else {
-            showsInformation = true
         }
     }
 
@@ -953,35 +963,12 @@ private struct ToolPreviewLayout: Layout {
 final class ToolSettingsCorner: ObservableObject {
     /// Set by the settings while on screen; `nil` before they restore their page.
     @Published var opensPalette: Bool?
+    @Published var isExpanded = false
+    @Published var previewHidden = false
+    @Published var frame: CGRect = .zero
+    var onInformation: () -> Void = {}
+    var onPalette: () -> Void = {}
+    var onTogglePreview: () -> Void = {}
     var onTap: () -> Void = {}
 }
 
-/// The corner's label: the current palette on the Color page and Information elsewhere;
-/// the icons cross-fade. The canvas toolbar shows it on its own leading button, so the
-/// toolbar keeps one button in that corner as the settings open.
-struct ToolSettingsCornerIcon: View {
-    let opensPalette: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isRevealed = false
-
-    var body: some View {
-        let swap: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.25)
-        ZStack {
-            Image(systemName: "info.circle")
-                .animation(swap) { icon in
-                    icon.opacity(opensPalette ? 0 : 1)
-                        .scaleEffect(reduceMotion || !opensPalette ? 1 : 0.6)
-                }
-            CurrentPaletteIcon()
-                .animation(swap) { icon in
-                    icon.opacity(opensPalette ? 1 : 0)
-                        .scaleEffect(reduceMotion || opensPalette ? 1 : 0.6)
-                }
-        }
-        // The icon appears on its button with the settings, scoped to its opacity.
-        .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.25)) { icons in
-            icons.opacity(isRevealed ? 1 : 0)
-        }
-        .onAppear { isRevealed = true }
-    }
-}
