@@ -30,7 +30,7 @@ struct InkPaletteEditor: View {
                         .font(.headline)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, alignment: .center)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 16) {
+                    LazyVGrid(columns: PaletteGridMetrics.columns, spacing: PaletteGridMetrics.verticalSpacing) {
                         ForEach(palette.allColors) { preset in
                             swatch(preset, viewportSize: viewport.size)
                         }
@@ -60,7 +60,7 @@ struct InkPaletteEditor: View {
                         .disabled(tutorial.isActive)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, PaletteGridMetrics.horizontalInset)
                 .padding(.bottom, 12)
                 .coordinateSpace(name: "paletteGrid")
                 .onPreferenceChange(PaletteSwatchFramesKey.self) { swatchFrames = $0 }
@@ -143,6 +143,7 @@ struct InkPaletteEditor: View {
             }
         } label: {
             PaletteSwatchLabel(preset: preset, selected: selected)
+                .frame(width: PaletteGridMetrics.swatchDiameter, height: PaletteGridMetrics.swatchDiameter)
         }
         .buttonStyle(.plain)
         .overlay(alignment: .topLeading) {

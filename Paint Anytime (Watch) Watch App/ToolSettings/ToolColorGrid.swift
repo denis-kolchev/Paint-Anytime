@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Every palette color at once, in place of the stroke preview. Four per row fit a whole
-/// palette in a few rows, where a one-column list scrolled as far as the carousel.
+/// Every palette color at once, using the palette editor’s three-column swatch layout.
 struct ToolColorGrid: View {
     let presets: [InkPreset]
     /// The selected color, or `presets.count` while Add colors is selected.
@@ -18,23 +17,20 @@ struct ToolColorGrid: View {
     let onAdd: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The largest swatch; narrower watches shrink it to fit four columns with the ring.
-    private static let swatchSize: CGFloat = 30
     private static let ringGap: CGFloat = 3
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
                 Text(title)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.headline)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .contentTransition(.identity)
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
-                LazyVGrid(columns: columns, spacing: 4) {
+                LazyVGrid(columns: PaletteGridMetrics.columns, spacing: PaletteGridMetrics.verticalSpacing) {
                     ForEach(presets.indices, id: \.self) { index in
                         Button {
                             onSelect(index)
@@ -43,7 +39,7 @@ struct ToolColorGrid: View {
                                 Circle().fill(presets[index].color)
                             }
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .accessibilityLabel(presets[index].name)
                         .accessibilityAddTraits(index == selectedIndex ? [.isSelected] : [])
                         .id(index)
@@ -59,12 +55,16 @@ struct ToolColorGrid: View {
                                     }
                             }
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .accessibilityLabel(L10n.text("Add colors"))
                         .id(presets.count)
                     }
                 }
-                .padding(.vertical, 4)
+                }
+                // Match InkPaletteEditor: inset the content, not the scroll viewport.
+                // The selection ring can then extend beyond a swatch without clipping.
+                .padding(.horizontal, PaletteGridMetrics.horizontalInset)
+                .padding(.bottom, 12)
             }
             .contentMargins(.top, topInset, for: .scrollContent)
             .contentMargins(.bottom, bottomInset, for: .scrollContent)
@@ -82,7 +82,7 @@ struct ToolColorGrid: View {
     private func cell(isSelected: Bool, @ViewBuilder swatch: () -> some View) -> some View {
         swatch()
             // Square from the column width; a grid row proposes no height of its own.
-            .aspectRatio(1, contentMode: .fit)
+            .frame(width: PaletteGridMetrics.swatchDiameter, height: PaletteGridMetrics.swatchDiameter)
             .overlay { Circle().strokeBorder(.gray.opacity(0.5), lineWidth: 1) }
             .overlay {
                 Circle()
@@ -91,8 +91,6 @@ struct ToolColorGrid: View {
                     .opacity(isSelected ? 1 : 0)
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isSelected)
-            .padding(Self.ringGap)
-            .frame(maxWidth: Self.swatchSize + 2 * Self.ringGap)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
     }

@@ -479,6 +479,9 @@ struct WatchToolSettingsView: View {
                     } onAdd: {
                         openPalette()
                     }
+                    // The palette editor insets its content inside a full-width scroll view.
+                    // Cancel the settings' outer inset; ToolColorGrid owns the same 10 pt inset.
+                    .padding(.horizontal, -10)
                     // Scroll under the clock and toolbar, as watch lists do.
                     .padding(.top, -topChromeHeight)
                     // Continue behind the page carousel instead of clipping at its top edge.
