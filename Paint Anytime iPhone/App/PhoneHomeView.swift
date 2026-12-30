@@ -185,7 +185,7 @@ struct PhoneHomeView: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: watchIsSending)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: cloudActivity.isActive)
             .refreshable { photoInbox.synchronize() }
-            .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg]) { result in
+            .fileImporter(isPresented: $importingProject, allowedContentTypes: [.paintAnytimeProject, .photoshopImage, .jpeg, .json]) { result in
                 switch result {
                 case .success(let url): importProject(url)
                 case .failure(let error): projectMessage = error.localizedDescription
@@ -608,6 +608,13 @@ struct PhoneHomeView: View {
     }
 
     private func importProject(_ url: URL) {
+        if url.pathExtension.lowercased() == "json" {
+            do {
+                try PhoneDrawingScriptTransfer.send(url)
+                projectMessage = L10n.text("Drawing script queued for Apple Watch. Once transferred, open More → Drawing Scripts on your watch and tap Play.")
+            } catch { projectMessage = error.localizedDescription }
+            return
+        }
         if url.pathExtension.lowercased() == PhotoshopExport.fileExtension {
             importPhotoshop(url)
             return

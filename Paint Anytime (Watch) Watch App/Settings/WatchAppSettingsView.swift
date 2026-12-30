@@ -106,6 +106,11 @@ struct WatchAppSettingsView: View {
 
     @ViewBuilder
     private var menuRows: some View {
+        if !tutorial.isActive {
+            NavigationLink { DrawingScriptView() } label: {
+                Label(L10n.text("Drawing Scripts"), systemImage: "paintbrush.pointed")
+            }
+        }
         // Each later lesson adds its row at the top, so the list seems to grow upward:
         // autosave shows Autosave, Gallery, then after its Back Tools, Autosave, Gallery;
         // blending Drawing, Tools, Autosave, Gallery; the canvas editor and adjust size Canvas,

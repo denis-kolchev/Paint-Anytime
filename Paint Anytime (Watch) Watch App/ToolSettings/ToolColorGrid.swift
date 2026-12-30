@@ -11,11 +11,14 @@ struct ToolColorGrid: View {
     let topInset: CGFloat
     /// Room to scroll the last row fully above the overlaid page carousel.
     let bottomInset: CGFloat
+    let isScrollActive: Bool
     let includesAddButton: Bool
     let isEnabled: Bool
     let onSelect: (Int) -> Void
     let onAdd: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @FocusState private var scrollFocused: Bool
 
     private static let ringGap: CGFloat = 3
 
@@ -70,11 +73,14 @@ struct ToolColorGrid: View {
             .contentMargins(.bottom, bottomInset, for: .scrollContent)
             .disabled(!isEnabled)
             .onAppear { proxy.scrollTo(selectedIndex, anchor: .center) }
-            // Crown steps keep the selection on screen, scrolling only as far as needed.
-            .onChange(of: selectedIndex) { _, index in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                    proxy.scrollTo(index)
-                }
+            // Native ScrollView owns the Crown; tapping a swatch never scrolls to it.
+            .focused($scrollFocused)
+            .task(id: isScrollActive) {
+                scrollFocused = false
+                guard isScrollActive else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                scrollFocused = true
             }
         }
     }

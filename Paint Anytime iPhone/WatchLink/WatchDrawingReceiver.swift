@@ -205,6 +205,9 @@ final class WatchDrawingReceiver: NSObject, WatchDrawingReceiving, WCSessionDele
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        if fileTransfer.file.metadata?[DrawingScript.transferKey] as? Bool == true {
+            try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
+        }
         if fileTransfer.file.metadata?[SketchAssistProtocol.kindKey] as? String == SketchAssistProtocol.resultKind {
             try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
             return

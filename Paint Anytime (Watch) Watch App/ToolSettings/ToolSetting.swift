@@ -40,6 +40,7 @@ struct SteppedCrownModifier: ViewModifier {
     var sensitivity: DigitalCrownRotationalSensitivity = .high
     var crownUnitsPerStep: Double = 4
     var context = 0
+    var isEnabled = true
     @State private var crownPosition: Double?
     var onChange: (DigitalCrownEvent) -> Void = { _ in }
 
@@ -59,7 +60,16 @@ struct SteppedCrownModifier: ViewModifier {
         min(range.upperBound, max(range.lowerBound, (position / crownUnitsPerStep).rounded()))
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if isEnabled {
+            crownControlled(content)
+        } else {
+            content
+        }
+    }
+
+    private func crownControlled(_ content: Content) -> some View {
         content
             .digitalCrownRotation(
                 detent: crownValue,

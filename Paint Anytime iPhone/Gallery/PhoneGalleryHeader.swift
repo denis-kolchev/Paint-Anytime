@@ -188,6 +188,11 @@ struct PhoneGalleryMoreMenu: View {
             Button(action: synchronize) {
                 Label("Sync", systemImage: "arrow.triangle.2.circlepath")
             }
+            NavigationLink {
+                PhoneDrawingLiveView()
+            } label: {
+                Label(L10n.text("Live Drawing"), systemImage: "paintbrush.pointed")
+            }
             if let developerNote {
                 Divider()
                 Button(action: developerNote) {

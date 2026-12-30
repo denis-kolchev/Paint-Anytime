@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "title": "One Bezier curve",
+  "width": 256,
+  "height": 256,
+  "commands": [
+    {"op":"set_brush","brush":"monoline","color":[0.15,0.4,0.85],"width":5},
+    {"op":"draw_path","start":[0.15,0.75,1],"curves":[[0.15,0.1,0.85,0.1,0.85,0.75,1]],"duration":2}
+  ]
+}

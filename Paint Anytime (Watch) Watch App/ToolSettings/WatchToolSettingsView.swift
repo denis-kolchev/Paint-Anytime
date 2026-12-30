@@ -90,7 +90,7 @@ struct WatchToolSettingsView: View {
         guard allowsColorGrid, colorGridExpanded != expanded else { return }
         WKInterfaceDevice.current().play(.click)
         withAnimation(gridAnimation) { colorGridExpanded = expanded }
-        crownFocused = true
+        crownFocused = !showsColorGrid
     }
     @State private var strokePreviewHeight: CGFloat = 0
     @Environment(\.layoutDirection) private var layoutDirection
@@ -266,7 +266,7 @@ struct WatchToolSettingsView: View {
             case .direction: Double(controller.pencilStyle.reedAngle)
             }
         } set: { value in
-            guard !showsInformation, !showsPaletteCover, !tutorial.isPaletteLesson,
+            guard !showsColorGrid, !showsInformation, !showsPaletteCover, !tutorial.isPaletteLesson,
                   tutorial.allowsToolAdjustment(page: selection.rawValue) else { return }
             tutorial.activity()
             if selection == .instrument {
@@ -403,7 +403,7 @@ struct WatchToolSettingsView: View {
                                     tutorial.activity()
                                     tutorial.record(.browsedTools)
                                     controller.selectInstrument(instrument)
-                                    crownFocused = true
+                                    crownFocused = !showsColorGrid
                                 }
                                 .frame(width: 40)
                                 .offset(y: selectionOffset)
@@ -421,7 +421,7 @@ struct WatchToolSettingsView: View {
                                     guard tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue) else { return }
                                     tutorial.activity()
                                     selectColor(index)
-                                    crownFocused = true
+                                    crownFocused = !showsColorGrid
                                 }
                                     .frame(width: 40)
                                     .offset(y: selectionOffset)
@@ -433,7 +433,7 @@ struct WatchToolSettingsView: View {
                                                     isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.mode.rawValue)) { mode in
                                     guard tutorial.allowsToolAdjustment(page: ToolSetting.mode.rawValue) else { return }
                                     controller.pencilStyle.eraserMode = mode
-                                    crownFocused = true
+                                    crownFocused = !showsColorGrid
                                 }
                                     .frame(width: 40)
                                     .opacity(selection == .mode ? 1 : 0)
@@ -471,11 +471,12 @@ struct WatchToolSettingsView: View {
                 if showsColorGrid {
                     ToolColorGrid(presets: colors, selectedIndex: colorIndex, title: valueTitle,
                                   topInset: topChromeHeight, bottomInset: colorGridBottomOverlap + 12,
+                                  isScrollActive: !showsInformation && !showsPaletteCover,
                                   includesAddButton: includesAddColor,
                                   isEnabled: tutorial.allowsToolAdjustment(page: ToolSetting.color.rawValue)) { index in
                         tutorial.activity()
                         selectColor(index)
-                        crownFocused = true
+                        crownFocused = !showsColorGrid
                     } onAdd: {
                         openPalette()
                     }
@@ -577,7 +578,7 @@ struct WatchToolSettingsView: View {
         }
         .environment(\.colorScheme, .dark)
         .contentShape(Rectangle())
-        .focusable(!showsInformation && !showsPaletteCover && !tutorial.isPaletteLesson && tutorial.allowsToolAdjustment(page: selection.rawValue))
+        .focusable(!showsColorGrid && !showsInformation && !showsPaletteCover && !tutorial.isPaletteLesson && tutorial.allowsToolAdjustment(page: selection.rawValue))
         .focused($crownFocused)
         .modifier(SteppedCrownModifier(
             value: crownValue,
@@ -585,6 +586,7 @@ struct WatchToolSettingsView: View {
             sensitivity: selection == .opacity || selection == .sensitivity || selection == .direction ? .high : .low,
             crownUnitsPerStep: selection == .opacity || selection == .sensitivity || selection == .direction ? 4 : 1,
             context: selectedPage,
+            isEnabled: !showsColorGrid,
             onChange: { [step = tutorial.step] event in
                 tutorial.usedCrown(in: step, velocity: event.velocity)
             }
@@ -599,7 +601,7 @@ struct WatchToolSettingsView: View {
             do {
                 try await Task.sleep(for: .milliseconds(100))
                 try Task.checkCancellation()
-                crownFocused = true
+                crownFocused = !showsColorGrid
             } catch {}
         }
         .simultaneousGesture(
@@ -624,11 +626,11 @@ struct WatchToolSettingsView: View {
         // The leading corner is installed by the canvas toolbar (the native morph slot)
         // and in the tutorial by the player, outside the fade that opens these settings:
         // inserted from here, the toolbar moved the new item into place from the corner.
-        .fullScreenCover(isPresented: $showsPalette, onDismiss: { crownFocused = true }) {
+        .fullScreenCover(isPresented: $showsPalette, onDismiss: { crownFocused = !showsColorGrid }) {
             InkPaletteBrowser(library: paletteLibrary, controller: controller, onSave: savePalettes)
                 .environment(\.colorScheme, .dark)
         }
-        .fullScreenCover(isPresented: $showsColorEditor, onDismiss: { crownFocused = true }) {
+        .fullScreenCover(isPresented: $showsColorEditor, onDismiss: { crownFocused = !showsColorGrid }) {
             // Starts from white; saving adds the color to the active palette and picks it.
             InkPaletteBrowser(library: paletteLibrary, controller: controller,
                               initialColor: CustomInkEditor.newColor, closesWithColorEditor: true,
@@ -639,7 +641,7 @@ struct WatchToolSettingsView: View {
                                               set: { showsInformation = $0 }), onDismiss: {
             tutorial.record(.closedInfo)
             tutorial.changedStyle(from: controller.pencilStyle, to: controller.pencilStyle, page: selection.rawValue)
-            if !tutorial.isActive { crownFocused = true }
+            if !tutorial.isActive { crownFocused = !showsColorGrid }
         }) {
             ToolInformationView(
                 title: selection == .mode ? controller.pencilStyle.eraserMode.title
@@ -672,7 +674,7 @@ struct WatchToolSettingsView: View {
             else { selectedPage = selection.rawValue }
             // The initial page may equal the default and so never reach onChange below.
             tutorial.showedToolPage(selectedPage)
-            if !tutorial.isActive { crownFocused = true }
+            if !tutorial.isActive { crownFocused = !showsColorGrid }
             corner?.opensPalette = selection == .color
             corner?.onTap = {
                 withAnimation(gridAnimation) { corner?.isExpanded.toggle() }
@@ -700,7 +702,7 @@ struct WatchToolSettingsView: View {
             guard !tutorial.isActive else { return }
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             if !showsInformation && !showsPaletteCover {
-                crownFocused = true
+                crownFocused = !showsColorGrid
             }
         }
         .onDisappear {
@@ -719,11 +721,11 @@ struct WatchToolSettingsView: View {
         .onChange(of: colorGridExpanded) { _, expanded in corner?.previewHidden = expanded }
         .onChange(of: tutorial.showsInstruction) { _, showing in
             if !tutorial.isActive {
-                crownFocused = !showing && tutorial.allowsToolAdjustment(page: selection.rawValue)
+                crownFocused = !showsColorGrid && !showing && tutorial.allowsToolAdjustment(page: selection.rawValue)
             }
         }
         .onChange(of: tutorial.allowsToolAdjustment(page: selection.rawValue)) { _, allowed in
-            if !tutorial.isActive { crownFocused = !showsInformation && allowed }
+            if !tutorial.isActive { crownFocused = !showsColorGrid && !showsInformation && allowed }
         }
         .onChange(of: selectedPage) { _, page in
             if !tutorial.isActive { savedPage = page }
@@ -744,14 +746,14 @@ struct WatchToolSettingsView: View {
         withAnimation(pageAnimation) {
             selection = setting
         }
-        crownFocused = true
+        crownFocused = !showsColorGrid
     }
 
     private func adjustDirection(by amount: Float) {
         guard tutorial.allowsToolAdjustment(page: ToolSetting.direction.rawValue) else { return }
         tutorial.activity()
         controller.pencilStyle.reedAngle = min(90, max(-90, controller.pencilStyle.reedAngle + amount))
-        crownFocused = true
+        crownFocused = !showsColorGrid
     }
 
 }

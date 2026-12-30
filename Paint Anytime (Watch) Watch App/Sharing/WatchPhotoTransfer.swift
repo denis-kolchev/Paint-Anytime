@@ -162,6 +162,15 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        if file.metadata?[DrawingScript.transferKey] as? Bool == true {
+            // WCSession removes the incoming URL when this callback returns.
+            let result = Result<Data, Error> {
+                let script = try DrawingScript.read(file.fileURL)
+                return try JSONEncoder().encode(script)
+            }
+            Task { @MainActor in DrawingScriptInbox.shared.receive(result) }
+            return
+        }
         if file.metadata?[SketchAssistProtocol.kindKey] as? String == SketchAssistProtocol.resultKind {
             // Read now: the system deletes the file after this delegate call returns.
             let imageData = try? Data(contentsOf: file.fileURL)
@@ -213,6 +222,13 @@ final class WatchPhotoTransfer: NSObject, WCSessionDelegate {
     /// front; the reply also lists them, in case the application context lags behind.
     func session(_ session: WCSession, didReceiveMessage message: [String: Any],
                  replyHandler: @escaping ([String: Any]) -> Void) {
+        if let data = message[DrawingLiveProtocol.key] as? Data {
+            Task { @MainActor in
+                let response = await DrawingLiveBridge.shared.receive(data)
+                replyHandler([DrawingLiveProtocol.key: response])
+            }
+            return
+        }
         guard message[DrawingSendProtocol.progressRequestKey] != nil else {
             receiveSketchAssistStage(message)
             replyHandler([:])
